@@ -1,7 +1,16 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import { join } from 'node:path'
+import { initLogger, log } from './log/logger'
+import { registerAppChannels } from './ipc/register'
 
 const isDev = !app.isPackaged
+
+process.on('uncaughtException', (e) => {
+  log('error', 'uncaughtException', { message: e.message, stack: e.stack })
+})
+process.on('unhandledRejection', (reason) => {
+  log('error', 'unhandledRejection', { reason: String(reason) })
+})
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -29,11 +38,6 @@ function createWindow(): void {
   }
 }
 
-function registerIpc(): void {
-  ipcMain.handle('dc:app:version', () => app.getVersion())
-  ipcMain.handle('dc:app:isDev', () => isDev)
-}
-
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -47,7 +51,9 @@ if (!gotLock) {
   })
 
   void app.whenReady().then(() => {
-    registerIpc()
+    initLogger()
+    log('info', 'app ready', { version: app.getVersion(), isDev })
+    registerAppChannels(() => app.getVersion(), () => isDev)
     createWindow()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

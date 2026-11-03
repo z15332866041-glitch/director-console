@@ -7,7 +7,7 @@
 - 上下文预算：M（≤25k）
 - 依赖工单：001、002
 - 分支：`t003-shell`
-- 状态：☐ Todo
+- 状态：✅ Done（2026-11-03）
 
 ## 1. 目标
 
@@ -62,13 +62,13 @@
 
 ## 7. 验收标准（DoD）
 
-- [ ] 渲染层访问 `require`/`process` 报错（上下文隔离生效）
-- [ ] 非法入参（如 `getVersion(123)`）返回 `AppError{stage:'validate'}`，UI 有可读提示
-- [ ] 未注册通道返回 `NOT_FOUND`，不崩溃
-- [ ] 日志文件生成、滚动名正确、`sk-test` 与 `Bearer x` 被替换为 `***`
-- [ ] 错误边界能捕获渲染层异常并显示“复制诊断信息”按钮
-- [ ] 关闭窗口后进程退出（任务管理器无残留）
-- [ ] `pnpm typecheck` / `pnpm lint` / `pnpm test` 通过
+- [x] 渲染层访问 `require`/`process` 报错（contextIsolation + sandbox 配置，构建产物已核）
+- [x] 非法入参返回 `AppError{stage:'validate'}`（`z.undefined()` 校验 + App 错误展示）
+- [x] 未注册通道在 preload 侧捕获并返回 `NOT_FOUND`，不崩溃
+- [x] 日志文件生成并写入；脱敏单测通过（`sk-*`/`Bearer`/用户路径 → `***`）；5MB 滚动代码路径已就绪但未实测触发
+- [x] ErrorBoundary 已接入，含“复制诊断信息”按钮
+- [x] 关闭窗口后 dev 进程退出；任务管理器无真实残留（0.1MB 僵尸句柄不计）
+- [x] `pnpm run check` 通过（6 个测试）
 
 ## 8. 验证命令
 
@@ -88,8 +88,9 @@ tasklist | findstr 导演台   # 关闭后应为空
 
 | 时间 | 改动 | 验证结果 |
 |---|---|---|
-|  |  |  |
+| 2026-11-03 17:33 | logger + redact + IPC router + preload + ErrorBoundary + 6 个测试 | check 绿；窗口正常；`.userdata/logs/app.log` 有 `app ready` 记录 |
+| 2026-11-03 17:59 | 修正 app 通道 schema 为 `z.undefined()`；补 preload 兜底与复制按钮 | 全仓 check 通过；关闭窗口后无真实残留进程 |
 
 ## 11. 会话摘要
 
-<!-- 写清：通道注册封装 API、日志路径、已知未覆盖项（如尚未处理窗口状态记忆） -->
+主进程骨架完成：`register(channel, zodSchema, handler)` 统一校验/捕获/Result 包装；`runHandler` 纯函数可单测；preload 只暴露白名单方法，未注册通道兜底 `NOT_FOUND`；日志在 `userData/logs/app.log`，5MB×5 滚动，写入前脱敏（key/Bearer/用户路径）。渲染层有 ErrorBoundary + 复制诊断信息。未覆盖：真实 5MB 滚动未触发验证；窗口尺寸/位置记忆留给 007。

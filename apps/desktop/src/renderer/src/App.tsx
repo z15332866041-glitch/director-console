@@ -2,9 +2,13 @@ import { useEffect, useState } from 'react'
 
 export default function App(): React.JSX.Element {
   const [version, setVersion] = useState('…')
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    void window.dc.app.getVersion().then(setVersion)
+    void window.dc.app.getVersion().then((r) => {
+      if (r.ok) setVersion(r.data)
+      else setError(`${r.error.code}: ${r.error.message}`)
+    })
   }, [])
 
   return (
@@ -15,8 +19,9 @@ export default function App(): React.JSX.Element {
         <dt>版本</dt>
         <dd>{version}</dd>
         <dt>下一步</dt>
-        <dd>TICKET-002 契约包</dd>
+        <dd>TICKET-004 项目 CRUD</dd>
       </dl>
+      {error ? <p className="error">{error}</p> : null}
     </main>
   )
 }
