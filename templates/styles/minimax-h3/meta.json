@@ -1,0 +1,10 @@
+{
+  "id": "minimax-h3",
+  "displayName": "MiniMax H3（六段式）",
+  "provider": "runninghub",
+  "model": "MiniMax-H3",
+  "officialDocUrl": "https://platform.minimax.cn/docs/guides/video-generation",
+  "version": "2026-11",
+  "refSyntax": "at-image",
+  "dialoguePolicy": "in-prompt"
+}

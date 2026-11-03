@@ -1,4 +1,5 @@
-import { mkdtempSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -13,12 +14,38 @@ describe('projectService', () => {
   it('creates project dir and db', () => {
     const svc = makeService()
     const base = mkdtempSync(join(tmpdir(), 'dc-target-'))
-    const p = svc.create({ name: '测试剧', path: join(base, 'proj') })
+    const p = svc.create({ name: '测试剧', path: join(base, 'proj') }).project
     expect(p.id).toBeTruthy()
     expect(p.aspect).toBe('16:9')
     const db = svc.getDb(p.path)
     expect(db).not.toBeNull()
     svc.close({ path: p.path })
+  })
+
+  it('creates skeleton and initial commit', () => {
+    const svc = makeService()
+    const base = mkdtempSync(join(tmpdir(), 'dc-target-'))
+    const { project, warnings } = svc.create({ name: '剧', path: join(base, 'proj') })
+    expect(warnings).toEqual([])
+    expect(existsSync(join(project.path, '.git'))).toBe(true)
+    expect(existsSync(join(project.path, '剧本', '迭代'))).toBe(true)
+    expect(existsSync(join(project.path, '视频素材输出', '_历史版本'))).toBe(true)
+    const log = execFileSync('git', ['log', '--oneline'], { cwd: project.path, encoding: 'utf-8' })
+    expect(log).toContain('[①项目]')
+    svc.close({ path: project.path })
+  })
+
+  it('project folder is portable', () => {
+    const svc = makeService()
+    const base = mkdtempSync(join(tmpdir(), 'dc-target-'))
+    const { project } = svc.create({ name: '剧', path: join(base, 'proj') })
+    svc.close({ path: project.path })
+    const copy = join(base, 'copied')
+    cpSync(project.path, copy, { recursive: true })
+    const reopened = svc.open({ path: copy })
+    expect(reopened.id).toBe(project.id)
+    expect(existsSync(join(copy, '.director', 'app.db'))).toBe(true)
+    svc.close({ path: copy })
   })
 
   it('rejects non-empty directory', () => {
@@ -33,7 +60,7 @@ describe('projectService', () => {
     const svc = makeService()
     const base = mkdtempSync(join(tmpdir(), 'dc-target-'))
     const target = join(base, 'proj')
-    const created = svc.create({ name: '剧', path: target })
+    const created = svc.create({ name: '剧', path: target }).project
     svc.close({ path: target })
     const opened = svc.open({ path: target })
     expect(opened.id).toBe(created.id)
@@ -52,7 +79,7 @@ describe('projectService', () => {
     const svc = makeService()
     const base = mkdtempSync(join(tmpdir(), 'dc-target-'))
     const target = join(base, '中文 项目')
-    const p = svc.create({ name: '剧', path: target })
+    const p = svc.create({ name: '剧', path: target }).project
     expect(p.path).toBe(target)
     svc.close({ path: target })
   })

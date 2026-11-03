@@ -27,6 +27,7 @@ export type ErrorCode =
   | 'PROJECT_NOT_FOUND'
   | 'DB_MIGRATION_FAILED'
   | 'DB_CORRUPTED'
+  | 'GIT_UNAVAILABLE'
   | 'UNEXPECTED'
 
 export interface AppError {
@@ -58,6 +59,7 @@ export const ERROR_HINTS: Record<ErrorCode, string[]> = {
   PROJECT_NOT_FOUND: ['确认项目目录包含 .director/app.db', '重新创建项目'],
   DB_MIGRATION_FAILED: ['恢复 app.db.bak', '导出诊断包反馈'],
   DB_CORRUPTED: ['从备份恢复', '重新创建项目'],
+  GIT_UNAVAILABLE: ['安装 Git 并加入 PATH', '关闭自动提交后继续'],
   UNEXPECTED: ['导出诊断包并反馈']
 }
 

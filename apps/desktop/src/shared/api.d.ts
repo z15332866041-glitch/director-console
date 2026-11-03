@@ -16,7 +16,7 @@ export interface DcApi {
     isDev(): Promise<DcResultOrError<boolean>>
   }
   project: {
-    create(input: { name: string; path: string; aspect?: string; fps?: number }): Promise<DcResultOrError<Project>>
+    create(input: { name: string; path: string; aspect?: string; fps?: number }): Promise<DcResultOrError<{ project: Project; warnings: string[] }>>
     open(input: { path: string }): Promise<DcResultOrError<Project>>
     close(input: { path: string }): Promise<DcResultOrError<void>>
     listRecent(): Promise<DcResultOrError<RecentProject[]>>

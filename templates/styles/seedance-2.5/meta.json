@@ -1,0 +1,10 @@
+{
+  "id": "seedance-2.5",
+  "displayName": "Seedance 2.5（分节式 + 视频约束）",
+  "provider": "seedance",
+  "model": "Seedance 2.5",
+  "officialDocUrl": "https://docs.volcengine.com/docs/ark/seedance-2-5-prompt-guide",
+  "version": "2026-10",
+  "refSyntax": "image-number",
+  "dialoguePolicy": "in-prompt"
+}

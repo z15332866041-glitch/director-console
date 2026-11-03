@@ -1,0 +1,10 @@
+{
+  "id": "neutral",
+  "displayName": "无倾向通用格式",
+  "provider": "generic",
+  "model": "generic",
+  "officialDocUrl": "",
+  "version": "1",
+  "refSyntax": "none",
+  "dialoguePolicy": "in-prompt"
+}
