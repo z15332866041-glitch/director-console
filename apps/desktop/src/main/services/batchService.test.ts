@@ -29,7 +29,7 @@ function setup(prompts = true) {
 
 describe('batchService', () => {
   it('creates tasks for a segment range', () => {
-    const { projects, project, batch } = setup()
+    const { projects, project, gen, batch } = setup()
     const b = batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })
     expect(b.taskIds).toHaveLength(2)
     expect(b.progress.queued).toBe(2)
