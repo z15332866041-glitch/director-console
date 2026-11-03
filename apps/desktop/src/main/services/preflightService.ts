@@ -1,0 +1,103 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { appError } from '@dc/contracts'
+
+export interface PreflightIssue {
+  level: 'error' | 'warn'
+  code: string
+  message: string
+  segmentNo?: number
+}
+
+export interface PreflightResult {
+  issues: PreflightIssue[]
+  errors: number
+  warnings: number
+  canProceed: boolean
+}
+
+export interface PreflightService {
+  check(input: { projectPath: string; segmentFrom?: number; segmentTo?: number; profileId?: string }): PreflightResult
+}
+
+export function createPreflightService(deps: { getDb: (path: string) => DatabaseSync | null }): PreflightService {
+  return {
+    check({ projectPath, segmentFrom, segmentTo, profileId }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const issues: PreflightIssue[] = []
+      const push = (level: 'error' | 'warn', code: string, message: string, segmentNo?: number): void => {
+        issues.push({ level, code, message, ...(segmentNo === undefined ? {} : { segmentNo }) })
+      }
+
+      const from = segmentFrom ?? 1
+      const to = segmentTo ?? Number.MAX_SAFE_INTEGER
+      const segs = db
+        .prepare('SELECT id, no, status, "cast" FROM segment WHERE no BETWEEN ? AND ? ORDER BY no')
+        .all(from, to) as { id: string; no: number; status: string; cast: string | null }[]
+      if (segs.length === 0) push('error', 'NO_SEGMENT', '范围内没有分段')
+
+      let unlocked = 0
+      for (const seg of segs) {
+        if (seg.status !== 'locked') unlocked++
+        const rev = db
+          .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+          .get(seg.id) as { text: string } | undefined
+        if (!rev?.text) push('error', 'NO_PROMPT', `第 ${seg.no} 段没有提示词`, seg.no)
+
+        const cast = seg.cast ? (JSON.parse(seg.cast) as string[]) : []
+        if (cast.length === 0) {
+          push('warn', 'NO_REF', `第 ${seg.no} 段未绑定参考图`, seg.no)
+        }
+        for (const id of cast) {
+          const a = db.prepare('SELECT name, images FROM asset WHERE id = ?').get(id) as
+            | { name: string; images: string | null }
+            | undefined
+          const images = a?.images ? (JSON.parse(a.images) as { path: string }[]) : []
+          const rel = images[0]?.path
+          if (!rel || !existsSync(join(projectPath, rel))) {
+            push('error', 'REF_MISSING', `第 ${seg.no} 段参考图缺图：${a?.name ?? id}`, seg.no)
+          }
+        }
+      }
+      if (unlocked > 0) push('warn', 'NOT_LOCKED', `有 ${unlocked} 段未锁版，建议先锁版再批量生成`)
+
+      if (profileId) {
+        const p = db.prepare('SELECT capability FROM workflow_profile WHERE id = ?').get(profileId) as
+          | { capability: string | null }
+          | undefined
+        if (!p) push('error', 'NO_PROFILE', '找不到工作流档案')
+        else {
+          const cap = p.capability ? (JSON.parse(p.capability) as { audioSlots?: number }) : {}
+          if ((cap.audioSlots ?? 0) === 0) {
+            push('warn', 'NO_AUDIO_SLOT', '该工作流无音频槽位：参考音频不会注入，本批无声纹参考')
+          }
+        }
+      } else {
+        push('warn', 'NO_PROFILE', '未选择工作流档案，任务将无法提交')
+      }
+
+      const budgetRow = db.prepare("SELECT value FROM setting WHERE key = 'cost.budget'").get() as
+        | { value: string }
+        | undefined
+      const budget = Number(budgetRow?.value ?? 0)
+      if (budget > 0) {
+        const rows = db.prepare('SELECT cost FROM generation WHERE state = ?').all('done') as { cost: string | null }[]
+        const spent = rows.reduce((sum, r) => {
+          if (!r.cost) return sum
+          try {
+            return sum + Number((JSON.parse(r.cost) as { amount: number }).amount)
+          } catch {
+            return sum
+          }
+        }, 0)
+        if (spent > budget) push('warn', 'OVER_BUDGET', `已花费 ${spent}，超过预算 ${budget}`)
+      }
+
+      const errors = issues.filter((i) => i.level === 'error').length
+      const warnings = issues.filter((i) => i.level === 'warn').length
+      return { issues, errors, warnings, canProceed: errors === 0 }
+    }
+  }
+}

@@ -22,6 +22,16 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  preflight: {
+    check(input: { projectPath: string; segmentFrom?: number; segmentTo?: number; profileId?: string }): Promise<
+      DcResultOrError<{
+        issues: { level: string; code: string; message: string; segmentNo?: number }[]
+        errors: number
+        warnings: number
+        canProceed: boolean
+      }>
+    >
+  }
   cost: {
     summary(input: { projectPath: string }): Promise<
       DcResultOrError<{

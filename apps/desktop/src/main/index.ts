@@ -18,6 +18,8 @@ import { registerWorkflowChannels } from './ipc/workflow'
 import { registerGenerationChannels } from './ipc/generation'
 import { registerBatchChannels } from './ipc/batch'
 import { registerCostChannels } from './ipc/cost'
+import { registerPreflightChannels } from './ipc/preflight'
+import { createPreflightService } from './services/preflightService'
 import { createCostService } from './services/costService'
 import { createBatchService } from './services/batchService'
 import { registerAppFileChannels } from './ipc/app'
@@ -146,6 +148,7 @@ if (!gotLock) {
     )
     registerBatchChannels(createBatchService({ getDb: (p) => projectService.getDb(p), generation: generationService }))
     registerCostChannels(createCostService({ getDb: (p) => projectService.getDb(p) }))
+    registerPreflightChannels(createPreflightService({ getDb: (p) => projectService.getDb(p) }))
     registerAssetChannels(
       createAssetService({ getDb: (p) => projectService.getDb(p) }),
       createImageService({ getDb: (p) => projectService.getDb(p) }),

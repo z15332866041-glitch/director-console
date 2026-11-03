@@ -34,6 +34,12 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   } | null>(null)
   const [perTask, setPerTask] = useState('0')
   const [budget, setBudget] = useState('0')
+  const [preflight, setPreflight] = useState<{
+    issues: { level: string; code: string; message: string }[]
+    errors: number
+    warnings: number
+    canProceed: boolean
+  } | null>(null)
   const [batches, setBatches] = useState<
     { id: string; state: string; from: number; to: number; progress: Record<string, number> }[]
   >([])
@@ -66,6 +72,20 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (r.ok) {
       setCost(r.data)
       toast.ok('成本设置已保存')
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const runPreflight = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.preflight.check({
+      projectPath: project.path,
+      segmentFrom: Number(from),
+      segmentTo: Number(to),
+      ...(profiles[0] ? { profileId: profiles[0].id } : {})
+    })
+    if (r.ok) {
+      setPreflight(r.data)
+      toast.ok(`预检：${r.data.errors} error / ${r.data.warnings} warn`)
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -228,11 +248,29 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         <Input value={from} onChange={(e) => setFrom(e.target.value)} style={{ maxWidth: 80 }} />
         <span className="muted">到</span>
         <Input value={to} onChange={(e) => setTo(e.target.value)} style={{ maxWidth: 80 }} />
-        <Button type="button" onClick={() => void createBatch()} disabled={busy}>
+        <Button type="button" variant="ghost" onClick={() => void runPreflight()} disabled={busy}>
+          预检
+        </Button>
+        <Button type="button" onClick={() => void createBatch()} disabled={busy || (preflight ? !preflight.canProceed : false)}>
           创建批次
         </Button>
         <span className="muted">按段范围批量入队（需要该段已有提示词）。</span>
       </div>
+      {preflight ? (
+        <div className="panel-inner">
+          <h3>
+            预检结果：{preflight.errors} error / {preflight.warnings} warn {preflight.canProceed ? '（可继续）' : '（有阻断项）'}
+          </h3>
+          <ul className="issue-list">
+            {preflight.issues.map((i, k) => (
+              <li key={k} className={`issue-${i.level}`}>
+                [{i.level}] {i.code} — {i.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       {batches.length ? (
         <table className="table">
           <thead>
