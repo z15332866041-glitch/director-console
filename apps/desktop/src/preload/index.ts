@@ -31,7 +31,12 @@ const api = {
       invoke(IPC.project.create, input),
     open: (input: { path: string }): Promise<DcResult<unknown>> => invoke(IPC.project.open, input),
     close: (input: { path: string }): Promise<DcResult<void>> => invoke(IPC.project.close, input),
-    listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent)
+    listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
+    pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
+  },
+  script: {
+    import: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.import, input),
+    get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.get, input)
   },
   settings: {
     listKeys: (): Promise<DcResult<unknown>> => invoke(IPC.settings.listKeys),

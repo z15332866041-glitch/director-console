@@ -1,4 +1,4 @@
-import type { KeyTestResult, Project, ProviderId, RecentProject, SecretInfo } from '@dc/contracts'
+import type { KeyTestResult, Project, ProviderId, RecentProject, ScriptStructured, SecretInfo } from '@dc/contracts'
 
 export interface DcResult<T> {
   ok: true
@@ -20,6 +20,11 @@ export interface DcApi {
     open(input: { path: string }): Promise<DcResultOrError<Project>>
     close(input: { path: string }): Promise<DcResultOrError<void>>
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
+    pickDirectory(): Promise<DcResultOrError<string>>
+  }
+  script: {
+    import(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>
+    get(input: { projectPath: string }): Promise<DcResultOrError<unknown>>
   }
   settings: {
     listKeys(): Promise<DcResultOrError<SecretInfo[]>>

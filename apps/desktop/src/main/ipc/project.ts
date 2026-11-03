@@ -1,3 +1,4 @@
+import { BrowserWindow, dialog } from 'electron'
 import { z } from 'zod'
 import { IPC } from '@dc/contracts'
 import { register } from './register'
@@ -17,4 +18,11 @@ export function registerProjectChannels(svc: ProjectService): void {
   register(IPC.project.open, pathSchema, (input) => svc.open(input))
   register(IPC.project.close, pathSchema, (input) => svc.close(input))
   register(IPC.project.listRecent, z.undefined(), () => svc.listRecent())
+  register(IPC.project.pickDirectory, z.undefined(), async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const r = win
+      ? await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] })
+      : await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
+    return r.canceled ? '' : (r.filePaths[0] ?? '')
+  })
 }

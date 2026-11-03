@@ -1,0 +1,22 @@
+import { BrowserWindow, dialog } from 'electron'
+import { z } from 'zod'
+import { IPC, appError } from '@dc/contracts'
+import { register } from './register'
+import type { ScriptService } from '../services/scriptService'
+
+const projectSchema = z.object({ projectPath: z.string().min(1) })
+
+export function registerScriptChannels(svc: ScriptService): void {
+  register(IPC.script.import, projectSchema, async ({ projectPath }) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const options = {
+      properties: ['openFile' as const],
+      filters: [{ name: '剧本文本', extensions: ['txt', 'md', 'markdown'] }]
+    }
+    const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const filePath = r.filePaths[0]
+    if (r.canceled || !filePath) throw appError('validate', 'VALIDATION', '未选择文件')
+    return svc.importScript({ projectPath, sourcePath: filePath })
+  })
+  register(IPC.script.get, projectSchema, ({ projectPath }) => svc.get({ projectPath }))
+}

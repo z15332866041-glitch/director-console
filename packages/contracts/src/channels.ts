@@ -3,10 +3,12 @@ export const IPC = {
     create: 'dc:project:create',
     open: 'dc:project:open',
     close: 'dc:project:close',
-    listRecent: 'dc:project:listRecent'
+    listRecent: 'dc:project:listRecent',
+    pickDirectory: 'dc:project:pickDirectory'
   },
   script: {
     import: 'dc:script:import',
+    get: 'dc:script:get',
     parse: 'dc:script:parse',
     saveStructured: 'dc:script:saveStructured'
   },

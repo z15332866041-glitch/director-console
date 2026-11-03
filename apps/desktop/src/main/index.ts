@@ -6,6 +6,8 @@ import { registerProjectChannels } from './ipc/project'
 import { createProjectService } from './services/projectService'
 import { createSecretService } from './services/secretService'
 import { registerSettingsChannels } from './ipc/settings'
+import { registerScriptChannels } from './ipc/script'
+import { createScriptService } from './services/scriptService'
 
 const isDev = !app.isPackaged
 
@@ -72,6 +74,8 @@ if (!gotLock) {
       }
     })
     registerSettingsChannels(secretService)
+
+    registerScriptChannels(createScriptService({ getDb: (p) => projectService.getDb(p) }))
 
     createWindow()
     app.on('activate', () => {

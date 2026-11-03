@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import type { Project } from '@dc/contracts'
 import { Layout } from './app/Layout'
 import { HomePage } from './app/pages'
+import { ProjectPage } from './app/ProjectPage'
+import { ScriptPage } from './app/ScriptPage'
 import { parseHash, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
 import Settings from './Settings'
@@ -8,8 +11,6 @@ import { ConfirmHost, ToastHost } from './ui/feedback'
 import { PlaceholderPage } from './app/pages'
 
 const PLACEHOLDERS: Partial<Record<RouteKey, { hint: string }>> = {
-  project: { hint: '新建/打开/最近项目在 008 接入。' },
-  script: { hint: '剧本文本与结构化抽取在 009–012 接入。' },
   storyboard: { hint: '分镜生成与编辑在 013–017 接入。' },
   prompt: { hint: '模板与提示词渲染在 018–022 接入。' },
   assets: { hint: '资产库与生图在 023–027 接入。' },
@@ -21,7 +22,7 @@ const PLACEHOLDERS: Partial<Record<RouteKey, { hint: string }>> = {
 export default function App(): React.JSX.Element {
   const [route, setRoute] = useState<RouteKey>(() => parseHash(window.location.hash))
   const [version, setVersion] = useState('…')
-  const [hasProject] = useState(false)
+  const [project, setProject] = useState<Project | null>(null)
 
   useEffect(() => {
     const onHash = (): void => setRoute(parseHash(window.location.hash))
@@ -43,18 +44,24 @@ export default function App(): React.JSX.Element {
   const body =
     route === 'home' ? (
       <HomePage version={version} />
+    ) : route === 'project' ? (
+      <ProjectPage
+        onOpened={(p) => {
+          setProject(p)
+          navigate('script')
+        }}
+      />
+    ) : route === 'script' ? (
+      <ScriptPage project={project} />
     ) : route === 'settings' ? (
       <Settings />
     ) : (
-      <PlaceholderPage
-        title={ROUTE_LABELS[route]}
-        hint={PLACEHOLDERS[route]?.hint ?? '该模块尚未接入。'}
-      />
+      <PlaceholderPage title={ROUTE_LABELS[route]} hint={PLACEHOLDERS[route]?.hint ?? '该模块尚未接入。'} />
     )
 
   return (
     <>
-      <Layout route={route} version={version} hasProject={hasProject} onNavigate={navigate}>
+      <Layout route={route} version={version} hasProject={project !== null} onNavigate={navigate}>
         {body}
       </Layout>
       <ToastHost />

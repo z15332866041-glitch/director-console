@@ -72,6 +72,23 @@ export const ScriptDocSchema = z.object({
 })
 export type ScriptDoc = z.infer<typeof ScriptDocSchema>
 
+
+/* ---------- 剧本结构（TICKET-008） ---------- */
+
+export const SceneSchema = z.object({
+  index: z.number().int().positive(),
+  title: z.string(),
+  text: z.string()
+})
+export type Scene = z.infer<typeof SceneSchema>
+
+export const ScriptStructuredSchema = z.object({
+  raw: z.string(),
+  scenes: z.array(SceneSchema),
+  stats: z.object({ chars: z.number().int().nonnegative(), scenes: z.number().int().nonnegative() })
+})
+export type ScriptStructured = z.infer<typeof ScriptStructuredSchema>
+
 /* ---------- 分镜 ---------- */
 
 export const ShotSchema = z.object({

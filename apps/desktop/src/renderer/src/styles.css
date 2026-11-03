@@ -400,3 +400,30 @@ body {
   margin-top: 12px;
   color: #9fb6cf;
 }
+
+/* ---------- 场景列表 ---------- */
+.scene-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.scene {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  background: var(--panel-2);
+}
+
+.scene header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.scene p {
+  margin: 0;
+  color: #c6ccd3;
+  white-space: pre-wrap;
+}
