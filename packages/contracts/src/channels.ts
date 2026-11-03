@@ -86,7 +86,9 @@ export const IPC = {
     run: 'dc:qc:run',
     getReport: 'dc:qc:getReport',
     ocrCheck: 'dc:qc:ocrCheck',
-    faceCheck: 'dc:qc:faceCheck'
+    faceCheck: 'dc:qc:faceCheck',
+    vlmCheck: 'dc:qc:vlmCheck',
+    setVlm: 'dc:qc:setVlm'
   },
   voice: {
     list: 'dc:voice:list',

@@ -24,6 +24,7 @@ import { registerAuditChannels } from './ipc/audit'
 import { registerEngineChannels } from './ipc/engine'
 import { registerQcChannels } from './ipc/qc'
 import { createQcService } from './services/qcService'
+import { createVlmService } from './services/vlmService'
 import { createSidecar } from './services/sidecar'
 import { createAuditService } from './services/auditService'
 import { createPreflightService } from './services/preflightService'
@@ -157,7 +158,16 @@ if (!gotLock) {
     const auditService = createAuditService({ getDb: (p) => projectService.getDb(p) })
     registerAuditChannels(auditService)
     let sidecar: ReturnType<typeof createSidecar> | null = null
-    registerQcChannels(createQcService({ getDb: (p) => projectService.getDb(p) }))
+    registerQcChannels(
+      createQcService({ getDb: (p) => projectService.getDb(p) }),
+      createVlmService({ getDb: (p) => projectService.getDb(p) }),
+      () => async () => {
+        if (!secretService.get('openai')) {
+          throw appError('auth', 'AUTH', '未配置 VLM Key（LLM 供应商未定）')
+        }
+        throw appError('run', 'PROVIDER_ERROR', 'VLM 图像理解通道待供应商确认后接入')
+      }
+    )
     registerEngineChannels(() => {
       if (!sidecar) {
         const script = join(app.getAppPath(), '..', '..', 'engine', 'sidecar', 'main.py')

@@ -23,6 +23,12 @@ export interface DcApi {
     pickDirectory(): Promise<DcResultOrError<string>>
   }
   qc: {
+    setVlm(input: { projectPath: string; enabled: boolean; costPerCheck?: number }): Promise<
+      DcResultOrError<{ enabled: boolean; costPerCheck: number }>
+    >
+    vlmCheck(input: { projectPath: string; images: string[] }): Promise<
+      DcResultOrError<{ enabled: boolean; findings: { image: string; verdict: string; reason: string }[]; cost: number }>
+    >
     faceCheck(input: { projectPath: string; json: string }): Promise<
       DcResultOrError<{
         issues: { level: string; code: string; segmentNo: number; message: string }[]

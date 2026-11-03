@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { KeyTestResult, ProviderId, SecretInfo } from '@dc/contracts'
-import { Button } from './ui/primitives'
+import type { KeyTestResult, Project, ProviderId, SecretInfo } from '@dc/contracts'
+import { Button, Input } from './ui/primitives'
 
 const PROVIDERS: { id: ProviderId; name: string }[] = [
   { id: 'openai', name: 'OpenAI' },
@@ -10,12 +10,14 @@ const PROVIDERS: { id: ProviderId; name: string }[] = [
   { id: 'jimeng', name: '即梦（后置）' }
 ]
 
-export default function Settings(): React.JSX.Element {
+export default function Settings({ project }: { project: Project | null }): React.JSX.Element {
   const [keys, setKeys] = useState<SecretInfo[]>([])
   const [provider, setProvider] = useState<ProviderId>('openai')
   const [value, setValue] = useState('')
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [vlmEnabled, setVlmEnabled] = useState(false)
+  const [vlmCost, setVlmCost] = useState('0')
 
   const load = async (): Promise<void> => {
     const r = await window.dc.settings.listKeys()
@@ -58,6 +60,16 @@ export default function Settings(): React.JSX.Element {
     } else setMessage(`${r.error.code}: ${r.error.message}`)
   }
 
+  const saveVlm = async (): Promise<void> => {
+    if (!project) {
+      setMessage('请先在项目页打开项目')
+      return
+    }
+    const projectPath = project.path
+    const r = await window.dc.qc.setVlm({ projectPath, enabled: vlmEnabled, costPerCheck: Number(vlmCost) })
+    setMessage(r.ok ? 'VLM 设置已保存' : `${r.error.code}: ${r.error.message}`)
+  }
+
   const pingEngine = async (): Promise<void> => {
     const r = await window.dc.engine.ping()
     if (r.ok) setMessage(`引擎正常：v${r.data.version}`)
@@ -92,6 +104,20 @@ export default function Settings(): React.JSX.Element {
         <Button type="button" variant="ghost" onClick={() => void pingEngine()}>
           引擎自检（Python sidecar）
         </Button>
+      </div>
+
+      <div className="panel-inner" style={{ marginTop: 12 }}>
+        <h3>VLM 抽检</h3>
+        <label>
+          <input type="checkbox" checked={vlmEnabled} onChange={(e) => setVlmEnabled(e.target.checked)} /> 启用
+        </label>
+        <div className="row">
+          <Input value={vlmCost} onChange={(e) => setVlmCost(e.target.value)} style={{ maxWidth: 120 }} />
+          <Button type="button" variant="ghost" onClick={() => void saveVlm()}>
+            保存
+          </Button>
+        </div>
+        <p className="muted">按次计费；真实图像理解待 LLM 供应商确认。</p>
       </div>
 
       <table className="keys">

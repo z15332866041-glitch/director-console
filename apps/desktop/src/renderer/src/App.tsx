@@ -62,7 +62,7 @@ export default function App(): React.JSX.Element {
     ) : route === 'generate' ? (
       <GeneratePage project={project} />
     ) : route === 'settings' ? (
-      <Settings />
+      <Settings project={project} />
     ) : (
       <PlaceholderPage title={ROUTE_LABELS[route]} hint={PLACEHOLDERS[route]?.hint ?? '该模块尚未接入。'} />
     )
