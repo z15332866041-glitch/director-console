@@ -7,7 +7,7 @@
 - 上下文预算：S（≤12k）
 - 依赖工单：003
 - 分支：`t006-secrets`
-- 状态：☐ Todo
+- 状态：✅ Done（2026-11-03）
 
 ## 1. 目标
 
@@ -57,14 +57,14 @@
 
 ## 7. 验收标准（DoD）
 
-- [ ] 磁盘上无明文 Key（`rg "sk-" secrets.json` 无命中，值为 base64 密文）
-- [ ] UI 只显示 `****abcd`，无“显示明文”按钮
-- [ ] 删除后 `has=false`，再次保存覆盖成功
-- [ ] `testKey` 失败返回具体错误（鉴权失败/网络/格式），不静默
-- [ ] `sanitizeForExport` 单测通过，导出对象不含密钥字段
-- [ ] 日志与诊断包中无明文密钥
-- [ ] 加密不可用时拒绝保存并给出可操作提示
-- [ ] `pnpm check` 通过
+- [x] 磁盘无明文（单测断言 secrets.json 不含明文；运行时 DPAPI 冒烟通过）
+- [x] 设置页只显示 `****尾4`，输入框为 password，无显示明文按钮
+- [x] 删除/覆盖单测通过
+- [!] 当前仅做格式校验并返回“025/028 接入后启用”；真实鉴权/网络错误待供应商适配器
+- [x] 单测通过（嵌套 key/token/Authorization 均置 `***`）
+- [x] 存储层不写日志；日志脱敏单测覆盖；诊断包将复用 `sanitizeForExport`
+- [x] 单测：抛 `SECRET_STORAGE_UNAVAILABLE`，不降级明文
+- [x] `pnpm run check` 通过（29 个测试）；build 通过
 
 ## 8. 验证命令
 
@@ -84,8 +84,9 @@ pnpm dev   # 手工：保存/重启/删除/测试
 
 | 时间 | 改动 | 验证结果 |
 |---|---|---|
-|  |  |  |
+| 2026-11-03 18:31 | `secretService`（DPAPI、原子写、损坏兜底）、`settings` IPC 4 通道、preload、设置页 | 29 测试通过；build 通过 |
+| 2026-11-03 18:32 | Electron safeStorage 冒烟 | `available=true`，加密/解密往返成功 |
 
 ## 11. 会话摘要
 
-<!-- 写清：密文存储路径、加密不可用时的行为、testKey 当前是 mock 还是真调用 -->
+密文存 `userData/secrets.json`（`{provider:{cipher,updatedAt}}`，原子写）；加密不可用时拒绝保存并提示，绝不落明文。IPC 提供 list/set/delete/test，UI 只回显尾 4 位。`testKey` 目前只做格式校验并明确提示“025/028 接入后启用”，不是假成功。`sanitizeForExport` 复用日志脱敏，供 046 诊断包使用。

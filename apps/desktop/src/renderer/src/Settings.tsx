@@ -1,0 +1,123 @@
+import { useEffect, useState } from 'react'
+import type { KeyTestResult, ProviderId, SecretInfo } from '@dc/contracts'
+
+const PROVIDERS: { id: ProviderId; name: string }[] = [
+  { id: 'openai', name: 'OpenAI' },
+  { id: 'agnes', name: 'Agnes' },
+  { id: 'seedance', name: '字节 Seedance' },
+  { id: 'runninghub', name: 'RunningHub' },
+  { id: 'jimeng', name: '即梦（后置）' }
+]
+
+export default function Settings(): React.JSX.Element {
+  const [keys, setKeys] = useState<SecretInfo[]>([])
+  const [provider, setProvider] = useState<ProviderId>('openai')
+  const [value, setValue] = useState('')
+  const [message, setMessage] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const load = async (): Promise<void> => {
+    const r = await window.dc.settings.listKeys()
+    if (r.ok) setKeys(r.data)
+    else setMessage(`${r.error.code}: ${r.error.message}`)
+  }
+
+  useEffect(() => {
+    void load()
+  }, [])
+
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    const r = await window.dc.settings.setKey({ provider, key: value })
+    setBusy(false)
+    if (r.ok) {
+      setValue('')
+      setMessage(`已保存 ${provider}：****${r.data.tail4}`)
+      void load()
+    } else {
+      setMessage(`${r.error.code}: ${r.error.message}`)
+    }
+  }
+
+  const del = async (id: ProviderId): Promise<void> => {
+    const r = await window.dc.settings.deleteKey({ provider: id })
+    if (r.ok) {
+      setMessage(`已删除 ${id}`)
+      void load()
+    } else setMessage(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const test = async (id: ProviderId): Promise<void> => {
+    setBusy(true)
+    const r = await window.dc.settings.testKey({ provider: id })
+    setBusy(false)
+    if (r.ok) {
+      const t: KeyTestResult = r.data
+      setMessage(`${t.ok ? '通过' : '未通过'}：${t.message}${t.latencyMs != null ? `（${t.latencyMs}ms）` : ''}`)
+    } else setMessage(`${r.error.code}: ${r.error.message}`)
+  }
+
+  return (
+    <section className="panel">
+      <h2>供应商密钥</h2>
+      <p className="subtitle">密钥用系统 DPAPI 加密存储，界面只显示尾 4 位，不会进入日志或导出包。</p>
+
+      <div className="row">
+        <select value={provider} onChange={(e) => setProvider(e.target.value as ProviderId)}>
+          {PROVIDERS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <input
+          type="password"
+          placeholder="粘贴 API Key"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <button type="button" disabled={busy || value.trim().length < 8} onClick={() => void save()}>
+          保存
+        </button>
+      </div>
+
+      <table className="keys">
+        <thead>
+          <tr>
+            <th>供应商</th>
+            <th>Key</th>
+            <th>更新时间</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {keys.length === 0 ? (
+            <tr>
+              <td colSpan={4} className="muted">
+                尚未保存任何密钥
+              </td>
+            </tr>
+          ) : (
+            keys.map((k) => (
+              <tr key={k.provider}>
+                <td>{k.provider}</td>
+                <td>****{k.tail4}</td>
+                <td>{k.updatedAt.slice(0, 19).replace('T', ' ')}</td>
+                <td>
+                  <button type="button" onClick={() => void test(k.provider)}>
+                    测试
+                  </button>
+                  <button type="button" onClick={() => void del(k.provider)}>
+                    删除
+                  </button>
+                </td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+
+      {message ? <p className="notice">{message}</p> : null}
+    </section>
+  )
+}

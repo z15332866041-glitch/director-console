@@ -20,6 +20,26 @@ export const SegmentStatusSchema = z.enum([
 ])
 export type SegmentStatus = z.infer<typeof SegmentStatusSchema>
 
+
+/* ---------- 密钥（ADR：DPAPI 密文） ---------- */
+
+export const ProviderIdSchema = z.enum(['openai', 'agnes', 'jimeng', 'seedance', 'runninghub'])
+export type ProviderId = z.infer<typeof ProviderIdSchema>
+
+export const SecretInfoSchema = z.object({
+  provider: ProviderIdSchema,
+  tail4: z.string(),
+  updatedAt: z.string()
+})
+export type SecretInfo = z.infer<typeof SecretInfoSchema>
+
+export const KeyTestResultSchema = z.object({
+  ok: z.boolean(),
+  latencyMs: z.number().nonnegative().optional(),
+  message: z.string()
+})
+export type KeyTestResult = z.infer<typeof KeyTestResultSchema>
+
 /* ---------- 项目 ---------- */
 
 export const ProjectSchema = z.object({

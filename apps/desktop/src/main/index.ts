@@ -1,9 +1,11 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, safeStorage } from 'electron'
 import { join } from 'node:path'
 import { initLogger, log } from './log/logger'
 import { registerAppChannels } from './ipc/register'
 import { registerProjectChannels } from './ipc/project'
 import { createProjectService } from './services/projectService'
+import { createSecretService } from './services/secretService'
+import { registerSettingsChannels } from './ipc/settings'
 
 const isDev = !app.isPackaged
 
@@ -60,6 +62,17 @@ if (!gotLock) {
       recentFile: join(app.getPath('userData'), 'recent-projects.json')
     })
     registerProjectChannels(projectService)
+
+    const secretService = createSecretService({
+      filePath: join(app.getPath('userData'), 'secrets.json'),
+      crypto: {
+        available: () => safeStorage.isEncryptionAvailable(),
+        encrypt: (plain) => safeStorage.encryptString(plain).toString('base64'),
+        decrypt: (cipher) => safeStorage.decryptString(Buffer.from(cipher, 'base64'))
+      }
+    })
+    registerSettingsChannels(secretService)
+
     createWindow()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

@@ -47,8 +47,9 @@ export const IPC = {
     upsert: 'dc:voice:upsert'
   },
   settings: {
-    get: 'dc:settings:get',
-    set: 'dc:settings:set',
+    listKeys: 'dc:settings:listKeys',
+    setKey: 'dc:settings:setKey',
+    deleteKey: 'dc:settings:deleteKey',
     testKey: 'dc:settings:testKey'
   },
   event: {

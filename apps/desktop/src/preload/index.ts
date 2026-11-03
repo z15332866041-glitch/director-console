@@ -32,6 +32,15 @@ const api = {
     open: (input: { path: string }): Promise<DcResult<unknown>> => invoke(IPC.project.open, input),
     close: (input: { path: string }): Promise<DcResult<void>> => invoke(IPC.project.close, input),
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent)
+  },
+  settings: {
+    listKeys: (): Promise<DcResult<unknown>> => invoke(IPC.settings.listKeys),
+    setKey: (input: { provider: string; key: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.settings.setKey, input),
+    deleteKey: (input: { provider: string }): Promise<DcResult<void>> =>
+      invoke(IPC.settings.deleteKey, input),
+    testKey: (input: { provider: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.settings.testKey, input)
   }
 }
 
