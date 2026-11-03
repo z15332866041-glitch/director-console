@@ -67,6 +67,16 @@ describe('generationService', () => {
     projects.close({ path: project.path })
   })
 
+  it('reruns a task as a new version', async () => {
+    const { projects, project, gen } = await setup()
+    const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    const again = gen.rerun({ projectPath: project.path, id: t.id })
+    expect(again.version).toBe(2)
+    expect(again.state).toBe('queued')
+    expect(gen.list({ projectPath: project.path })).toHaveLength(2)
+    projects.close({ path: project.path })
+  })
+
   it('cancels queued tasks', async () => {
     const { projects, project, gen } = await setup()
     const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })

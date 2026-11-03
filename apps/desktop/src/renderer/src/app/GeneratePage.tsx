@@ -20,7 +20,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [graphJson, setGraphJson] = useState('')
   const [busy, setBusy] = useState(false)
   const [tasks, setTasks] = useState<
-    { id: string; segmentNo: number; version: number; state: string; errorCode: string | null }[]
+    { id: string; segmentNo: number; version: number; state: string; errorCode: string | null; file: string | null }[]
   >([])
   const [segNo, setSegNo] = useState('1')
 
@@ -63,6 +63,21 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       toast.ok(`队列执行：${r.data.processed} 个，失败 ${r.data.failed}`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const rerun = async (id: string): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.generation.rerun({ projectPath: project.path, id })
+    if (r.ok) {
+      toast.ok(`已创建重跑 v${r.data.version}`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const openFile = async (file: string): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.generation.openPath({ projectPath: project.path, relPath: file })
+    if (!r.ok) toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const cancel = async (id: string): Promise<void> => {
@@ -156,6 +171,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               <th>版本</th>
               <th>状态</th>
               <th>错误</th>
+              <th>文件</th>
               <th />
             </tr>
           </thead>
@@ -166,6 +182,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                 <td>v{t.version}</td>
                 <td>{t.state}</td>
                 <td className="muted">{t.errorCode ?? '—'}</td>
+                <td className="muted">{t.file ?? '—'}</td>
                 <td>
                   {t.state === 'queued' || t.state === 'running' ? (
                     <Button type="button" variant="ghost" onClick={() => void cancel(t.id)}>
@@ -176,6 +193,14 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                       重试
                     </Button>
                   ) : null}
+                  {t.file ? (
+                    <Button type="button" variant="ghost" onClick={() => void openFile(t.file!)}>
+                      打开
+                    </Button>
+                  ) : null}
+                  <Button type="button" variant="ghost" onClick={() => void rerun(t.id)}>
+                    重跑
+                  </Button>
                 </td>
               </tr>
             ))}

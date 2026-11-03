@@ -40,7 +40,10 @@ const api = {
       invoke(IPC.generation.start, input),
     cancel: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.cancel, input),
     retry: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.retry, input),
-    run: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.run, input)
+    run: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.run, input),
+    rerun: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.rerun, input),
+    openPath: (input: { projectPath: string; relPath: string }): Promise<DcResult<void>> =>
+      invoke(IPC.generation.openPath, input)
   },
   workflow: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.workflow.list, input),

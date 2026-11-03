@@ -26,6 +26,7 @@ export interface GenerationService {
   list(input: { projectPath: string }): GenerationTask[]
   cancel(input: { projectPath: string; id: string }): void
   retry(input: { projectPath: string; id: string }): void
+  rerun(input: { projectPath: string; id: string }): GenerationTask
   runQueue(input: {
     projectPath: string
     executor: GenerationExecutor
@@ -111,6 +112,31 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
         throw appError('validate', 'VALIDATION', '只有失败/取消的任务可重试')
       }
       db.prepare("UPDATE generation SET state = 'queued', error_code = NULL WHERE id = ?").run(id)
+    },
+
+    rerun({ projectPath, id }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db.prepare('SELECT * FROM generation WHERE id = ?').get(id) as Record<string, unknown> | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '找不到任务')
+      const segId = String(row['segment_id'])
+      const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(segId) as {
+        v: number | null
+      }
+      const version = (max.v ?? 0) + 1
+      const newId = randomUUID()
+      db.prepare(
+        'INSERT INTO generation (id, segment_id, version, provider, workflow_profile_id, request, state) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        newId,
+        segId,
+        version,
+        String(row['provider']),
+        (row['workflow_profile_id'] as string | null) ?? null,
+        (row['request'] as string | null) ?? null,
+        'queued'
+      )
+      return query(db, 'WHERE g.id = ?', [newId])[0]!
     },
 
     async runQueue({ projectPath, executor, concurrency = 1 }) {

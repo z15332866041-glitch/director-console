@@ -40,6 +40,8 @@ export interface DcApi {
     cancel(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
     retry(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
     run(input: { projectPath: string }): Promise<DcResultOrError<{ processed: number; failed: number }>>
+    rerun(input: { projectPath: string; id: string }): Promise<DcResultOrError<{ id: string; version: number }>>
+    openPath(input: { projectPath: string; relPath: string }): Promise<DcResultOrError<void>>
   }
   workflow: {
     list(input: { projectPath: string }): Promise<

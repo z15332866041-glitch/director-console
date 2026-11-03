@@ -54,7 +54,9 @@ export const IPC = {
     cancel: 'dc:generation:cancel',
     list: 'dc:generation:list',
     retry: 'dc:generation:retry',
-    run: 'dc:generation:run'
+    run: 'dc:generation:run',
+    rerun: 'dc:generation:rerun',
+    openPath: 'dc:generation:openPath'
   },
   approval: {
     submit: 'dc:approval:submit',

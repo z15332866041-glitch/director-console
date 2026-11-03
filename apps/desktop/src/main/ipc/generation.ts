@@ -21,6 +21,7 @@ export function registerGenerationChannels(
   )
   register(IPC.generation.cancel, project.extend({ id: z.string().min(1) }), (input) => svc.cancel(input))
   register(IPC.generation.retry, project.extend({ id: z.string().min(1) }), (input) => svc.retry(input))
+  register(IPC.generation.rerun, project.extend({ id: z.string().min(1) }), (input) => svc.rerun(input))
   register(IPC.generation.run, project, ({ projectPath }) =>
     svc.runQueue({ projectPath, executor: getExecutor(projectPath) })
   )

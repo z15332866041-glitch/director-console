@@ -16,6 +16,7 @@ import { registerPromptChannels } from './ipc/prompt'
 import { registerAssetChannels } from './ipc/asset'
 import { registerWorkflowChannels } from './ipc/workflow'
 import { registerGenerationChannels } from './ipc/generation'
+import { registerAppFileChannels } from './ipc/app'
 import { createGenerationService } from './services/generationService'
 import { createRunningHubExecutor } from './services/runninghubExecutor'
 import { createRunningHubClient } from '@dc/adapters'
@@ -134,6 +135,7 @@ if (!gotLock) {
         apiKey: key
       })
     }
+    registerAppFileChannels()
     registerGenerationChannels(createGenerationService({ getDb: (p) => projectService.getDb(p) }), (projectPath) =>
       createRunningHubExecutor(projectPath, { getDb: (p) => projectService.getDb(p), client: getRunningHub() })
     )
