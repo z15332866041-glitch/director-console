@@ -13,12 +13,12 @@ function setup() {
 }
 
 describe('scriptService', () => {
-  it('imports, copies and stores structured', () => {
+  it('imports, copies and stores structured', async () => {
     const { root, svc, project } = setup()
     const src = join(root, 'a.txt')
     writeFileSync(src, '第1场 客厅\n小明：走。\n第2场 街道\n（空镜）', 'utf-8')
     const script = createScriptService({ getDb: (p) => svc.getDb(p) })
-    const r = script.importScript({ projectPath: project.path, sourcePath: src })
+    const r = await script.importScript({ projectPath: project.path, sourcePath: src })
     expect(r.structured.scenes).toHaveLength(2)
     expect(sortedFiles(join(project.path, '剧本', '导入'))).toContain('a.txt')
     expect(readFileSync(join(project.path, '剧本', '正文.md'), 'utf-8')).toContain('第1场')
@@ -27,12 +27,12 @@ describe('scriptService', () => {
     svc.close({ path: project.path })
   })
 
-  it('errors without open project', () => {
+  it('errors without open project', async () => {
     const { root, svc } = setup()
     const src = join(root, 'a.txt')
     writeFileSync(src, 'x', 'utf-8')
     const script = createScriptService({ getDb: (p) => svc.getDb(p) })
-    expect(() => script.importScript({ projectPath: join(root, 'nope'), sourcePath: src })).toThrowError(/先打开项目/)
+    await expect(script.importScript({ projectPath: join(root, 'nope'), sourcePath: src })).rejects.toThrowError(/先打开项目/)
   })
 })
 

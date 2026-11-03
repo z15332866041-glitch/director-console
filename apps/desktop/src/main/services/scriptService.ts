@@ -5,26 +5,42 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError, ScriptStructuredSchema } from '@dc/contracts'
 import type { ScriptDoc, ScriptStructured } from '@dc/contracts'
 import { commitAll } from './workspaceService'
-import { parseScript } from './scriptParser'
+import { parseScript, parseText } from './scriptParser'
+import { extOf, extractDocxText, extractPdfText } from './scriptExtract'
 
 export interface ScriptService {
-  importScript(input: { projectPath: string; sourcePath: string }): {
+  importScript(input: { projectPath: string; sourcePath: string }): Promise<{
     doc: ScriptDoc
     structured: ScriptStructured
     encoding: string
-  }
+  }>
   get(input: { projectPath: string }): ScriptDoc | null
 }
 
 export function createScriptService(deps: { getDb: (path: string) => DatabaseSync | null }): ScriptService {
   return {
-    importScript({ projectPath, sourcePath }) {
+    async importScript({ projectPath, sourcePath }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!existsSync(sourcePath)) throw appError('validate', 'NOT_FOUND', `源文件不存在：${sourcePath}`)
 
       const buf = readFileSync(sourcePath)
-      const { structured, encoding } = parseScript(buf)
+      const ext = extOf(sourcePath)
+      let structured: ScriptStructured
+      let encoding: string
+      if (ext === '.docx') {
+        structured = parseText(await extractDocxText(buf))
+        encoding = 'docx'
+      } else if (ext === '.pdf') {
+        structured = parseText(await extractPdfText(buf))
+        encoding = 'pdf'
+      } else if (ext === '.txt' || ext === '.md' || ext === '.markdown' || ext === '') {
+        const parsed = parseScript(buf)
+        structured = parsed.structured
+        encoding = parsed.encoding
+      } else {
+        throw appError('validate', 'VALIDATION', `不支持的文件类型：${ext}（支持 txt/md/docx/pdf）`)
+      }
       const projectRow = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!projectRow) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
 

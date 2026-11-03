@@ -84,15 +84,18 @@ export function parseScenes(raw: string): Scene[] {
   return scenes
 }
 
-export function parseScript(buf: Buffer): { structured: ScriptStructured; encoding: DecodedText['encoding'] } {
-  const decoded = decodeText(buf)
-  const normalized = stripBom(decoded.text).replace(/\r\n?/g, '\n').trim()
+export function parseText(input: string): ScriptStructured {
+  const normalized = stripBom(input).replace(/\r\n?/g, '\n').trim()
   if (!normalized.trim()) throw appError('validate', 'VALIDATION', '文件内容为空')
   const scenes = parseScenes(normalized)
-  const structured = ScriptStructuredSchema.parse({
+  return ScriptStructuredSchema.parse({
     raw: normalized,
     scenes,
     stats: { chars: normalized.length, scenes: scenes.length }
   })
-  return { structured, encoding: decoded.encoding }
+}
+
+export function parseScript(buf: Buffer): { structured: ScriptStructured; encoding: DecodedText['encoding'] } {
+  const decoded = decodeText(buf)
+  return { structured: parseText(decoded.text), encoding: decoded.encoding }
 }

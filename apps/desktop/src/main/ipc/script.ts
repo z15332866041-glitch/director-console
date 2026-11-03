@@ -11,7 +11,7 @@ export function registerScriptChannels(svc: ScriptService): void {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const options = {
       properties: ['openFile' as const],
-      filters: [{ name: '剧本文本', extensions: ['txt', 'md', 'markdown'] }]
+      filters: [{ name: '剧本', extensions: ['txt', 'md', 'markdown', 'docx', 'pdf'] }]
     }
     const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     const filePath = r.filePaths[0]

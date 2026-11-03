@@ -51,7 +51,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
         <div>
           <h2>剧本</h2>
           <p className="subtitle">
-            {project.name} · 支持 txt / md（UTF-8 / GBK / UTF-16）{encoding ? ` · 上次编码 ${encoding}` : ''}
+            {project.name} · 支持 txt / md / docx / pdf（编码自动识别；扫描件提示先 OCR）{encoding ? ` · 上次编码 ${encoding}` : ''}
           </p>
         </div>
         <Button type="button" onClick={() => void importScript()} disabled={busy}>

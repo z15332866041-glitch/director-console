@@ -94,10 +94,10 @@ git log --oneline -5 -- apps/desktop/src/main
 
 | 项 | 值 |
 |---|---|
-| 阶段 | **Sprint 1 进行中**：008 完成，下一张 009（docx/pdf 导入） |
-| 下一张工单 | `TICKET-009`（docx/pdf 导入） |
+| 阶段 | **Sprint 1 进行中**：008–009 完成，下一张 010（LLM Provider） |
+| 下一张工单 | `TICKET-010`（LLMProvider + JSON 结构化调用） |
 | 阻塞项 | 无。P0-1~P0-4 已全部解除（见 [00 §0.4](00_项目总纲.md)） |
-| 已完成工单 | `001`–`008`（2026-11-03） |
+| 已完成工单 | `001`–`009`（2026-11-03） |
 | 已冻结契约 | `Result/AppError`、域模型 zod、Provider 接口、IPC/RPC 常量（TICKET-002 起冻结） |
 
 ---
