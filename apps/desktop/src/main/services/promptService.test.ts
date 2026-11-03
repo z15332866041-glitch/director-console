@@ -63,6 +63,30 @@ describe('promptService', () => {
     projects.close({ path: project.path })
   })
 
+  it('lists rendered revisions and saves manual edits', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const list = svc.list({ projectPath: project.path })
+    expect(list[0]?.rev).toBe(1)
+    expect(list[0]?.edited).toBe(false)
+
+    const saved = svc.save({ projectPath: project.path, no: list[0]!.no, text: '手改后的提示词' })
+    expect(saved.rev).toBe(2)
+    expect(saved.edited).toBe(true)
+    const after = svc.list({ projectPath: project.path })
+    expect(after[0]?.text).toBe('手改后的提示词')
+    expect(readFileSync(join(project.path, '提示词', '段-001.md'), 'utf-8')).toBe('手改后的提示词')
+    projects.close({ path: project.path })
+  })
+
+  it('rejects empty manual edit', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    expect(() => svc.save({ projectPath: project.path, no: 1, text: '  ' })).toThrowError(/不能为空/)
+    projects.close({ path: project.path })
+  })
+
   it('rejects unknown style', async () => {
     const { projects, project } = await setup()
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })

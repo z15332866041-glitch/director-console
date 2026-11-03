@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -12,8 +13,18 @@ export interface StyleInfo {
   model?: string
 }
 
+export interface PromptSegment {
+  no: number
+  text: string
+  rev: number
+  styleId: string | null
+  edited: boolean
+}
+
 export interface PromptService {
   listStyles(): StyleInfo[]
+  list(input: { projectPath: string }): PromptSegment[]
+  save(input: { projectPath: string; no: number; text: string }): PromptSegment
   render(input: { projectPath: string; styleId: string }): { files: string[]; segments: { no: number; text: string }[] }
 }
 
@@ -40,7 +51,57 @@ export function createPromptService(deps: {
     return dir
   }
 
+  function insertRev(
+    db: DatabaseSync,
+    segmentId: string,
+    text: string,
+    styleId: string,
+    styleVersion: string,
+    createdBy: 'template' | 'manual'
+  ): number {
+    const max = db.prepare('SELECT MAX(rev) AS r FROM prompt_rev WHERE segment_id = ?').get(segmentId) as { r: number | null }
+    const rev = (max.r ?? 0) + 1
+    db.prepare(
+      'INSERT INTO prompt_rev (id, segment_id, rev, text, skill_id, style_id, style_version, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(randomUUID(), segmentId, rev, text, 'director-console', styleId, styleVersion, createdBy)
+    return rev
+  }
+
   return {
+    list({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) return []
+      const segs = db.prepare('SELECT id, no FROM segment ORDER BY no').all() as { id: string; no: number }[]
+      return segs.map((seg) => {
+        const row = db
+          .prepare('SELECT text, rev, style_id, created_by FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+          .get(seg.id) as { text: string; rev: number; style_id: string; created_by: string } | undefined
+        return {
+          no: seg.no,
+          text: row?.text ?? '',
+          rev: row?.rev ?? 0,
+          styleId: row?.style_id ?? null,
+          edited: row?.created_by === 'manual'
+        }
+      })
+    },
+
+    save({ projectPath, no, text }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      if (!text.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
+      const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(no) as { id: string } | undefined
+      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${no} 段`)
+      const latest = db
+        .prepare('SELECT style_id, style_version FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+        .get(seg.id) as { style_id: string; style_version: string } | undefined
+      const rev = insertRev(db, seg.id, text, latest?.style_id ?? 'manual', latest?.style_version ?? '?', 'manual')
+      mkdirSync(join(projectPath, '提示词'), { recursive: true })
+      writeFileSync(join(projectPath, '提示词', `段-${String(no).padStart(3, '0')}.md`), text, 'utf-8')
+      commitAll(projectPath, `[④提示词] 手改: 第 ${no} 段 rev${rev}`)
+      return { no, text, rev, styleId: latest?.style_id ?? null, edited: true }
+    },
+
     listStyles() {
       if (!existsSync(deps.templatesDir)) return []
       return readdirSync(deps.templatesDir)
@@ -108,6 +169,7 @@ export function createPromptService(deps: {
         const no = Number(seg['no'])
         const file = join(outDir, `段-${String(no).padStart(3, '0')}.md`)
         writeFileSync(file, rendered.text, 'utf-8')
+        insertRev(db, String(seg['id']), rendered.text, styleId, String(JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf-8'))['version'] ?? '?'), 'template')
         files.push(file)
         segments.push({ no, text: rendered.text })
       }

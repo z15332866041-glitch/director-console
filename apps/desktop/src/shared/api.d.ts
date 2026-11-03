@@ -27,6 +27,12 @@ export interface DcApi {
     render(input: { projectPath: string; styleId: string }): Promise<
       DcResultOrError<{ files: string[]; segments: { no: number; text: string }[] }>
     >
+    list(input: { projectPath: string }): Promise<
+      DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }[]>
+    >
+    save(input: { projectPath: string; no: number; text: string }): Promise<
+      DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }>
+    >
   }
   storyboard: {
     generate(input: {

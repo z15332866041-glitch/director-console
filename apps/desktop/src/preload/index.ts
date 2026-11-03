@@ -37,7 +37,10 @@ const api = {
   prompt: {
     styles: (): Promise<DcResult<unknown>> => invoke(IPC.prompt.styles),
     render: (input: { projectPath: string; styleId: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.prompt.render, input)
+      invoke(IPC.prompt.render, input),
+    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.prompt.list, input),
+    save: (input: { projectPath: string; no: number; text: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.prompt.save, input)
   },
   storyboard: {
     generate: (input: {

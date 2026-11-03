@@ -24,6 +24,7 @@ export const IPC = {
   prompt: {
     render: 'dc:prompt:render',
     styles: 'dc:prompt:styles',
+    list: 'dc:prompt:list',
     save: 'dc:prompt:save',
     diff: 'dc:prompt:diff',
     chatEdit: 'dc:prompt:chatEdit'
