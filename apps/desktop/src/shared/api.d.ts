@@ -33,6 +33,12 @@ export interface DcApi {
     save(input: { projectPath: string; no: number; text: string }): Promise<
       DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }>
     >
+    diff(input: { projectPath: string; no: number }): Promise<
+      DcResultOrError<{ fromRev: number; toRev: number; lines: { type: 'same' | 'add' | 'del'; text: string }[] }>
+    >
+    chatEdit(input: { projectPath: string; no: number; instruction: string }): Promise<
+      DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }>
+    >
   }
   storyboard: {
     generate(input: {

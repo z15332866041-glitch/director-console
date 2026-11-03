@@ -548,3 +548,26 @@ body {
   font: 12.5px/1.6 'Consolas', 'Microsoft YaHei', monospace;
   resize: vertical;
 }
+
+.diff {
+  font: 12px/1.5 'Consolas', monospace;
+  background: #0f1317;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px;
+  max-height: 260px;
+  overflow: auto;
+  margin-bottom: 8px;
+}
+
+.diff-add {
+  color: #6fcf97;
+}
+
+.diff-del {
+  color: #e07b78;
+}
+
+.diff-same {
+  color: var(--muted);
+}

@@ -40,7 +40,10 @@ const api = {
       invoke(IPC.prompt.render, input),
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.prompt.list, input),
     save: (input: { projectPath: string; no: number; text: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.prompt.save, input)
+      invoke(IPC.prompt.save, input),
+    diff: (input: { projectPath: string; no: number }): Promise<DcResult<unknown>> => invoke(IPC.prompt.diff, input),
+    chatEdit: (input: { projectPath: string; no: number; instruction: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.prompt.chatEdit, input)
   },
   storyboard: {
     generate: (input: {

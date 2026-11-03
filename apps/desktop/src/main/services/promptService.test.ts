@@ -6,6 +6,7 @@ import { createProjectService } from './projectService'
 import { createScriptService } from './scriptService'
 import { createStoryboardService } from './storyboardService'
 import { createPromptService } from './promptService'
+import { appError } from '@dc/contracts'
 
 const templatesDir = join(process.cwd(), '..', '..', 'templates', 'styles')
 
@@ -84,6 +85,34 @@ describe('promptService', () => {
     const { projects, project } = await setup()
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
     expect(() => svc.save({ projectPath: project.path, no: 1, text: '  ' })).toThrowError(/不能为空/)
+    projects.close({ path: project.path })
+  })
+
+  it('diffs two revisions', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    svc.save({ projectPath: project.path, no: 1, text: '第一行\n新行' })
+    const d = svc.diff({ projectPath: project.path, no: 1 })
+    expect(d.toRev).toBe(2)
+    expect(d.lines.some((l) => l.type === 'add')).toBe(true)
+    projects.close({ path: project.path })
+  })
+
+  it('rewrites with llm and keeps a revision', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const llm = {
+      completeJson: async (): Promise<{ ok: false; error: ReturnType<typeof appError> }> => ({
+        ok: false,
+        error: appError('run', 'PROVIDER_ERROR', 'unused')
+      }),
+      complete: async (): Promise<{ ok: true; data: string }> => ({ ok: true, data: '改写后的提示词' })
+    }
+    const r = await svc.rewrite({ projectPath: project.path, no: 1, instruction: '更克制', llm })
+    expect(r.rev).toBe(2)
+    expect(r.text).toBe('改写后的提示词')
     projects.close({ path: project.path })
   })
 

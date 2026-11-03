@@ -105,7 +105,7 @@ if (!gotLock) {
       ].filter((x): x is string => Boolean(x))
       return candidates.find((c) => existsSync(join(c, 'minimax-h3', 'meta.json'))) ?? candidates[0]!
     })()
-    registerPromptChannels(createPromptService({ getDb: (p) => projectService.getDb(p), templatesDir }))
+    registerPromptChannels(createPromptService({ getDb: (p) => projectService.getDb(p), templatesDir }), getLlm)
 
     createWindow()
     app.on('activate', () => {

@@ -11,6 +11,7 @@ import { extOf, extractDocxText, extractPdfText } from './scriptExtract'
 
 export interface LlmLike {
   completeJson<T>(req: LlmRequest, parse: (v: unknown) => T): Promise<Result<T>>
+  complete?(req: LlmRequest): Promise<Result<string>>
 }
 
 export interface ScriptService {

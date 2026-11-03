@@ -24,6 +24,8 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const [styleId, setStyleId] = useState('minimax-h3')
   const [segments, setSegments] = useState<Segment[]>([])
   const [busy, setBusy] = useState(false)
+  const [diff, setDiff] = useState<{ no: number; fromRev: number; toRev: number; lines: { type: string; text: string }[] } | null>(null)
+  const [instr, setInstr] = useState<Record<number, string>>({})
 
   const load = async (): Promise<void> => {
     if (!project) return
@@ -62,6 +64,29 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     setBusy(false)
     if (r.ok) {
       toast.ok(`第 ${seg.no} 段已保存 rev${r.data.rev}`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const showDiff = async (no: number): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.prompt.diff({ projectPath: project.path, no })
+    if (r.ok) setDiff({ no, ...r.data })
+    else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const rewrite = async (no: number): Promise<void> => {
+    if (!project) return
+    const instruction = (instr[no] ?? '').trim()
+    if (!instruction) {
+      toast.warn('先填写改写指令')
+      return
+    }
+    setBusy(true)
+    const r = await window.dc.prompt.chatEdit({ projectPath: project.path, no, instruction })
+    setBusy(false)
+    if (r.ok) {
+      toast.ok(`第 ${no} 段已改写 rev${r.data.rev}`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -109,10 +134,39 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
               <strong>
                 第 {s.no} 段 · rev{s.rev} {s.edited ? '· 手改' : '· 模板'}
               </strong>
-              <Button type="button" variant="ghost" onClick={() => void save(s)} disabled={busy}>
-                保存本段
+              <span className="row" style={{ margin: 0, gap: 6 }}>
+                <Button type="button" variant="ghost" onClick={() => void showDiff(s.no)} disabled={busy}>
+                  对比上一版
+                </Button>
+                <Button type="button" variant="ghost" onClick={() => void save(s)} disabled={busy}>
+                  保存本段
+                </Button>
+              </span>
+            </div>
+            <div className="row" style={{ margin: '0 0 6px' }}>
+              <input
+                className="input"
+                placeholder="改写指令（如：更克制、缩短到 3 行）"
+                value={instr[s.no] ?? ''}
+                onChange={(e) => setInstr({ ...instr, [s.no]: e.target.value })}
+              />
+              <Button type="button" onClick={() => void rewrite(s.no)} disabled={busy}>
+                AI 改写
               </Button>
             </div>
+            {diff?.no === s.no ? (
+              <div className="diff">
+                <p className="muted">
+                  rev{diff.fromRev} → rev{diff.toRev}
+                </p>
+                {diff.lines.map((l, i) => (
+                  <div key={i} className={`diff-${l.type}`}>
+                    {l.type === 'add' ? '+ ' : l.type === 'del' ? '- ' : '  '}
+                    {l.text}
+                  </div>
+                ))}
+              </div>
+            ) : null}
             <textarea
               className="prompt-editor"
               value={s.text}

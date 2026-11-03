@@ -3,8 +3,10 @@ import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
-import { renderPrompt } from '@dc/core'
+import { diffLines, renderPrompt } from '@dc/core'
+import type { DiffLine } from '@dc/core'
 import { commitAll } from './workspaceService'
+import type { LlmLike } from './scriptService'
 
 export interface StyleInfo {
   id: string
@@ -25,6 +27,8 @@ export interface PromptService {
   listStyles(): StyleInfo[]
   list(input: { projectPath: string }): PromptSegment[]
   save(input: { projectPath: string; no: number; text: string }): PromptSegment
+  diff(input: { projectPath: string; no: number }): { fromRev: number; toRev: number; lines: DiffLine[] }
+  rewrite(input: { projectPath: string; no: number; instruction: string; llm: LlmLike }): Promise<PromptSegment>
   render(input: { projectPath: string; styleId: string }): { files: string[]; segments: { no: number; text: string }[] }
 }
 
@@ -57,7 +61,7 @@ export function createPromptService(deps: {
     text: string,
     styleId: string,
     styleVersion: string,
-    createdBy: 'template' | 'manual'
+    createdBy: 'template' | 'manual' | 'ai'
   ): number {
     const max = db.prepare('SELECT MAX(rev) AS r FROM prompt_rev WHERE segment_id = ?').get(segmentId) as { r: number | null }
     const rev = (max.r ?? 0) + 1
@@ -100,6 +104,45 @@ export function createPromptService(deps: {
       writeFileSync(join(projectPath, '提示词', `段-${String(no).padStart(3, '0')}.md`), text, 'utf-8')
       commitAll(projectPath, `[④提示词] 手改: 第 ${no} 段 rev${rev}`)
       return { no, text, rev, styleId: latest?.style_id ?? null, edited: true }
+    },
+
+    diff({ projectPath, no }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(no) as { id: string } | undefined
+      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${no} 段`)
+      const revs = db
+        .prepare('SELECT rev, text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 2')
+        .all(seg.id) as { rev: number; text: string }[]
+      if (revs.length < 2) throw appError('validate', 'VALIDATION', '需要至少两个版本才能比较')
+      const [to, from] = revs
+      return { fromRev: from!.rev, toRev: to!.rev, lines: diffLines(from!.text, to!.text) }
+    },
+
+    async rewrite({ projectPath, no, instruction, llm }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      if (!instruction.trim()) throw appError('validate', 'VALIDATION', '请填写改写指令')
+      const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(no) as { id: string } | undefined
+      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${no} 段`)
+      const latest = db
+        .prepare('SELECT text, style_id, style_version FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+        .get(seg.id) as { text: string; style_id: string; style_version: string } | undefined
+      if (!latest) throw appError('validate', 'VALIDATION', '该段还没有提示词')
+      if (!llm.complete) throw appError('run', 'PROVIDER_ERROR', '当前 LLM 不支持文本改写')
+      const result = await llm.complete({
+        system:
+          '你是短剧提示词编辑。按用户指令改写提示词，保持原有段落结构与变量说明，不新增事实、不解释。只输出改写后的全文。',
+        temperature: 0.3,
+        messages: [{ role: 'user', content: `指令：${instruction}\n\n原文：\n${latest.text}` }]
+      })
+      if (!result.ok) throw result.error
+      const text = result.data.trim()
+      if (!text) throw appError('run', 'PROVIDER_ERROR', 'LLM 返回空内容')
+      const rev = insertRev(db, seg.id, text, latest.style_id, latest.style_version, 'ai')
+      writeFileSync(join(projectPath, '提示词', `段-${String(no).padStart(3, '0')}.md`), text, 'utf-8')
+      commitAll(projectPath, `[④提示词] 改写: 第 ${no} 段 rev${rev}`)
+      return { no, text, rev, styleId: latest.style_id, edited: true }
     },
 
     listStyles() {
