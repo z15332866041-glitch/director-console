@@ -27,6 +27,7 @@ export interface DcApi {
       DcResultOrError<{ segmentNo: number; version: number; file: string | null; verdict: string | null; note: string | null; at: string | null }[]>
     >
     submit(input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): Promise<DcResultOrError<unknown>>
+    batchPass(input: { projectPath: string }): Promise<DcResultOrError<{ passed: number; skipped: number }>>
   }
   qc: {
     setVlm(input: { projectPath: string; enabled: boolean; costPerCheck?: number }): Promise<

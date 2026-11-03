@@ -37,7 +37,8 @@ const api = {
   approval: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.approval.list, input),
     submit: (input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.approval.submit, input)
+      invoke(IPC.approval.submit, input),
+    batchPass: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.approval.batchPass, input)
   },
   qc: {
     ocrCheck: (input: { projectPath: string; json: string }): Promise<DcResult<unknown>> => invoke(IPC.qc.ocrCheck, input),

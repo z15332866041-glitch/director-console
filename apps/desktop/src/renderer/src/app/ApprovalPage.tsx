@@ -17,6 +17,7 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
   const [rows, setRows] = useState<Row[]>([])
   const [notes, setNotes] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
+  const [onlyIssues, setOnlyIssues] = useState(false)
 
   const load = async (): Promise<void> => {
     if (!project) return
@@ -27,6 +28,15 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
   useEffect(() => {
     void load()
   }, [project?.path])
+
+  const batchPass = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.approval.batchPass({ projectPath: project.path })
+    if (r.ok) {
+      toast.ok(`批量通过 ${r.data.passed} 段，跳过 ${r.data.skipped} 段`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
 
   const submit = async (segmentNo: number, verdict: 'pass' | 'reject'): Promise<void> => {
     if (!project) return
@@ -58,6 +68,14 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
     <section className="panel">
       <h2>逐段审批</h2>
       <p className="subtitle">看最新生成版本，通过或驳回；驳回必须写原因。</p>
+      <div className="row">
+        <Button type="button" variant="ghost" onClick={() => void batchPass()} disabled={busy}>
+          整批通过
+        </Button>
+        <label className="muted">
+          <input type="checkbox" checked={onlyIssues} onChange={(e) => setOnlyIssues(e.target.checked)} /> 只看问题段
+        </label>
+      </div>
 
       {rows.length === 0 ? (
         <EmptyState title="还没有分段" hint="先完成剧本与分镜。" />
@@ -74,7 +92,9 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
+            {rows
+              .filter((r) => !onlyIssues || r.verdict !== 'pass')
+              .map((r) => (
               <tr key={r.segmentNo}>
                 <td>{r.segmentNo}</td>
                 <td>v{r.version || '—'}</td>

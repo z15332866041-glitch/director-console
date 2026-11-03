@@ -81,7 +81,8 @@ export const IPC = {
   approval: {
     submit: 'dc:approval:submit',
     batch: 'dc:approval:batch',
-    list: 'dc:approval:list'
+    list: 'dc:approval:list',
+    batchPass: 'dc:approval:batchPass'
   },
   qc: {
     run: 'dc:qc:run',

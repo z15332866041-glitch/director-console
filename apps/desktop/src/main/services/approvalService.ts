@@ -15,6 +15,7 @@ export interface ApprovalRow {
 export interface ApprovalService {
   list(input: { projectPath: string }): ApprovalRow[]
   submit(input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): ApprovalRow
+  batchPass(input: { projectPath: string }): { passed: number; skipped: number }
 }
 
 export function createApprovalService(deps: { getDb: (path: string) => DatabaseSync | null }): ApprovalService {
@@ -39,6 +40,23 @@ export function createApprovalService(deps: { getDb: (path: string) => DatabaseS
           at: appr?.at ?? null
         }
       })
+    },
+
+    batchPass({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const rows = this.list({ projectPath })
+      let passed = 0
+      let skipped = 0
+      for (const row of rows) {
+        if (!row.file || row.verdict === 'pass') {
+          skipped++
+          continue
+        }
+        this.submit({ projectPath, segmentNo: row.segmentNo, verdict: 'pass', note: '批量通过' })
+        passed++
+      }
+      return { passed, skipped }
     },
 
     submit({ projectPath, segmentNo, verdict, note }) {

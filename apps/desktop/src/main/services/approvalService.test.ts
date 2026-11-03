@@ -30,6 +30,16 @@ describe('approvalService', () => {
     projects.close({ path: project.path })
   })
 
+  it('batch passes segments with files', () => {
+    const { projects, project, appr } = setup()
+    const first = appr.batchPass({ projectPath: project.path })
+    expect(first.passed).toBe(1)
+    const again = appr.batchPass({ projectPath: project.path })
+    expect(again.passed).toBe(0)
+    expect(again.skipped).toBe(1)
+    projects.close({ path: project.path })
+  })
+
   it('requires a reason for reject', () => {
     const { projects, project, appr } = setup()
     expect(() => appr.submit({ projectPath: project.path, segmentNo: 1, verdict: 'reject' })).toThrowError(/原因/)
