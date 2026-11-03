@@ -34,6 +34,13 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  generation: {
+    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.list, input),
+    start: (input: { projectPath: string; segmentNo: number; prompt: string; profileId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.generation.start, input),
+    cancel: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.cancel, input),
+    retry: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.retry, input)
+  },
   workflow: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.workflow.list, input),
     import: (input: { projectPath: string; name: string; workflowId: string; graphJson: string }): Promise<DcResult<unknown>> =>

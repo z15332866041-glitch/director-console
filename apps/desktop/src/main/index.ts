@@ -15,6 +15,8 @@ import { registerStoryboardChannels } from './ipc/storyboard'
 import { registerPromptChannels } from './ipc/prompt'
 import { registerAssetChannels } from './ipc/asset'
 import { registerWorkflowChannels } from './ipc/workflow'
+import { registerGenerationChannels } from './ipc/generation'
+import { createGenerationService } from './services/generationService'
 import { createWorkflowService } from './services/workflowService'
 import { createAssetService } from './services/assetService'
 import { createImageService } from './services/imageService'
@@ -122,6 +124,7 @@ if (!gotLock) {
       })
     }
     registerWorkflowChannels(createWorkflowService({ getDb: (p) => projectService.getDb(p) }))
+    registerGenerationChannels(createGenerationService({ getDb: (p) => projectService.getDb(p) }))
     registerAssetChannels(
       createAssetService({ getDb: (p) => projectService.getDb(p) }),
       createImageService({ getDb: (p) => projectService.getDb(p) }),

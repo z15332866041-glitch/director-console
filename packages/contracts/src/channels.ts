@@ -51,7 +51,9 @@ export const IPC = {
     preflight: 'dc:generation:preflight',
     start: 'dc:generation:start',
     pause: 'dc:generation:pause',
-    cancel: 'dc:generation:cancel'
+    cancel: 'dc:generation:cancel',
+    list: 'dc:generation:list',
+    retry: 'dc:generation:retry'
   },
   approval: {
     submit: 'dc:approval:submit',

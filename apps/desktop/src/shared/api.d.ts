@@ -22,6 +22,24 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  generation: {
+    list(input: { projectPath: string }): Promise<
+      DcResultOrError<
+        {
+          id: string
+          segmentNo: number
+          version: number
+          state: string
+          provider: string
+          file: string | null
+          errorCode: string | null
+        }[]
+      >
+    >
+    start(input: { projectPath: string; segmentNo: number; prompt: string; profileId?: string }): Promise<DcResultOrError<unknown>>
+    cancel(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
+    retry(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
+  }
   workflow: {
     list(input: { projectPath: string }): Promise<
       DcResultOrError<

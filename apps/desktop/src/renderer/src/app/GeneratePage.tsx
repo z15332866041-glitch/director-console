@@ -19,11 +19,53 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [workflowId, setWorkflowId] = useState('')
   const [graphJson, setGraphJson] = useState('')
   const [busy, setBusy] = useState(false)
+  const [tasks, setTasks] = useState<
+    { id: string; segmentNo: number; version: number; state: string; errorCode: string | null }[]
+  >([])
+  const [segNo, setSegNo] = useState('1')
 
   const load = async (): Promise<void> => {
     if (!project) return
-    const r = await window.dc.workflow.list({ projectPath: project.path })
+    const [r, t] = await Promise.all([
+      window.dc.workflow.list({ projectPath: project.path }),
+      window.dc.generation.list({ projectPath: project.path })
+    ])
     if (r.ok) setProfiles(r.data)
+    if (t.ok) setTasks(t.data)
+  }
+
+  const enqueue = async (): Promise<void> => {
+    if (!project) return
+    const list = await window.dc.prompt.list({ projectPath: project.path })
+    const seg = list.ok ? list.data.find((x) => x.no === Number(segNo)) : undefined
+    if (!seg?.text) {
+      toast.error('该段还没有提示词，先到提示词页渲染')
+      return
+    }
+    const r = await window.dc.generation.start({
+      projectPath: project.path,
+      segmentNo: Number(segNo),
+      prompt: seg.text,
+      profileId: profiles[0]?.id
+    })
+    if (r.ok) {
+      toast.ok('已加入队列')
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const cancel = async (id: string): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.generation.cancel({ projectPath: project.path, id })
+    if (r.ok) void load()
+    else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const retry = async (id: string): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.generation.retry({ projectPath: project.path, id })
+    if (r.ok) void load()
+    else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   useEffect(() => {
@@ -81,6 +123,51 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           导入档案
         </Button>
       </div>
+
+      <h3 className="subtitle">生成队列</h3>
+      <div className="row">
+        <Input value={segNo} onChange={(e) => setSegNo(e.target.value)} style={{ maxWidth: 90 }} />
+        <Button type="button" onClick={() => void enqueue()} disabled={busy}>
+          按段加入队列
+        </Button>
+        <span className="muted">执行器（RunningHub 提交/轮询）在 028 接入；当前只入队。</span>
+      </div>
+      {tasks.length === 0 ? (
+        <p className="muted">队列为空。</p>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>段</th>
+              <th>版本</th>
+              <th>状态</th>
+              <th>错误</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {tasks.map((t) => (
+              <tr key={t.id}>
+                <td>{t.segmentNo}</td>
+                <td>v{t.version}</td>
+                <td>{t.state}</td>
+                <td className="muted">{t.errorCode ?? '—'}</td>
+                <td>
+                  {t.state === 'queued' || t.state === 'running' ? (
+                    <Button type="button" variant="ghost" onClick={() => void cancel(t.id)}>
+                      取消
+                    </Button>
+                  ) : t.state === 'failed' || t.state === 'cancelled' ? (
+                    <Button type="button" variant="ghost" onClick={() => void retry(t.id)}>
+                      重试
+                    </Button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
 
       {profiles.length === 0 ? (
         <EmptyState title="还没有工作流档案" hint="导入一个 API JSON 后，生成调度会用到它。" />
