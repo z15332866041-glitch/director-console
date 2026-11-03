@@ -11,17 +11,39 @@
 
 | 项 | 状态 |
 |---|---|
-| 需求 | v1.0 已冻结 |
+| 需求 | v1.0 + 增补（模型感知提示词，ADR-008） |
 | 工作流文档 | 已建立（00–08 + 48 张工单排期 + Sprint 0 工单展开） |
 | 代码 | Sprint 0：001 已完成（骨架可构建/可测试），下一张 002 |
-| 决策 | 技术栈 Electron + React + TS + Python sidecar；图片 Agnes + OpenAI；视频 RunningHub + 字节 Seedance；语料 `D:\工作\短剧素材\智启泽州\素材` |
+| 决策 | 技术栈 Electron + React + TS + Python sidecar；图片 Agnes + OpenAI；视频 RunningHub(H3) + 字节 Seedance；语料 `D:\工作\短剧素材\智启泽州\素材` |
 | 当前工单 | `docs/07_任务工单/TICKET-002.md`（契约包） |
+
+## 启动（Windows 必须注意盘符）
+
+**双击 `启动开发.cmd`**（推荐，脚本内已 `cd /d` 到项目目录）。
+
+命令行启动时，如果项目在 D 盘而终端在 C 盘，必须用 `cd /d`：
+
+```bat
+cd /d D:\work\director-console
+pnpm run dev
+```
+
+> 只写 `cd D:\...` 在 cmd 里**不会切换盘符**，随后 `pnpm dev` 会在 `C:\Users\user` 里执行，
+> 报 `ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL / Command "dev" not found`。这不是项目坏了。
+
+其他命令：
+
+```bat
+pnpm run check         :: lint + typecheck + test
+pnpm run build         :: 构建 out/
+pnpm run env:check     :: 环境自检（或双击 检查环境.cmd）
+```
 
 ## 怎么开工
 
-1. 先解除 P0-1：修复该目录所有权，或把项目放到你自建且可写的目录并切换 DSH 工作区。
-2. 打开 [`docs/INDEX.md`](docs/INDEX.md)，按「开工五步」做。
-3. 一次会话只做一张工单；收工按「收工五步」写摘要并提交。
+1. 打开 [`docs/INDEX.md`](docs/INDEX.md)，按「开工五步」做。
+2. 一次会话只做一张工单；收工按「收工五步」写摘要并提交。
+3. 提示词模板与模型风格的对应关系见 [06 ADR-008](docs/06_风险与决策日志.md)。
 
 ## 目录
 
@@ -30,7 +52,13 @@ director-console/
 ├── 导演台需求策划案-v1.0.md      # 需求基线（只读）
 ├── 软件项目工作流文档模板.md      # 原始模板（只读）
 ├── README.md
-└── docs/                        # 工作流真值源
+├── 启动开发.cmd                  # 一键启动（含 cd /d）
+├── 检查环境.cmd                  # 一键环境自检
+├── apps/desktop/                 # Electron 主进程 / preload / React 渲染层
+├── packages/                     # contracts / core / adapters
+├── scripts/                      # env-check 等
+├── templates/                    # 提示词风格模板（TICKET-018 建立）
+└── docs/                         # 工作流真值源
     ├── INDEX.md
     ├── 00_项目总纲.md
     ├── 01_架构设计.md
