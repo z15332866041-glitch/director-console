@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError, ScriptStructuredSchema } from '@dc/contracts'
 import type { ShotDraft } from '@dc/contracts'
-import { planSegments } from '@dc/core'
+import { planSegments, validateStoryboard } from '@dc/core'
+import type { Issue } from '@dc/core'
 import { buildStoryboardRequest, parseStoryboard } from './storyboardPrompt'
 import { commitAll } from './workspaceService'
 import type { LlmLike } from './scriptService'
@@ -36,6 +37,7 @@ export interface StoryboardView {
 export interface StoryboardService {
   get(input: { projectPath: string }): StoryboardView
   save(input: { projectPath: string; shots: ShotDraft[] }): StoryboardResult
+  validate(input: { projectPath: string }): { issues: Issue[]; errors: number; warnings: number }
   generate(input: {
     projectPath: string
     llm: LlmLike
@@ -79,6 +81,42 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
           }
         })
       }
+    },
+
+    validate({ projectPath }) {
+      const view = this.get({ projectPath })
+      const db = deps.getDb(projectPath)
+      let dialogue: { speaker: string; text: string }[] | undefined
+      if (db) {
+        const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
+          | { structured: string }
+          | undefined
+        if (row) {
+          const structured = ScriptStructuredSchema.parse(JSON.parse(row.structured))
+          dialogue = structured.extraction?.dialogue.map((d) => ({ speaker: d.speaker, text: d.text }))
+        }
+      }
+      const result = validateStoryboard({
+        segments: view.segments.map((g) => ({
+          no: g.no,
+          requestedSec: g.timing.requestedSec,
+          frames: g.timing.frames,
+          actualSec: g.timing.actualSec,
+          contentSec: g.timing.contentSec,
+          shots: g.shots.map((s) => ({
+            no: s.no,
+            durSec: s.durSec,
+            visual: s.visual,
+            line: s.line,
+            speaker: s.speaker,
+            camera: s.camera
+          }))
+        })),
+        dialogue
+      })
+      writeFileSync(join(projectPath, '剧本', '校验报告.json'), JSON.stringify(result, null, 2), 'utf-8')
+      commitAll(projectPath, `[③分镜] 校验: ${result.errors} error / ${result.warnings} warn`)
+      return result
     },
 
     save({ projectPath, shots }) {

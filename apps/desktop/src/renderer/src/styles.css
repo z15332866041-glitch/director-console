@@ -499,3 +499,20 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
+
+.issue-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.issue-error {
+  color: #e07b78;
+}
+
+.issue-warn {
+  color: #d8a13a;
+}
+
+.issue-info {
+  color: var(--muted);
+}

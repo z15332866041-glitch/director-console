@@ -32,6 +32,8 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
   const [from, setFrom] = useState('1')
   const [to, setTo] = useState('1')
   const [busy, setBusy] = useState(false)
+  const [issues, setIssues] = useState<{ level: string; code: string; message: string }[]>([])
+  const [summary, setSummary] = useState<{ errors: number; warnings: number } | null>(null)
 
   const load = async (): Promise<void> => {
     if (!project) return
@@ -85,6 +87,18 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const validate = async (): Promise<void> => {
+    if (!project) return
+    setBusy(true)
+    const r = await window.dc.storyboard.validate({ projectPath: project.path })
+    setBusy(false)
+    if (r.ok) {
+      setIssues(r.data.issues)
+      setSummary({ errors: r.data.errors, warnings: r.data.warnings })
+      toast.ok(`校验完成：${r.data.errors} error / ${r.data.warnings} warn`)
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const patch = (i: number, p: Partial<ShotDraft>): void => {
     const next = draft.slice()
     next[i] = { ...next[i]!, ...p }
@@ -120,6 +134,9 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
         <Button type="button" onClick={() => void save()} disabled={busy || draft.length === 0}>
           保存修改
         </Button>
+        <Button type="button" variant="ghost" onClick={() => void validate()} disabled={busy}>
+          校验
+        </Button>
         <span className="muted">{draft.length} 镜</span>
       </div>
 
@@ -131,6 +148,25 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
               <li key={n}>{n}</li>
             ))}
           </ul>
+        </div>
+      ) : null}
+
+      {summary ? (
+        <div className="panel-inner">
+          <h3>
+            校验结果：{summary.errors} error / {summary.warnings} warn
+          </h3>
+          {issues.length === 0 ? (
+            <p className="muted">没有发现问题。</p>
+          ) : (
+            <ul className="issue-list">
+              {issues.map((it, i) => (
+                <li key={i} className={`issue-${it.level}`}>
+                  [{it.level}] {it.code} — {it.message}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       ) : null}
 

@@ -33,6 +33,13 @@ export interface DcApi {
     save(input: { projectPath: string; shots: unknown[] }): Promise<
       DcResultOrError<{ segments: number; shots: number; totalSec: number; notes: string[] }>
     >
+    validate(input: { projectPath: string }): Promise<
+      DcResultOrError<{
+        issues: { level: 'error' | 'warn' | 'info'; code: string; message: string }[]
+        errors: number
+        warnings: number
+      }>
+    >
   }
   script: {
     import(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>

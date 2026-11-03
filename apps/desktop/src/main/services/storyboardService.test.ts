@@ -85,6 +85,28 @@ describe('storyboardService', () => {
     projects.close({ path: project.path })
   })
 
+  it('validates a generated board', async () => {
+    const { projects, project, board } = await setup()
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({ shots: [shot(1, 5), shot(2, 4)], notes: [] })
+      })
+    }
+    await board.generate({ projectPath: project.path, llm, mode: 'all' })
+    const v = board.validate({ projectPath: project.path })
+    expect(v.errors).toBe(0)
+    expect(existsSync(join(project.path, '剧本', '校验报告.json'))).toBe(true)
+    projects.close({ path: project.path })
+  })
+
+  it('flags empty board', async () => {
+    const { projects, project, board } = await setup()
+    const v = board.validate({ projectPath: project.path })
+    expect(v.errors).toBeGreaterThan(0)
+    projects.close({ path: project.path })
+  })
+
   it('rejects shots longer than the window', async () => {
     const { projects, project, board } = await setup()
     const llm = {
