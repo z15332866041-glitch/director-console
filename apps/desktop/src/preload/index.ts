@@ -35,7 +35,9 @@ const api = {
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
   qc: {
-    ocrCheck: (input: { projectPath: string; json: string }): Promise<DcResult<unknown>> => invoke(IPC.qc.ocrCheck, input)
+    ocrCheck: (input: { projectPath: string; json: string }): Promise<DcResult<unknown>> => invoke(IPC.qc.ocrCheck, input),
+    faceCheck: (input: { projectPath: string; json: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.qc.faceCheck, input)
   },
   engine: {
     ping: (): Promise<DcResult<unknown>> => invoke(IPC.engine.ping)

@@ -5,6 +5,7 @@ export * from './diff'
 export * from './consistency'
 export * from './asrMatch'
 export * from './ocrDetect'
+export * from './faceConsistency'
 
 export const CORE_VERSION = '0.1.0'
 

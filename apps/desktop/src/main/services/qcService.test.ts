@@ -36,6 +36,20 @@ describe('qcService', () => {
     projects.close({ path: project.path })
   })
 
+  it('flags face drift', () => {
+    const { projects, project, qc } = setup()
+    const r = qc.faceCheck({
+      projectPath: project.path,
+      json: JSON.stringify({
+        references: [{ character: '小明', embedding: [1, 0, 0] }],
+        samples: [{ segmentNo: 2, character: '小明', embedding: [0, 1, 0] }]
+      })
+    })
+    expect(r.flagged).toBe(1)
+    expect(r.issues.some((i) => i.code === 'FACE_DRIFT')).toBe(true)
+    projects.close({ path: project.path })
+  })
+
   it('rejects bad json', () => {
     const { projects, project, qc } = setup()
     expect(() => qc.ocrCheck({ projectPath: project.path, json: 'nope' })).toThrowError(/JSON/)

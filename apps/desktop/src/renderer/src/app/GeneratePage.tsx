@@ -47,6 +47,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   } | null>(null)
   const [ocrJson, setOcrJson] = useState('')
   const [ocrResult, setOcrResult] = useState<{ subtitleCount: number; overlayCount: number } | null>(null)
+  const [faceJson, setFaceJson] = useState('')
+  const [faceResult, setFaceResult] = useState<{ checked: number; flagged: number; issues: { message: string }[] } | null>(null)
   const [audits, setAudits] = useState<{ id: string; at: string; action: string; target: string | null }[]>([])
   const [batches, setBatches] = useState<
     { id: string; state: string; from: number; to: number; progress: Record<string, number> }[]
@@ -84,6 +86,15 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (r.ok) {
       setCost(r.data)
       toast.ok('成本设置已保存')
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const faceCheck = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.qc.faceCheck({ projectPath: project.path, json: faceJson })
+    if (r.ok) {
+      setFaceResult(r.data)
+      toast.ok(`人脸检查：${r.data.checked} 个样本，${r.data.flagged} 段可疑`)
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -275,6 +286,34 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           </span>
         ) : null}
       </div>
+
+      <h3 className="subtitle">人脸一致性（references/samples JSON）</h3>
+      <textarea
+        className="prompt-editor"
+        rows={4}
+        placeholder='{"references":[{"character":"小明","embedding":[1,0,0]}],"samples":[{"segmentNo":1,"character":"小明","embedding":[0.9,0.1,0]}]}'
+        value={faceJson}
+        onChange={(e) => setFaceJson(e.target.value)}
+      />
+      <div className="row">
+        <Button type="button" onClick={() => void faceCheck()} disabled={busy || !faceJson.trim()}>
+          检查
+        </Button>
+        {faceResult ? (
+          <span className="muted">
+            样本 {faceResult.checked} / 可疑 {faceResult.flagged} 段
+          </span>
+        ) : null}
+      </div>
+      {faceResult?.issues.length ? (
+        <ul className="issue-list">
+          {faceResult.issues.slice(0, 5).map((i, k) => (
+            <li key={k} className="issue-warn">
+              {i.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       <h3 className="subtitle">审计日志</h3>
       {audits.length === 0 ? (

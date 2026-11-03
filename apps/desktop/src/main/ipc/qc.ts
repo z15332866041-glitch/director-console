@@ -9,4 +9,9 @@ export function registerQcChannels(svc: QcService): void {
     z.object({ projectPath: z.string().min(1), json: z.string().min(2) }),
     (input) => svc.ocrCheck(input)
   )
+  register(
+    IPC.qc.faceCheck,
+    z.object({ projectPath: z.string().min(1), json: z.string().min(2) }),
+    (input) => svc.faceCheck(input)
+  )
 }

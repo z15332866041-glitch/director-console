@@ -23,6 +23,13 @@ export interface DcApi {
     pickDirectory(): Promise<DcResultOrError<string>>
   }
   qc: {
+    faceCheck(input: { projectPath: string; json: string }): Promise<
+      DcResultOrError<{
+        issues: { level: string; code: string; segmentNo: number; message: string }[]
+        checked: number
+        flagged: number
+      }>
+    >
     ocrCheck(input: { projectPath: string; json: string }): Promise<
       DcResultOrError<{
         subtitleCount: number
