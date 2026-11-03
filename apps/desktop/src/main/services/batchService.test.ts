@@ -29,7 +29,7 @@ function setup(prompts = true) {
 
 describe('batchService', () => {
   it('creates tasks for a segment range', () => {
-    const { projects, project, gen, batch } = setup()
+    const { projects, project, batch } = setup()
     const b = batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })
     expect(b.taskIds).toHaveLength(2)
     expect(b.progress.queued).toBe(2)
@@ -49,7 +49,7 @@ describe('batchService', () => {
   })
 
   it('reconciles finished batches', () => {
-    const { projects, project, gen, batch } = setup()
+    const { projects, project, batch } = setup()
     const b = batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })
     const db = projects.getDb(project.path)!
     for (const id of b.taskIds) db.prepare("UPDATE generation SET state = 'done' WHERE id = ?").run(id)
