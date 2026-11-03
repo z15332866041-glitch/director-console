@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 
@@ -23,6 +25,7 @@ export interface GenerationCost {
 export type GenerationExecutor = (task: {
   id: string
   segmentNo: number
+  version: number
   prompt: string
   references: string[]
 }) => Promise<
@@ -37,6 +40,7 @@ export interface GenerationService {
   retry(input: { projectPath: string; id: string }): void
   rerun(input: { projectPath: string; id: string }): GenerationTask
   recover(input: { projectPath: string }): { interrupted: number }
+  versions(input: { projectPath: string; segmentNo: number }): { file: string; version: number; bytes: number }[]
   runQueue(input: {
     projectPath: string
     executor: GenerationExecutor
@@ -127,6 +131,20 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       db.prepare("UPDATE generation SET state = 'queued', error_code = NULL WHERE id = ?").run(id)
     },
 
+    versions({ projectPath, segmentNo }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const dir = join(projectPath, '生成', `段${String(segmentNo).padStart(2, '0')}`)
+      if (!existsSync(dir)) return []
+      return readdirSync(dir)
+        .filter((f) => /^段\d+-V\d+\.(mp4|webm|mov)$/i.test(f))
+        .map((f) => {
+          const m = /-V(\d+)\./i.exec(f)
+          return { file: `生成/段${String(segmentNo).padStart(2, '0')}/${f}`, version: Number(m?.[1] ?? 0), bytes: statSync(join(dir, f)).size }
+        })
+        .sort((a, b) => a.version - b.version)
+    },
+
     recover({ projectPath }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
@@ -190,6 +208,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
           let result = await executor({
             id: task.id,
             segmentNo: task.segmentNo,
+            version: task.version,
             prompt: String(req['prompt'] ?? ''),
             references: (req['references'] as string[] | undefined) ?? []
           })
@@ -202,6 +221,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
             result = await executor({
               id: task.id,
               segmentNo: task.segmentNo,
+              version: task.version,
               prompt: String(req['prompt'] ?? ''),
               references: (req['references'] as string[] | undefined) ?? []
             })

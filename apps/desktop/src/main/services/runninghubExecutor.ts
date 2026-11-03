@@ -64,9 +64,9 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
 
     const bytes = await (deps.download ?? defaultDownload)(fileUrl)
     const sha = createHash('sha256').update(bytes).digest('hex')
-    const dir = join(projectPath, '资产', 'generated')
-    mkdirSync(dir, { recursive: true })
-    const file = join(dir, `${sha.slice(0, 8)}.mp4`)
+    const segDir = join(projectPath, '生成', `段${String(task.segmentNo).padStart(2, '0')}`)
+    mkdirSync(segDir, { recursive: true })
+    const file = join(segDir, `段${String(task.segmentNo).padStart(2, '0')}-V${task.version}.mp4`)
     writeFileSync(file, bytes)
     const rel = file.slice(projectPath.length + 1).replace(/\\/g, '/')
 

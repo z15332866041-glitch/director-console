@@ -99,6 +99,9 @@ export interface DcApi {
     run(input: { projectPath: string }): Promise<DcResultOrError<{ processed: number; failed: number }>>
     rerun(input: { projectPath: string; id: string }): Promise<DcResultOrError<{ id: string; version: number }>>
     recover(input: { projectPath: string }): Promise<DcResultOrError<{ interrupted: number }>>
+    versions(input: { projectPath: string; segmentNo: number }): Promise<
+      DcResultOrError<{ file: string; version: number; bytes: number }[]>
+    >
     openPath(input: { projectPath: string; relPath: string }): Promise<DcResultOrError<void>>
   }
   workflow: {

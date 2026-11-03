@@ -33,6 +33,9 @@ export function registerGenerationChannels(
       svc.retry(input)
       audit?.record({ projectPath: input.projectPath, action: 'generation.retry', target: input.id })
     })
+  register(IPC.generation.versions, project.extend({ segmentNo: z.number().int().positive() }), (input) =>
+    svc.versions(input)
+  )
   register(IPC.generation.recover, project, ({ projectPath }) => {
     const r = svc.recover({ projectPath })
     audit?.record({ projectPath, action: 'generation.recover', payload: r })
