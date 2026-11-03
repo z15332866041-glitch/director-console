@@ -7,7 +7,7 @@ import type { ShotDraft } from '@dc/contracts'
 import { planSegments, validateStoryboard } from '@dc/core'
 import type { Issue } from '@dc/core'
 import { buildStoryboardRequest, parseStoryboard } from './storyboardPrompt'
-import { commitAll } from './workspaceService'
+import { commitAll, tag } from './workspaceService'
 import type { LlmLike } from './scriptService'
 
 export interface StoryboardResult {
@@ -31,13 +31,14 @@ export interface StoryboardShotRow {
 }
 
 export interface StoryboardView {
-  segments: { no: number; timing: { requestedSec: number; frames: number; actualSec: number; contentSec: number }; shots: StoryboardShotRow[] }[]
+  segments: { no: number; status: string; version: number; timing: { requestedSec: number; frames: number; actualSec: number; contentSec: number }; shots: StoryboardShotRow[] }[]
 }
 
 export interface StoryboardService {
   get(input: { projectPath: string }): StoryboardView
   save(input: { projectPath: string; shots: ShotDraft[] }): StoryboardResult
   validate(input: { projectPath: string }): { issues: Issue[]; errors: number; warnings: number }
+  lock(input: { projectPath: string }): { version: number; warnings: number; issues: Issue[] }
   generate(input: {
     projectPath: string
     llm: LlmLike
@@ -60,6 +61,8 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             .all(String(g['id'])) as Record<string, unknown>[]
           return {
             no: Number(g['no']),
+            status: String(g['status']),
+            version: Number(g['current_version']),
             timing: {
               requestedSec: Number(g['requested_sec']),
               frames: Number(g['frames']),
@@ -119,12 +122,61 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       return result
     },
 
+    lock({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const projectRow = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
+      if (!projectRow) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
+
+      const checked = this.validate({ projectPath })
+      if (checked.errors > 0) {
+        const first = checked.issues.filter((i) => i.level === 'error').slice(0, 3)
+        throw appError(
+          'validate',
+          'VALIDATION',
+          `分镜有 ${checked.errors} 个 error，先修完再锁版：${first.map((i) => i.message).join('；')}`
+        )
+      }
+
+      const maxRow = db
+        .prepare('SELECT MAX(current_version) AS v FROM segment WHERE project_id = ?')
+        .get(projectRow.id) as { v: number | null }
+      const version = (maxRow.v ?? 0) + 1
+      const view = this.get({ projectPath })
+
+      db.exec('BEGIN')
+      try {
+        db.prepare("UPDATE segment SET status = 'locked', current_version = ? WHERE project_id = ?").run(
+          version,
+          projectRow.id
+        )
+        db.exec('COMMIT')
+      } catch (e) {
+        db.exec('ROLLBACK')
+        throw e
+      }
+
+      const snapshot = { version, lockedAt: new Date().toISOString(), warnings: checked.warnings, issues: checked.issues, segments: view.segments }
+      writeFileSync(join(projectPath, '剧本', `分镜.v${version}.json`), JSON.stringify(snapshot, null, 2), 'utf-8')
+      commitAll(projectPath, `[③分镜] 锁版 v${version}（warn ${checked.warnings}）`)
+      try {
+        tag(projectPath, `分镜-v${version}`)
+      } catch {
+        // 无 Git 时锁版仍有效
+      }
+      return { version, warnings: checked.warnings, issues: checked.issues }
+    },
+
     save({ projectPath, shots }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const projectRow = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!projectRow) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
       if (shots.length === 0) throw appError('validate', 'VALIDATION', '分镜不能为空')
+      const locked = db
+        .prepare("SELECT COUNT(*) AS c FROM segment WHERE project_id = ? AND status = 'locked'")
+        .get(projectRow.id) as { c: number }
+      if (locked.c > 0) throw appError('validate', 'VALIDATION', '分镜已锁版，不能再改；请新建版本')
 
       const plan = planSegments(shots.map((s, i) => ({ id: `shot-${i + 1}`, durSec: s.durSec })))
       if (!plan.ok) throw appError('validate', 'VALIDATION', plan.message)
@@ -181,6 +233,10 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       const structured = ScriptStructuredSchema.parse(JSON.parse(row.structured))
       const extraction = structured.extraction
       if (!extraction) throw appError('validate', 'VALIDATION', '请先做“结构化抽取”，再生成分镜')
+      const lockedRow = db
+        .prepare("SELECT COUNT(*) AS c FROM segment WHERE project_id = ? AND status = 'locked'")
+        .get(row.project_id) as { c: number }
+      if (lockedRow.c > 0) throw appError('validate', 'VALIDATION', '分镜已锁版，重新生成会覆盖版本；请先新建项目版本')
 
       const hint =
         mode === 'batch'

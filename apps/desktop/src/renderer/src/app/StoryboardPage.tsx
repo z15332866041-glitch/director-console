@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Project, ShotDraft } from '@dc/contracts'
 import { Button, Input } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
-import { toast } from '../ui/feedback'
+import { confirmDialog, toast } from '../ui/feedback'
 import { VirtualList } from '../ui/Table'
 
 interface Row {
@@ -34,13 +34,17 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
   const [busy, setBusy] = useState(false)
   const [issues, setIssues] = useState<{ level: string; code: string; message: string }[]>([])
   const [summary, setSummary] = useState<{ errors: number; warnings: number } | null>(null)
+  const [locked, setLocked] = useState(false)
+  const [version, setVersion] = useState(0)
 
   const load = async (): Promise<void> => {
     if (!project) return
     const r = await window.dc.storyboard.get({ projectPath: project.path })
     if (!r.ok) return
-    const segs = (r.data as { segments: { no: number; shots: Row[] }[] }).segments
+    const segs = (r.data as { segments: { no: number; status: string; version: number; shots: Row[] }[] }).segments
     const flat = segs.flatMap((s) => s.shots)
+    setLocked(segs.length > 0 && segs.every((s) => s.status === 'locked'))
+    setVersion(segs.reduce((a, s) => Math.max(a, s.version), 0))
     setRows(flat)
     setDraft(
       flat.map((s) => ({
@@ -87,6 +91,19 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const lock = async (): Promise<void> => {
+    if (!project) return
+    const ok = await confirmDialog('锁版分镜', '锁版后本版本不可再改，会生成快照与 Git tag。继续？')
+    if (!ok) return
+    setBusy(true)
+    const r = await window.dc.storyboard.lock({ projectPath: project.path })
+    setBusy(false)
+    if (r.ok) {
+      toast.ok(`已锁版 v${r.data.version}（warn ${r.data.warnings}）`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const validate = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
@@ -122,20 +139,23 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
       </p>
 
       <div className="row">
-        <Button type="button" onClick={() => void run('all')} disabled={busy}>
+        <Button type="button" onClick={() => void run('all')} disabled={busy || locked}>
           生成全片
         </Button>
         <Input value={from} onChange={(e) => setFrom(e.target.value)} style={{ maxWidth: 80 }} />
         <span className="muted">到</span>
         <Input value={to} onChange={(e) => setTo(e.target.value)} style={{ maxWidth: 80 }} />
-        <Button type="button" variant="ghost" onClick={() => void run('batch')} disabled={busy}>
+        <Button type="button" variant="ghost" onClick={() => void run('batch')} disabled={busy || locked}>
           生成本批
         </Button>
-        <Button type="button" onClick={() => void save()} disabled={busy || draft.length === 0}>
+        <Button type="button" onClick={() => void save()} disabled={busy || draft.length === 0 || locked}>
           保存修改
         </Button>
         <Button type="button" variant="ghost" onClick={() => void validate()} disabled={busy}>
           校验
+        </Button>
+        <Button type="button" onClick={() => void lock()} disabled={busy || draft.length === 0 || locked}>
+          {locked ? `已锁版 v${version}` : '锁版'}
         </Button>
         <span className="muted">{draft.length} 镜</span>
       </div>

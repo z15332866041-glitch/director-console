@@ -40,6 +40,9 @@ export interface DcApi {
         warnings: number
       }>
     >
+    lock(input: { projectPath: string }): Promise<
+      DcResultOrError<{ version: number; warnings: number; issues: unknown[] }>
+    >
   }
   script: {
     import(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>

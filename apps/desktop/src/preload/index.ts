@@ -44,7 +44,8 @@ const api = {
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.get, input),
     save: (input: { projectPath: string; shots: unknown[] }): Promise<DcResult<unknown>> =>
       invoke(IPC.storyboard.save, input),
-    validate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.validate, input)
+    validate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.validate, input),
+    lock: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.lock, input)
   },
   script: {
     import: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.import, input),

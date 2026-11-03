@@ -107,6 +107,30 @@ describe('storyboardService', () => {
     projects.close({ path: project.path })
   })
 
+  it('locks a valid board and blocks edits', async () => {
+    const { projects, project, board } = await setup()
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({ shots: [shot(1, 5), shot(2, 4)], notes: [] })
+      })
+    }
+    await board.generate({ projectPath: project.path, llm, mode: 'all' })
+    const r = board.lock({ projectPath: project.path })
+    expect(r.version).toBe(1)
+    expect(existsSync(join(project.path, '剧本', '分镜.v1.json'))).toBe(true)
+    const view = board.get({ projectPath: project.path })
+    expect(view.segments.every((g) => g.status === 'locked')).toBe(true)
+    expect(() => board.save({ projectPath: project.path, shots: [shot(1, 3)] })).toThrowError(/已锁版/)
+    projects.close({ path: project.path })
+  })
+
+  it('refuses to lock when errors exist', async () => {
+    const { projects, project, board } = await setup()
+    expect(() => board.lock({ projectPath: project.path })).toThrowError(/error/)
+    projects.close({ path: project.path })
+  })
+
   it('rejects shots longer than the window', async () => {
     const { projects, project, board } = await setup()
     const llm = {

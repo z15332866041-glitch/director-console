@@ -23,4 +23,7 @@ export function registerStoryboardChannels(svc: StoryboardService, getLlm: () =>
   register(IPC.storyboard.validate, z.object({ projectPath: z.string().min(1) }), ({ projectPath }) =>
     svc.validate({ projectPath })
   )
+  register(IPC.storyboard.lock, z.object({ projectPath: z.string().min(1) }), ({ projectPath }) =>
+    svc.lock({ projectPath })
+  )
 }
