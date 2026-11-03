@@ -35,6 +35,8 @@ export const IPC = {
     list: 'dc:asset:list',
     upsert: 'dc:asset:upsert',
     match: 'dc:asset:match',
+    bind: 'dc:asset:bind',
+    gap: 'dc:asset:gap',
     exportGap: 'dc:asset:exportGap'
   },
   generation: {

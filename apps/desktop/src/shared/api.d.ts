@@ -22,6 +22,14 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  asset: {
+    list(input: { projectPath: string }): Promise<
+      DcResultOrError<{ id: string; kind: string; name: string; status: string; images: { path: string; sha256: string; bytes: number }[] }[]>
+    >
+    upsert(input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResultOrError<unknown>>
+    bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): Promise<DcResultOrError<unknown>>
+    gap(input: { projectPath: string }): Promise<DcResultOrError<{ segmentNo: number; reason: string }[]>>
+  }
   prompt: {
     styles(): Promise<DcResultOrError<{ id: string; displayName: string; version: string; model?: string }[]>>
     render(input: { projectPath: string; styleId: string }): Promise<

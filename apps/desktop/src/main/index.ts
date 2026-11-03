@@ -13,6 +13,8 @@ import { createScriptService } from './services/scriptService'
 import { createStoryboardService } from './services/storyboardService'
 import { registerStoryboardChannels } from './ipc/storyboard'
 import { registerPromptChannels } from './ipc/prompt'
+import { registerAssetChannels } from './ipc/asset'
+import { createAssetService } from './services/assetService'
 import { createPromptService } from './services/promptService'
 import { createOpenAiLlm } from '@dc/adapters'
 
@@ -106,6 +108,7 @@ if (!gotLock) {
       return candidates.find((c) => existsSync(join(c, 'minimax-h3', 'meta.json'))) ?? candidates[0]!
     })()
     registerPromptChannels(createPromptService({ getDb: (p) => projectService.getDb(p), templatesDir }), getLlm)
+    registerAssetChannels(createAssetService({ getDb: (p) => projectService.getDb(p) }))
 
     createWindow()
     app.on('activate', () => {

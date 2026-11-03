@@ -34,6 +34,14 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  asset: {
+    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.asset.list, input),
+    upsert: (input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.asset.upsert, input),
+    bind: (input: { projectPath: string; segmentNo: number; assetIds: string[] }): Promise<DcResult<unknown>> =>
+      invoke(IPC.asset.bind, input),
+    gap: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.asset.gap, input)
+  },
   prompt: {
     styles: (): Promise<DcResult<unknown>> => invoke(IPC.prompt.styles),
     render: (input: { projectPath: string; styleId: string }): Promise<DcResult<unknown>> =>
