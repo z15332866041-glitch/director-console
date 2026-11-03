@@ -40,6 +40,11 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     warnings: number
     canProceed: boolean
   } | null>(null)
+  const [dashboard, setDashboard] = useState<{
+    totals: Record<string, number>
+    byProvider: { provider: string; amount: number; tasks: number }[]
+    topSegments: { no: number; amount: number }[]
+  } | null>(null)
   const [audits, setAudits] = useState<{ id: string; at: string; action: string; target: string | null }[]>([])
   const [batches, setBatches] = useState<
     { id: string; state: string; from: number; to: number; progress: Record<string, number> }[]
@@ -57,6 +62,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (b.ok) setBatches(b.data)
     const a = await window.dc.audit.list({ projectPath: project.path, limit: 50 })
     if (a.ok) setAudits(a.data)
+    const d = await window.dc.cost.dashboard({ projectPath: project.path, topN: 5 })
+    if (d.ok) setDashboard(d.data)
     const c = await window.dc.cost.summary({ projectPath: project.path })
     if (c.ok) {
       setCost(c.data)
@@ -278,6 +285,30 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         </Button>
       </div>
       {cost?.exceeded ? <p className="issue-warn">已超出预算上限，请检查批次成本。</p> : null}
+      {dashboard && dashboard.byProvider.length > 0 ? (
+        <div className="extract-grid">
+          <div className="panel-inner">
+            <h3>按供应商</h3>
+            <ul>
+              {dashboard.byProvider.map((p) => (
+                <li key={p.provider}>
+                  {p.provider}：{p.amount}（{p.tasks} 任务）
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="panel-inner">
+            <h3>最贵段 Top {dashboard.topSegments.length}</h3>
+            <ul>
+              {dashboard.topSegments.map((s) => (
+                <li key={s.no}>
+                  第 {s.no} 段：{s.amount}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : null}
 
       <h3 className="subtitle">批次</h3>
       <div className="row">

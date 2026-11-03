@@ -45,7 +45,9 @@ const api = {
   cost: {
     summary: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.cost.summary, input),
     setEstimate: (input: { projectPath: string; perTask?: number; budget?: number }): Promise<DcResult<unknown>> =>
-      invoke(IPC.cost.setEstimate, input)
+      invoke(IPC.cost.setEstimate, input),
+    dashboard: (input: { projectPath: string; topN?: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.cost.dashboard, input)
   },
   batch: {
     create: (input: { projectPath: string; segmentFrom: number; segmentTo: number; profileId?: string }): Promise<DcResult<unknown>> =>

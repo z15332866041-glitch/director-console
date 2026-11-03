@@ -12,9 +12,17 @@ export interface CostSummary {
   exceeded: boolean
 }
 
+export interface CostDashboard {
+  totals: Record<string, number>
+  bySegment: { no: number; amount: number; tasks: number }[]
+  byProvider: { provider: string; amount: number; tasks: number }[]
+  topSegments: { no: number; amount: number }[]
+}
+
 export interface CostService {
   summary(input: { projectPath: string }): CostSummary
   setEstimate(input: { projectPath: string; perTask?: number; budget?: number }): CostSummary
+  dashboard(input: { projectPath: string; topN?: number }): CostDashboard
 }
 
 function getSetting(db: DatabaseSync, key: string): number {
@@ -68,6 +76,46 @@ export function createCostService(deps: { getDb: (path: string) => DatabaseSync 
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       return build(db)
+    },
+
+    dashboard({ projectPath, topN = 5 }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const rows = db
+        .prepare(
+          'SELECT s.no AS no, g.provider AS provider, g.cost AS cost FROM generation g JOIN segment s ON s.id = g.segment_id'
+        )
+        .all() as { no: number; provider: string; cost: string | null }[]
+      const totals: Record<string, number> = {}
+      const segMap = new Map<number, { amount: number; tasks: number }>()
+      const provMap = new Map<string, { amount: number; tasks: number }>()
+      for (const r of rows) {
+        const seg = segMap.get(r.no) ?? { amount: 0, tasks: 0 }
+        seg.tasks++
+        const prov = provMap.get(r.provider) ?? { amount: 0, tasks: 0 }
+        prov.tasks++
+        if (r.cost) {
+          try {
+            const c = JSON.parse(r.cost) as GenerationCost
+            totals[c.unit] = (totals[c.unit] ?? 0) + c.amount
+            seg.amount += c.amount
+            prov.amount += c.amount
+          } catch {
+            // 忽略坏记录
+          }
+        }
+        segMap.set(r.no, seg)
+        provMap.set(r.provider, prov)
+      }
+      const bySegment = [...segMap.entries()]
+        .map(([no, v]) => ({ no, amount: v.amount, tasks: v.tasks }))
+        .sort((a, b) => a.no - b.no)
+      return {
+        totals,
+        bySegment,
+        byProvider: [...provMap.entries()].map(([provider, v]) => ({ provider, amount: v.amount, tasks: v.tasks })),
+        topSegments: [...bySegment].sort((a, b) => b.amount - a.amount).slice(0, topN)
+      }
     },
 
     setEstimate({ projectPath, perTask, budget }) {

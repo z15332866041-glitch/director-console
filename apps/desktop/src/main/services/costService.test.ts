@@ -32,6 +32,17 @@ describe('costService', () => {
     projects.close({ path: project.path })
   })
 
+  it('aggregates a dashboard by segment and provider', () => {
+    const { projects, project, cost } = setup()
+    const d = cost.dashboard({ projectPath: project.path, topN: 1 })
+    expect(d.totals.credit).toBe(50)
+    expect(d.bySegment[0]?.no).toBe(1)
+    expect(d.bySegment[0]?.amount).toBe(50)
+    expect(d.byProvider[0]?.provider).toBe('runninghub')
+    expect(d.topSegments).toHaveLength(1)
+    projects.close({ path: project.path })
+  })
+
   it('estimates and flags budget', () => {
     const { projects, project, cost } = setup()
     cost.setEstimate({ projectPath: project.path, perTask: 10, budget: 40 })

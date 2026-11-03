@@ -52,7 +52,8 @@ export const IPC = {
   },
   cost: {
     summary: 'dc:cost:summary',
-    setEstimate: 'dc:cost:setEstimate'
+    setEstimate: 'dc:cost:setEstimate',
+    dashboard: 'dc:cost:dashboard'
   },
   batch: {
     create: 'dc:batch:create',

@@ -13,9 +13,9 @@
 |---|---|
 | 需求 | v1.0 + 增补（模型感知提示词，ADR-008） |
 | 工作流文档 | 已建立（00–08 + 48 张工单排期 + Sprint 0 工单展开） |
-| 代码 | M3 完成（023–036：资产/生成全链路），下一张 037 |
+| 代码 | M3 完成（023–037：资产/生成/成本），下一张 038 |
 | 决策 | 技术栈 Electron + React + TS + Python sidecar；图片 Agnes + OpenAI；视频 RunningHub(H3) + 字节 Seedance；语料 `D:\工作\短剧素材\智启泽州\素材` |
-| 当前工单 | `docs/07_任务工单/TICKET-037.md`（成本看板） |
+| 当前工单 | `docs/07_任务工单/TICKET-038.md`（Python sidecar） |
 
 ## 启动（Windows 必须注意盘符）
 

@@ -49,6 +49,14 @@ export interface DcApi {
         exceeded: boolean
       }>
     >
+    dashboard(input: { projectPath: string; topN?: number }): Promise<
+      DcResultOrError<{
+        totals: Record<string, number>
+        bySegment: { no: number; amount: number; tasks: number }[]
+        byProvider: { provider: string; amount: number; tasks: number }[]
+        topSegments: { no: number; amount: number }[]
+      }>
+    >
     setEstimate(input: { projectPath: string; perTask?: number; budget?: number }): Promise<
       DcResultOrError<{
         tasks: number
