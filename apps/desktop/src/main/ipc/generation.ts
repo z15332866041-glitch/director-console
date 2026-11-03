@@ -2,12 +2,14 @@ import { z } from 'zod'
 import { IPC } from '@dc/contracts'
 import { register } from './register'
 import type { GenerationExecutor, GenerationService } from '../services/generationService'
+import type { AuditService } from '../services/auditService'
 
 const project = z.object({ projectPath: z.string().min(1) })
 
 export function registerGenerationChannels(
   svc: GenerationService,
-  getExecutor: (projectPath: string) => GenerationExecutor
+  getExecutor: (projectPath: string) => GenerationExecutor,
+  audit?: AuditService
 ): void {
   register(IPC.generation.list, project, ({ projectPath }) => svc.list({ projectPath }))
   register(
@@ -17,12 +19,29 @@ export function registerGenerationChannels(
       prompt: z.string().min(1),
       profileId: z.string().optional()
     }),
-    (input) => svc.enqueue(input)
+    (input) => {
+      const task = svc.enqueue(input)
+      audit?.record({ projectPath: input.projectPath, action: 'generation.start', target: `segment:${input.segmentNo}`, payload: { version: task.version } })
+      return task
+    }
   )
-  register(IPC.generation.cancel, project.extend({ id: z.string().min(1) }), (input) => svc.cancel(input))
-  register(IPC.generation.retry, project.extend({ id: z.string().min(1) }), (input) => svc.retry(input))
-  register(IPC.generation.rerun, project.extend({ id: z.string().min(1) }), (input) => svc.rerun(input))
+  register(IPC.generation.cancel, project.extend({ id: z.string().min(1) }), (input) => {
+      svc.cancel(input)
+      audit?.record({ projectPath: input.projectPath, action: 'generation.cancel', target: input.id })
+    })
+  register(IPC.generation.retry, project.extend({ id: z.string().min(1) }), (input) => {
+      svc.retry(input)
+      audit?.record({ projectPath: input.projectPath, action: 'generation.retry', target: input.id })
+    })
+  register(IPC.generation.rerun, project.extend({ id: z.string().min(1) }), (input) => {
+      const task = svc.rerun(input)
+      audit?.record({ projectPath: input.projectPath, action: 'generation.rerun', target: input.id, payload: { version: task.version } })
+      return task
+    })
   register(IPC.generation.run, project, ({ projectPath }) =>
-    svc.runQueue({ projectPath, executor: getExecutor(projectPath) })
+    svc.runQueue({ projectPath, executor: getExecutor(projectPath) }).then((r) => {
+      audit?.record({ projectPath, action: 'generation.run', payload: r })
+      return r
+    })
   )
 }

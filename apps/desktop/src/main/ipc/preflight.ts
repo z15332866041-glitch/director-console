@@ -2,8 +2,9 @@ import { z } from 'zod'
 import { IPC } from '@dc/contracts'
 import { register } from './register'
 import type { PreflightService } from '../services/preflightService'
+import type { AuditService } from '../services/auditService'
 
-export function registerPreflightChannels(svc: PreflightService): void {
+export function registerPreflightChannels(svc: PreflightService, audit?: AuditService): void {
   register(
     IPC.generation.preflight,
     z.object({
@@ -12,6 +13,10 @@ export function registerPreflightChannels(svc: PreflightService): void {
       segmentTo: z.number().int().positive().optional(),
       profileId: z.string().optional()
     }),
-    (input) => svc.check(input)
+    (input) => {
+      const r = svc.check(input)
+      audit?.record({ projectPath: input.projectPath, action: 'preflight', payload: { errors: r.errors, warnings: r.warnings } })
+      return r
+    }
   )
 }

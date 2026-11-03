@@ -40,6 +40,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     warnings: number
     canProceed: boolean
   } | null>(null)
+  const [audits, setAudits] = useState<{ id: string; at: string; action: string; target: string | null }[]>([])
   const [batches, setBatches] = useState<
     { id: string; state: string; from: number; to: number; progress: Record<string, number> }[]
   >([])
@@ -54,6 +55,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (t.ok) setTasks(t.data)
     const b = await window.dc.batch.list({ projectPath: project.path })
     if (b.ok) setBatches(b.data)
+    const a = await window.dc.audit.list({ projectPath: project.path, limit: 50 })
+    if (a.ok) setAudits(a.data)
     const c = await window.dc.cost.summary({ projectPath: project.path })
     if (c.ok) {
       setCost(c.data)
@@ -226,6 +229,30 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           导入档案
         </Button>
       </div>
+
+      <h3 className="subtitle">审计日志</h3>
+      {audits.length === 0 ? (
+        <p className="muted">暂无记录。</p>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>动作</th>
+              <th>对象</th>
+            </tr>
+          </thead>
+          <tbody>
+            {audits.map((a) => (
+              <tr key={a.id}>
+                <td className="muted">{a.at.slice(0, 19).replace('T', ' ')}</td>
+                <td>{a.action}</td>
+                <td className="muted">{a.target ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
 
       <h3 className="subtitle">成本</h3>
       <div className="row">

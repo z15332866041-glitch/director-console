@@ -19,6 +19,8 @@ import { registerGenerationChannels } from './ipc/generation'
 import { registerBatchChannels } from './ipc/batch'
 import { registerCostChannels } from './ipc/cost'
 import { registerPreflightChannels } from './ipc/preflight'
+import { registerAuditChannels } from './ipc/audit'
+import { createAuditService } from './services/auditService'
 import { createPreflightService } from './services/preflightService'
 import { createCostService } from './services/costService'
 import { createBatchService } from './services/batchService'
@@ -142,13 +144,18 @@ if (!gotLock) {
       })
     }
     registerAppFileChannels()
+    const auditService = createAuditService({ getDb: (p) => projectService.getDb(p) })
+    registerAuditChannels(auditService)
+    registerPreflightChannels(createPreflightService({ getDb: (p) => projectService.getDb(p) }), auditService)
     const generationService = createGenerationService({ getDb: (p) => projectService.getDb(p) })
-    registerGenerationChannels(generationService, (projectPath) =>
-      createRunningHubExecutor(projectPath, { getDb: (p) => projectService.getDb(p), client: getRunningHub() })
+    registerGenerationChannels(
+      generationService,
+      (projectPath) =>
+        createRunningHubExecutor(projectPath, { getDb: (p) => projectService.getDb(p), client: getRunningHub() }),
+      auditService
     )
     registerBatchChannels(createBatchService({ getDb: (p) => projectService.getDb(p), generation: generationService }))
     registerCostChannels(createCostService({ getDb: (p) => projectService.getDb(p) }))
-    registerPreflightChannels(createPreflightService({ getDb: (p) => projectService.getDb(p) }))
     registerAssetChannels(
       createAssetService({ getDb: (p) => projectService.getDb(p) }),
       createImageService({ getDb: (p) => projectService.getDb(p) }),
