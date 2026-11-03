@@ -1,0 +1,19 @@
+node_modules/
+dist/
+out/
+release/
+*.log
+.env.local
+.DS_Store
+Thumbs.db
+
+# 媒体与模型（ADR-007）
+*.mp4
+*.mov
+*.mkv
+*.wav
+engine/models/
+tests/corpus/
+
+# 项目运行数据
+.director/
