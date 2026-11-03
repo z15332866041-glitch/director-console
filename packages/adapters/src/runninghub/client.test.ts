@@ -1,0 +1,71 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { createRunningHubClient } from './client'
+
+const base = { apiKey: 'k', baseUrl: 'https://mock.local' }
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+}
+
+describe('runninghub client', () => {
+  it('uploads a file and returns fileName', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dc-rh-'))
+    const f = join(dir, 'a.png')
+    writeFileSync(f, Buffer.from([1]))
+    let formHasFile = false
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async (_u: string, init?: RequestInit) => {
+        formHasFile = init?.body instanceof FormData
+        return json({ code: 0, data: { fileName: 'api/abc.png' } })
+      }) as unknown as typeof fetch
+    })
+    const r = await c.upload(f)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.data).toBe('api/abc.png')
+    expect(formHasFile).toBe(true)
+  })
+
+  it('creates a task with nodeInfoList', async () => {
+    let sent: Record<string, unknown> = {}
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async (_u: string, init?: RequestInit) => {
+        sent = JSON.parse(String(init?.body))
+        return json({ code: 0, data: { taskId: 't1' } })
+      }) as unknown as typeof fetch
+    })
+    const r = await c.createTask({
+      workflowId: 'w',
+      nodeInfoList: [{ nodeId: '3', fieldName: 'text', fieldValue: 'hi' }]
+    })
+    expect(r.ok).toBe(true)
+    expect((sent['nodeInfoList'] as unknown[]).length).toBe(1)
+  })
+
+  it('maps api error codes', async () => {
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async () => json({ code: 40001, msg: 'bad workflow' })) as unknown as typeof fetch
+    })
+    const r = await c.createTask({ workflowId: 'w', nodeInfoList: [] })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.message).toContain('bad workflow')
+  })
+
+  it('polls until success', async () => {
+    let n = 0
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async () => {
+        n++
+        return json({ code: 0, data: n < 2 ? { taskId: 't', status: 'running' } : { taskId: 't', status: 'succeeded', fileUrl: 'x.mp4' } })
+      }) as unknown as typeof fetch
+    })
+    const r = await c.waitFor('t', { intervalMs: 1, timeoutMs: 1000 })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.data.fileUrl).toBe('x.mp4')
+  })
+})

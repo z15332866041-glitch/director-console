@@ -39,6 +39,7 @@ export interface DcApi {
     start(input: { projectPath: string; segmentNo: number; prompt: string; profileId?: string }): Promise<DcResultOrError<unknown>>
     cancel(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
     retry(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
+    run(input: { projectPath: string }): Promise<DcResultOrError<{ processed: number; failed: number }>>
   }
   workflow: {
     list(input: { projectPath: string }): Promise<

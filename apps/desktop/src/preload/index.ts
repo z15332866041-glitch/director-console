@@ -39,7 +39,8 @@ const api = {
     start: (input: { projectPath: string; segmentNo: number; prompt: string; profileId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.generation.start, input),
     cancel: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.cancel, input),
-    retry: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.retry, input)
+    retry: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.retry, input),
+    run: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.run, input)
   },
   workflow: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.workflow.list, input),

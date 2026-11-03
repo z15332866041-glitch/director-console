@@ -1,0 +1,94 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import type { NodeInfo, RunningHubClient } from '@dc/adapters'
+import type { GenerationExecutor } from './generationService'
+
+export interface ExecutorDeps {
+  getDb: (path: string) => DatabaseSync | null
+  client: RunningHubClient
+  download?: (url: string) => Promise<Buffer>
+}
+
+interface SlotRow {
+  nodeId: string
+  classType: string
+  fieldName: string
+  mediaType: 'text' | 'image' | 'audio' | 'other'
+}
+
+export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps): GenerationExecutor {
+  return async (task) => {
+    const db = deps.getDb(projectPath)
+    if (!db) return { ok: false, code: 'PROJECT_NOT_FOUND', message: '项目未打开' }
+    const gen = db
+      .prepare('SELECT workflow_profile_id FROM generation WHERE id = ?')
+      .get(task.id) as { workflow_profile_id: string | null } | undefined
+    if (!gen?.workflow_profile_id) {
+      return { ok: false, code: 'VALIDATION', message: '任务没有绑定工作流档案' }
+    }
+    const profile = db
+      .prepare('SELECT workflow_id, mapping FROM workflow_profile WHERE id = ?')
+      .get(gen.workflow_profile_id) as { workflow_id: string; mapping: string | null } | undefined
+    if (!profile) return { ok: false, code: 'NOT_FOUND', message: '工作流档案不存在' }
+    const slots = profile.mapping ? (JSON.parse(profile.mapping) as SlotRow[]) : []
+    const textSlots = slots.filter((s) => s.mediaType === 'text')
+    const imageSlots = slots.filter((s) => s.mediaType === 'image')
+    if (textSlots.length === 0) return { ok: false, code: 'VALIDATION', message: '档案没有文本槽位' }
+
+    const uploads: string[] = []
+    for (const ref of task.references.slice(0, imageSlots.length)) {
+      const r = await deps.client.upload(ref)
+      if (!r.ok) return { ok: false, code: r.error.code, message: r.error.message }
+      uploads.push(r.data)
+    }
+
+    const nodeInfoList: NodeInfo[] = textSlots.map((s) => ({
+      nodeId: s.nodeId,
+      fieldName: s.fieldName,
+      fieldValue: task.prompt
+    }))
+    imageSlots.forEach((s, i) => {
+      const name = uploads[i]
+      if (name) nodeInfoList.push({ nodeId: s.nodeId, fieldName: s.fieldName, fieldValue: name })
+    })
+
+    const created = await deps.client.createTask({ workflowId: profile.workflow_id, nodeInfoList })
+    if (!created.ok) return { ok: false, code: created.error.code, message: created.error.message }
+
+    const done = await deps.client.waitFor(created.data)
+    if (!done.ok) return { ok: false, code: done.error.code, message: done.error.message }
+    const fileUrl = done.data.fileUrl
+    if (!fileUrl) return { ok: false, code: 'PROVIDER_ERROR', message: 'RunningHub 未返回文件地址' }
+
+    const bytes = await (deps.download ?? defaultDownload)(fileUrl)
+    const sha = createHash('sha256').update(bytes).digest('hex')
+    const dir = join(projectPath, '资产', 'generated')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, `${sha.slice(0, 8)}.mp4`)
+    writeFileSync(file, bytes)
+    const rel = file.slice(projectPath.length + 1).replace(/\\/g, '/')
+
+    const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }
+    db.prepare(
+      'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      randomUUID(),
+      project.id,
+      'generated',
+      `片段-${sha.slice(0, 8)}`,
+      JSON.stringify([]),
+      JSON.stringify([{ path: rel, sha256: sha, bytes: bytes.length }]),
+      JSON.stringify({ taskId: created.data, profileId: gen.workflow_profile_id }),
+      'ready'
+    )
+    return { ok: true, file: rel }
+  }
+}
+
+async function defaultDownload(url: string): Promise<Buffer> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`下载失败（${res.status}）`)
+  return Buffer.from(await res.arrayBuffer())
+}

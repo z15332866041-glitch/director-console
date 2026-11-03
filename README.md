@@ -13,9 +13,9 @@
 |---|---|
 | 需求 | v1.0 + 增补（模型感知提示词，ADR-008） |
 | 工作流文档 | 已建立（00–08 + 48 张工单排期 + Sprint 0 工单展开） |
-| 代码 | M3：023–027 完成（资产/生图/工作流/队列），下一张 028 |
+| 代码 | M3：023–028 完成（资产/生图/工作流/队列/RunningHub），下一张 029 |
 | 决策 | 技术栈 Electron + React + TS + Python sidecar；图片 Agnes + OpenAI；视频 RunningHub(H3) + 字节 Seedance；语料 `D:\工作\短剧素材\智启泽州\素材` |
-| 当前工单 | `docs/07_任务工单/TICKET-028.md`（RunningHub 提交/轮询） |
+| 当前工单 | `docs/07_任务工单/TICKET-029.md`（结果预览） |
 
 ## 启动（Windows 必须注意盘符）
 

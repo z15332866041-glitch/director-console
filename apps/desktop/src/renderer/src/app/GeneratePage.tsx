@@ -54,6 +54,17 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const runQueue = async (): Promise<void> => {
+    if (!project) return
+    setBusy(true)
+    const r = await window.dc.generation.run({ projectPath: project.path })
+    setBusy(false)
+    if (r.ok) {
+      toast.ok(`队列执行：${r.data.processed} 个，失败 ${r.data.failed}`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const cancel = async (id: string): Promise<void> => {
     if (!project) return
     const r = await window.dc.generation.cancel({ projectPath: project.path, id })
@@ -130,7 +141,10 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         <Button type="button" onClick={() => void enqueue()} disabled={busy}>
           按段加入队列
         </Button>
-        <span className="muted">执行器（RunningHub 提交/轮询）在 028 接入；当前只入队。</span>
+        <Button type="button" onClick={() => void runQueue()} disabled={busy || tasks.length === 0}>
+          运行队列
+        </Button>
+        <span className="muted">需要设置页填 RunningHub Key；无 Key 会明确报错。</span>
       </div>
       {tasks.length === 0 ? (
         <p className="muted">队列为空。</p>

@@ -17,6 +17,8 @@ import { registerAssetChannels } from './ipc/asset'
 import { registerWorkflowChannels } from './ipc/workflow'
 import { registerGenerationChannels } from './ipc/generation'
 import { createGenerationService } from './services/generationService'
+import { createRunningHubExecutor } from './services/runninghubExecutor'
+import { createRunningHubClient } from '@dc/adapters'
 import { createWorkflowService } from './services/workflowService'
 import { createAssetService } from './services/assetService'
 import { createImageService } from './services/imageService'
@@ -124,7 +126,17 @@ if (!gotLock) {
       })
     }
     registerWorkflowChannels(createWorkflowService({ getDb: (p) => projectService.getDb(p) }))
-    registerGenerationChannels(createGenerationService({ getDb: (p) => projectService.getDb(p) }))
+    const getRunningHub = (): ReturnType<typeof createRunningHubClient> => {
+      const key = secretService.get('runninghub')
+      if (!key) throw appError('auth', 'AUTH', '未配置 RunningHub Key：请到设置页填写')
+      return createRunningHubClient({
+        ...(process.env['DC_RUNNINGHUB_BASE'] ? { baseUrl: process.env['DC_RUNNINGHUB_BASE'] } : {}),
+        apiKey: key
+      })
+    }
+    registerGenerationChannels(createGenerationService({ getDb: (p) => projectService.getDb(p) }), (projectPath) =>
+      createRunningHubExecutor(projectPath, { getDb: (p) => projectService.getDb(p), client: getRunningHub() })
+    )
     registerAssetChannels(
       createAssetService({ getDb: (p) => projectService.getDb(p) }),
       createImageService({ getDb: (p) => projectService.getDb(p) }),

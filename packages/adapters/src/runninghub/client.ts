@@ -1,0 +1,105 @@
+import { readFileSync } from 'node:fs'
+import { basename } from 'node:path'
+import { appError, err, ok } from '@dc/contracts'
+import type { Result } from '@dc/contracts'
+
+export interface RunningHubOptions {
+  baseUrl?: string
+  apiKey: string
+  fetchImpl?: typeof fetch
+}
+
+export interface NodeInfo {
+  nodeId: string
+  fieldName: string
+  fieldValue: string
+}
+
+export interface RunningHubTask {
+  taskId: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed'
+  fileUrl?: string
+  error?: string
+}
+
+export interface RunningHubClient {
+  upload(filePath: string): Promise<Result<string>>
+  createTask(input: { workflowId: string; nodeInfoList: NodeInfo[] }): Promise<Result<string>>
+  queryTask(taskId: string): Promise<Result<RunningHubTask>>
+  waitFor(taskId: string, opts?: { intervalMs?: number; timeoutMs?: number }): Promise<Result<RunningHubTask>>
+}
+
+interface ApiEnvelope<T> {
+  code?: number
+  msg?: string
+  data?: T
+}
+
+export function createRunningHubClient(opts: RunningHubOptions): RunningHubClient {
+  const base = (opts.baseUrl ?? 'https://www.runninghub.cn').replace(/\/$/, '')
+  const fetchImpl = opts.fetchImpl ?? fetch
+
+  async function call<T>(path: string, init: RequestInit): Promise<Result<T>> {
+    try {
+      const res = await fetchImpl(`${base}${path}`, {
+        ...init,
+        headers: { authorization: `Bearer ${opts.apiKey}`, ...(init.headers ?? {}) }
+      })
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          return err(appError('auth', 'AUTH', `RunningHub 鉴权失败（${res.status}）`))
+        }
+        if (res.status === 429) return err(appError('queue', 'RATE_LIMIT', 'RunningHub 限流'))
+        return err(appError('run', 'PROVIDER_ERROR', `RunningHub 请求失败（${res.status}）`))
+      }
+      const body = (await res.json()) as ApiEnvelope<T>
+      if (body.code !== undefined && body.code !== 0) {
+        return err(appError('run', 'PROVIDER_ERROR', body.msg ?? `RunningHub 返回错误码 ${body.code}`))
+      }
+      return ok((body.data ?? body) as T)
+    } catch (e) {
+      return err(appError('run', 'TIMEOUT', `RunningHub 网络错误：${e instanceof Error ? e.message : String(e)}`, { retryable: true }))
+    }
+  }
+
+  return {
+    async upload(filePath) {
+      const form = new FormData()
+      form.append('file', new Blob([readFileSync(filePath)]), basename(filePath))
+      const r = await call<{ fileName: string }>('/api/openapi/v2/media/upload/binary', { method: 'POST', body: form })
+      return r.ok ? ok(r.data.fileName) : r
+    },
+
+    createTask({ workflowId, nodeInfoList }) {
+      return call<{ taskId: string }>('/api/openapi/v2/run/workflow', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ workflowId, nodeInfoList })
+      }).then((r) => (r.ok ? ok(r.data.taskId) : r))
+    },
+
+    queryTask(taskId) {
+      return call<RunningHubTask>('/api/openapi/v2/query/task', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ taskId })
+      })
+    },
+
+    async waitFor(taskId, waitOpts) {
+      const interval = waitOpts?.intervalMs ?? 3000
+      const timeout = waitOpts?.timeoutMs ?? 10 * 60_000
+      const started = Date.now()
+      while (Date.now() - started < timeout) {
+        const r = await this.queryTask(taskId)
+        if (!r.ok) return r
+        if (r.data.status === 'succeeded') return r
+        if (r.data.status === 'failed') {
+          return err(appError('run', 'PROVIDER_ERROR', r.data.error ?? 'RunningHub 生成失败'))
+        }
+        await new Promise((resolve) => setTimeout(resolve, interval))
+      }
+      return err(appError('run', 'TIMEOUT', 'RunningHub 轮询超时', { retryable: true }))
+    }
+  }
+}
