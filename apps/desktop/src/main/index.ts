@@ -20,6 +20,8 @@ import { registerBatchChannels } from './ipc/batch'
 import { registerCostChannels } from './ipc/cost'
 import { registerPreflightChannels } from './ipc/preflight'
 import { registerAuditChannels } from './ipc/audit'
+import { registerEngineChannels } from './ipc/engine'
+import { createSidecar } from './services/sidecar'
 import { createAuditService } from './services/auditService'
 import { createPreflightService } from './services/preflightService'
 import { createCostService } from './services/costService'
@@ -147,6 +149,14 @@ if (!gotLock) {
     registerAppFileChannels()
     const auditService = createAuditService({ getDb: (p) => projectService.getDb(p) })
     registerAuditChannels(auditService)
+    let sidecar: ReturnType<typeof createSidecar> | null = null
+    registerEngineChannels(() => {
+      if (!sidecar) {
+        const script = join(app.getAppPath(), '..', '..', 'engine', 'sidecar', 'main.py')
+        sidecar = createSidecar({ scriptPath: script })
+      }
+      return sidecar
+    })
     registerPreflightChannels(createPreflightService({ getDb: (p) => projectService.getDb(p) }), auditService)
     const generationService = createGenerationService({ getDb: (p) => projectService.getDb(p) })
     const batchService = createBatchService({ getDb: (p) => projectService.getDb(p), generation: generationService })

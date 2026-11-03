@@ -47,6 +47,9 @@ export const IPC = {
     import: 'dc:workflow:import',
     update: 'dc:workflow:update'
   },
+  engine: {
+    ping: 'dc:engine:ping'
+  },
   audit: {
     list: 'dc:audit:list'
   },

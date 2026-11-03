@@ -34,6 +34,9 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  engine: {
+    ping: (): Promise<DcResult<unknown>> => invoke(IPC.engine.ping)
+  },
   audit: {
     list: (input: { projectPath: string; action?: string; limit?: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.audit.list, input)

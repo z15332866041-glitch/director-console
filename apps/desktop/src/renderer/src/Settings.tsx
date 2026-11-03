@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { KeyTestResult, ProviderId, SecretInfo } from '@dc/contracts'
+import { Button } from './ui/primitives'
 
 const PROVIDERS: { id: ProviderId; name: string }[] = [
   { id: 'openai', name: 'OpenAI' },
@@ -57,6 +58,12 @@ export default function Settings(): React.JSX.Element {
     } else setMessage(`${r.error.code}: ${r.error.message}`)
   }
 
+  const pingEngine = async (): Promise<void> => {
+    const r = await window.dc.engine.ping()
+    if (r.ok) setMessage(`引擎正常：v${r.data.version}`)
+    else setMessage(`${r.error.code}: ${r.error.message}`)
+  }
+
   return (
     <section className="panel">
       <h2>供应商密钥</h2>
@@ -79,6 +86,12 @@ export default function Settings(): React.JSX.Element {
         <button type="button" disabled={busy || value.trim().length < 8} onClick={() => void save()}>
           保存
         </button>
+      </div>
+
+      <div className="row">
+        <Button type="button" variant="ghost" onClick={() => void pingEngine()}>
+          引擎自检（Python sidecar）
+        </Button>
       </div>
 
       <table className="keys">
