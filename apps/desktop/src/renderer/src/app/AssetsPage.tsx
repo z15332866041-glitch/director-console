@@ -20,6 +20,9 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
   const [segmentNo, setSegmentNo] = useState('1')
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [prompt, setPrompt] = useState('')
+  const [genSegment, setGenSegment] = useState('1')
+  const [lastGen, setLastGen] = useState<{ path: string; references: number } | null>(null)
 
   const load = async (): Promise<void> => {
     if (!project) return
@@ -47,6 +50,26 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     if (r.ok) {
       toast.ok('已添加资产')
       setName('')
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const generate = async (): Promise<void> => {
+    if (!project) return
+    if (!prompt.trim()) {
+      toast.warn('先填生图提示词')
+      return
+    }
+    setBusy(true)
+    const r = await window.dc.asset.generate({
+      projectPath: project.path,
+      prompt: prompt.trim(),
+      segmentNo: Number(genSegment) || undefined
+    })
+    setBusy(false)
+    if (r.ok) {
+      setLastGen({ path: r.data.path, references: r.data.references })
+      toast.ok(`已生成：${r.data.path}（参考 ${r.data.references}）`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -136,6 +159,20 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
           绑定到段
         </Button>
       </div>
+
+      <h3 className="subtitle">生成参考图</h3>
+      <div className="row">
+        <Input value={genSegment} onChange={(e) => setGenSegment(e.target.value)} style={{ maxWidth: 90 }} />
+        <Input placeholder="生图提示词（含 @图片1 等）" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        <Button type="button" onClick={() => void generate()} disabled={busy}>
+          生成
+        </Button>
+      </div>
+      {lastGen ? (
+        <p className="muted">
+          最近生成：{lastGen.path}（参考 {lastGen.references} 张）
+        </p>
+      ) : null}
 
       {gaps.length ? (
         <div className="panel-inner">

@@ -29,6 +29,9 @@ export interface DcApi {
     upsert(input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResultOrError<unknown>>
     bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): Promise<DcResultOrError<unknown>>
     gap(input: { projectPath: string }): Promise<DcResultOrError<{ segmentNo: number; reason: string }[]>>
+    generate(input: { projectPath: string; prompt: string; segmentNo?: number }): Promise<
+      DcResultOrError<{ assetId: string; path: string; sha256: string; references: number }>
+    >
   }
   prompt: {
     styles(): Promise<DcResultOrError<{ id: string; displayName: string; version: string; model?: string }[]>>

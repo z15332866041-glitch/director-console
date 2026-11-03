@@ -3,10 +3,11 @@ import { z } from 'zod'
 import { IPC, appError } from '@dc/contracts'
 import { register } from './register'
 import type { AssetKind, AssetService } from '../services/assetService'
+import type { ImageGenProvider, ImageService } from '../services/imageService'
 
 const project = z.object({ projectPath: z.string().min(1) })
 
-export function registerAssetChannels(svc: AssetService): void {
+export function registerAssetChannels(svc: AssetService, images: ImageService, getProvider: () => ImageGenProvider): void {
   register(IPC.asset.list, project, ({ projectPath }) => svc.list({ projectPath }))
   register(
     IPC.asset.upsert,
@@ -36,4 +37,9 @@ export function registerAssetChannels(svc: AssetService): void {
     (input) => svc.bind(input)
   )
   register(IPC.asset.gap, project, ({ projectPath }) => svc.gap({ projectPath }))
+  register(
+    IPC.asset.generate,
+    project.extend({ prompt: z.string().min(1), segmentNo: z.number().int().positive().optional() }),
+    (input) => images.generate({ ...input, provider: getProvider() })
+  )
 }

@@ -15,6 +15,8 @@ import { registerStoryboardChannels } from './ipc/storyboard'
 import { registerPromptChannels } from './ipc/prompt'
 import { registerAssetChannels } from './ipc/asset'
 import { createAssetService } from './services/assetService'
+import { createImageService } from './services/imageService'
+import { createOpenAiImage } from '@dc/adapters'
 import { createPromptService } from './services/promptService'
 import { createOpenAiLlm } from '@dc/adapters'
 
@@ -108,7 +110,20 @@ if (!gotLock) {
       return candidates.find((c) => existsSync(join(c, 'minimax-h3', 'meta.json'))) ?? candidates[0]!
     })()
     registerPromptChannels(createPromptService({ getDb: (p) => projectService.getDb(p), templatesDir }), getLlm)
-    registerAssetChannels(createAssetService({ getDb: (p) => projectService.getDb(p) }))
+    const getImageProvider = (): ReturnType<typeof createOpenAiImage> => {
+      const key = secretService.get('agnes') ?? secretService.get('openai')
+      if (!key) throw appError('auth', 'AUTH', '未配置生图 Key：请到设置页填写 Agnes 或 OpenAI')
+      return createOpenAiImage({
+        baseUrl: process.env['DC_IMAGE_BASE_URL'] ?? 'https://api.agnes-ai.cn/v1',
+        apiKey: key,
+        model: process.env['DC_IMAGE_MODEL'] ?? 'gpt-image-1'
+      })
+    }
+    registerAssetChannels(
+      createAssetService({ getDb: (p) => projectService.getDb(p) }),
+      createImageService({ getDb: (p) => projectService.getDb(p) }),
+      getImageProvider
+    )
 
     createWindow()
     app.on('activate', () => {
