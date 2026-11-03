@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { IPC } from '@dc/contracts'
+import { IPC } from '@dc/contracts/channels'
 
 type DcResult<T> =
   | { ok: true; data: T }

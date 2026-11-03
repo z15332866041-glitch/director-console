@@ -1,0 +1,29 @@
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
+
+export function Button(
+  props: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'default' | 'ghost' | 'danger' }
+): React.JSX.Element {
+  const { variant = 'default', className, ...rest } = props
+  return <button className={['btn', `btn-${variant}`, className ?? ''].join(' ').trim()} {...rest} />
+}
+
+export function Input(props: InputHTMLAttributes<HTMLInputElement>): React.JSX.Element {
+  return <input className={['input', props.className ?? ''].join(' ').trim()} {...props} />
+}
+
+export function Select(props: SelectHTMLAttributes<HTMLSelectElement>): React.JSX.Element {
+  return <select className={['select', props.className ?? ''].join(' ').trim()} {...props} />
+}
+
+export function Tag({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'ok' | 'warn' | 'danger' }): React.JSX.Element {
+  return <span className={`tag tag-${tone}`}>{children}</span>
+}
+
+export function ProgressBar({ value, max = 100 }: { value: number; max?: number }): React.JSX.Element {
+  const pct = Math.max(0, Math.min(100, (value / (max || 1)) * 100))
+  return (
+    <div className="progress" role="progressbar" aria-valuenow={value} aria-valuemin={0} aria-valuemax={max}>
+      <div className="progress-fill" style={{ width: `${pct}%` }} />
+    </div>
+  )
+}

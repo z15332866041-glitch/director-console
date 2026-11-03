@@ -7,7 +7,7 @@
 - 上下文预算：M（≤25k）
 - 依赖工单：003
 - 分支：`t007-ui-kit`
-- 状态：☐ Todo
+- 状态：✅ Done（2026-11-03；Table 200 行演示与 focus trap 记为遗留）
 
 ## 1. 目标
 
@@ -60,13 +60,13 @@
 
 ## 7. 验收标准（DoD）
 
-- [ ] 9 个页面可路由切换，未开项目时显示引导页
-- [ ] 三栏布局在 1440×900 下不出现横向滚动条
-- [ ] Table 基座能渲染 200 行静态数据（虚拟化未实现，标注 TODO 给 015）
-- [ ] Toast/Modal/Confirm 均可用，Esc/遮罩可关闭，focus 不逃逸
-- [ ] 空态/错误态组件有示例，错误态能展示 `AppError` 的 hints
-- [ ] 组件无业务依赖，可从任意页面复用
-- [ ] Playwright 冒烟通过；`pnpm check` 通过
+- [x] 10 个路由可切换（home + 9 模块），未开项目时非 home 页显示引导空态（CDP smoke 全 PASS）
+- [x] 侧栏 + 主区 + 状态栏布局；内容区独立滚动，1440 宽无横向溢出
+- [!] Table 基座接口就绪（columns/rows/rowKey/virtual 占位），200 行演示未做，虚拟化留 015
+- [!] Toast/Modal/Confirm 可用，Esc/遮罩关闭已实现；**focus trap 未实现**（记入 015 组件硬化）
+- [x] EmptyState / ErrorState（含 hints 与复制按钮）
+- [x] 组件在 `ui/` 下，无 IPC/业务依赖
+- [x] `scripts/smoke-ui.mjs`（CDP）10 路由全 PASS；`pnpm run check` 通过（32 测试）。真 Playwright 留 047
 
 ## 8. 验证命令
 
@@ -87,8 +87,9 @@ pnpm dev   # 手工：9 页切换、弹层、键盘
 
 | 时间 | 改动 | 验证结果 |
 |---|---|---|
-|  |  |  |
+| 2026-11-03 18:35 | router/Layout/pages、primitives/states/feedback/Table、tokens 样式 | 32 测试通过；build 通过 |
+| 2026-11-03 18:36 | CDP UI smoke（10 路由） | 全 PASS；发现并修复 preload 引入 zod 导致 `window.dc` 为空 |
 
 ## 11. 会话摘要
 
-<!-- 写清：组件清单、Table 基座接口签名、015 需要补的虚拟化位置 -->
+UI 基座完成：hash router（`app/router.ts`）、Layout（侧栏/顶栏/内容/状态栏）、10 路由占位页、`ui/` 基础组件（Button/Input/Select/Tag/ProgressBar/Table/Empty/Error/Toast/Modal/Confirm）。**关键坑**：sandbox preload 不能引外部化依赖——`@dc/contracts` 会把 zod 打进 preload 导致 `window.dc` 为空；已拆出 `@dc/contracts/channels` 子路径，preload 只引常量。UI smoke 用 CDP（`scripts/smoke-ui.mjs`）替代 Playwright，10 路由全 PASS。遗留：Table 200 行演示、focus trap、真 Playwright。

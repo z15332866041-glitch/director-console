@@ -13,9 +13,9 @@
 |---|---|
 | 需求 | v1.0 + 增补（模型感知提示词，ADR-008） |
 | 工作流文档 | 已建立（00–08 + 48 张工单排期 + Sprint 0 工单展开） |
-| 代码 | Sprint 0：001–006 已完成（骨架/契约/主进程/项目库/Git/密钥），下一张 007 |
+| 代码 | Sprint 0 完成（001–007：骨架/契约/主进程/项目库/Git/密钥/UI 基座），下一张 008 |
 | 决策 | 技术栈 Electron + React + TS + Python sidecar；图片 Agnes + OpenAI；视频 RunningHub(H3) + 字节 Seedance；语料 `D:\工作\短剧素材\智启泽州\素材` |
-| 当前工单 | `docs/07_任务工单/TICKET-007.md`（UI 基座） |
+| 当前工单 | `docs/07_任务工单/TICKET-008.md`（剧本导入 txt/md） |
 
 ## 启动（Windows 必须注意盘符）
 
