@@ -29,6 +29,7 @@ export interface PromptService {
   save(input: { projectPath: string; no: number; text: string }): PromptSegment
   diff(input: { projectPath: string; no: number }): { fromRev: number; toRev: number; lines: DiffLine[] }
   consistency(input: { projectPath: string }): { issues: ConsistencyIssue[]; errors: number; warnings: number }
+  exportDraft(input: { projectPath: string }): { file: string; segments: number }
   rewrite(input: { projectPath: string; no: number; instruction: string; llm: LlmLike }): Promise<PromptSegment>
   render(input: { projectPath: string; styleId: string }): { files: string[]; segments: { no: number; text: string }[] }
 }
@@ -118,6 +119,54 @@ export function createPromptService(deps: {
       if (revs.length < 2) throw appError('validate', 'VALIDATION', '需要至少两个版本才能比较')
       const [to, from] = revs
       return { fromRev: from!.rev, toRev: to!.rev, lines: diffLines(from!.text, to!.text) }
+    },
+
+    exportDraft({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const project = db.prepare('SELECT name, aspect FROM project LIMIT 1').get() as
+        | { name: string; aspect: string | null }
+        | undefined
+      const segs = this.list({ projectPath })
+      if (segs.length === 0 || segs.every((s) => !s.text.trim())) {
+        throw appError('validate', 'VALIDATION', '还没有提示词，先渲染')
+      }
+
+      const readJson = (name: string): unknown => {
+        const f = join(projectPath, '提示词', name)
+        return existsSync(f) ? JSON.parse(readFileSync(f, 'utf-8')) : null
+      }
+      const validation = readJson('一致性报告.json') as { issues?: { level: string; message: string }[] } | null
+      const style = segs.find((s) => s.styleId)?.styleId ?? '未知'
+
+      const lines: string[] = []
+      lines.push('# 导演台提示词草稿', '')
+      lines.push(`- 项目：${project?.name ?? '未命名'}｜画幅：${project?.aspect ?? '9:16'}`)
+      lines.push(`- 模板：${style}｜导出时间：${new Date().toISOString()}`)
+      lines.push(`- 段数：${segs.length}`, '')
+      if (validation?.issues?.length) {
+        lines.push('## 一致性摘要', '')
+        for (const i of validation.issues.slice(0, 10)) lines.push(`- [${i.level}] ${i.message}`)
+        lines.push('')
+      }
+
+      for (const seg of segs) {
+        const row = db
+          .prepare('SELECT requested_sec, content_sec, frames FROM segment WHERE no = ?')
+          .get(seg.no) as { requested_sec: number; content_sec: number; frames: number } | undefined
+        lines.push(`## 第 ${seg.no} 段`)
+        if (row) {
+          lines.push(
+            `- 请求 ${row.requested_sec}s｜内容窗 ${Number(row.content_sec).toFixed(2)}s｜帧 ${row.frames}（rev${seg.rev}）`
+          )
+        }
+        lines.push('', '```text', seg.text.trim(), '```', '')
+      }
+
+      const file = join(projectPath, '提示词', '草稿.md')
+      writeFileSync(file, lines.join('\n'), 'utf-8')
+      commitAll(projectPath, `[④提示词] 导出草稿: ${segs.length} 段`)
+      return { file, segments: segs.length }
     },
 
     consistency({ projectPath }) {

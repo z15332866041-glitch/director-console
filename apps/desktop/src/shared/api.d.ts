@@ -46,6 +46,7 @@ export interface DcApi {
         warnings: number
       }>
     >
+    exportDraft(input: { projectPath: string }): Promise<DcResultOrError<{ file: string; segments: number }>>
   }
   storyboard: {
     generate(input: {

@@ -69,6 +69,13 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const exportDraft = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.prompt.exportDraft({ projectPath: project.path })
+    if (r.ok) toast.ok(`草稿已导出：${r.data.segments} 段 → 提示词/草稿.md`)
+    else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const consistency = async (): Promise<void> => {
     if (!project) return
     const r = await window.dc.prompt.consistency({ projectPath: project.path })
@@ -134,6 +141,9 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
         </Button>
         <Button type="button" variant="ghost" onClick={() => void consistency()} disabled={busy}>
           一致性检查
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => void exportDraft()} disabled={busy}>
+          导出草稿
         </Button>
         <span className="muted">重渲染会覆盖手改，但旧版本保留在 rev 历史</span>
       </div>

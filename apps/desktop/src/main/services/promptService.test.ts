@@ -126,6 +126,26 @@ describe('promptService', () => {
     projects.close({ path: project.path })
   })
 
+  it('exports a draft with prompts and timing', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const r = svc.exportDraft({ projectPath: project.path })
+    expect(r.segments).toBeGreaterThan(0)
+    const text = readFileSync(r.file, 'utf-8')
+    expect(text).toContain('# 导演台提示词草稿')
+    expect(text).toContain('第 1 段')
+    expect(text).toContain('小明')
+    projects.close({ path: project.path })
+  })
+
+  it('refuses export before render', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    expect(() => svc.exportDraft({ projectPath: project.path })).toThrowError(/先渲染/)
+    projects.close({ path: project.path })
+  })
+
   it('rejects unknown style', async () => {
     const { projects, project } = await setup()
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })

@@ -26,6 +26,7 @@ export const IPC = {
     styles: 'dc:prompt:styles',
     list: 'dc:prompt:list',
     consistency: 'dc:prompt:consistency',
+    exportDraft: 'dc:prompt:exportDraft',
     save: 'dc:prompt:save',
     diff: 'dc:prompt:diff',
     chatEdit: 'dc:prompt:chatEdit'
