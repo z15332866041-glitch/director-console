@@ -1,0 +1,66 @@
+export const IPC = {
+  project: {
+    create: 'dc:project:create',
+    open: 'dc:project:open',
+    close: 'dc:project:close',
+    listRecent: 'dc:project:listRecent'
+  },
+  script: {
+    import: 'dc:script:import',
+    parse: 'dc:script:parse',
+    saveStructured: 'dc:script:saveStructured'
+  },
+  storyboard: {
+    generate: 'dc:storyboard:generate',
+    save: 'dc:storyboard:save',
+    validate: 'dc:storyboard:validate',
+    lock: 'dc:storyboard:lock'
+  },
+  prompt: {
+    render: 'dc:prompt:render',
+    save: 'dc:prompt:save',
+    diff: 'dc:prompt:diff',
+    chatEdit: 'dc:prompt:chatEdit'
+  },
+  asset: {
+    list: 'dc:asset:list',
+    upsert: 'dc:asset:upsert',
+    match: 'dc:asset:match',
+    exportGap: 'dc:asset:exportGap'
+  },
+  generation: {
+    preflight: 'dc:generation:preflight',
+    start: 'dc:generation:start',
+    pause: 'dc:generation:pause',
+    cancel: 'dc:generation:cancel'
+  },
+  approval: {
+    submit: 'dc:approval:submit',
+    batch: 'dc:approval:batch'
+  },
+  qc: {
+    run: 'dc:qc:run',
+    getReport: 'dc:qc:getReport'
+  },
+  voice: {
+    list: 'dc:voice:list',
+    upsert: 'dc:voice:upsert'
+  },
+  settings: {
+    get: 'dc:settings:get',
+    set: 'dc:settings:set',
+    testKey: 'dc:settings:testKey'
+  },
+  event: {
+    progress: 'dc:event:progress',
+    log: 'dc:event:log',
+    grantAlert: 'dc:event:grantAlert'
+  },
+  app: {
+    version: 'dc:app:version',
+    isDev: 'dc:app:isDev'
+  }
+} as const
+
+export type IpcChannel =
+  | (typeof IPC)[keyof typeof IPC][keyof (typeof IPC)[keyof typeof IPC]]

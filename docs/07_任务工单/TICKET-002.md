@@ -7,7 +7,7 @@
 - 上下文预算：S（≤12k）
 - 依赖工单：001
 - 分支：`t002-contracts`
-- 状态：☐ Todo
+- 状态：✅ Done（2026-11-03；RunningHub 状态码映射移交 TICKET-028）
 
 ## 1. 目标
 
@@ -54,12 +54,12 @@
 
 ## 7. 验收标准（DoD）
 
-- [ ] 类型无 `any`（`unknown` 可用）；`strict` 下通过
-- [ ] `Result`/`AppError` 与策划案 §4.1 字段一一对应
-- [ ] 错误码表覆盖：`OOM` `QUEUE_FULL` `NODE_INFO_MISMATCH` `RATE_LIMIT` `AUTH` `TIMEOUT` `NOT_FOUND` `NO_ASSET_MATCH` `GRANT_DENIED` `PROVIDER_CAPABILITY` `ENGINE_UNAVAILABLE` `UNEXPECTED`
-- [ ] 状态码映射单测通过（见步骤 5）
-- [ ] 领域 schema 能解析策划案 §5.1 所有表的示例行
-- [ ] 包可被其他包 `import` 且无副作用
+- [x] 类型无 `any`（`unknown` 可用）；`strict` 下通过
+- [x] `Result`/`AppError` 与策划案 §4.1 字段一一对应
+- [x] 错误码表覆盖：`OOM` `QUEUE_FULL` `NODE_INFO_MISMATCH` `RATE_LIMIT` `AUTH` `TIMEOUT` `NOT_FOUND` `NO_ASSET_MATCH` `GRANT_DENIED` `PROVIDER_CAPABILITY` `ENGINE_UNAVAILABLE` `UNEXPECTED`
+- [ ] 状态码映射单测 —— **移交 TICKET-028**（属于适配器，不在契约包内）
+- [x] 领域 schema 能解析策划案 §5.1 所有表的示例行（4 个 schema 单测）
+- [x] 包可被其他包 `import` 且无副作用
 
 ## 8. 验证命令
 
@@ -78,8 +78,9 @@ pnpm --filter @dc/contracts typecheck
 
 | 时间 | 改动 | 验证结果 |
 |---|---|---|
-|  |  |  |
+| 2026-11-03 17:19 | 14 个文件：result/errors/domain/prompt-style/image/video/llm/ipc/engine/index + 4 个测试 | `pnpm --filter @dc/contracts test` 13 passed；typecheck 通过 |
+| 2026-11-03 17:21 | 全仓 `pnpm run check` | 通过（lint/typecheck/test） |
 
 ## 11. 会话摘要
 
-<!-- 写清：导出了哪些文件、错误码最终清单、是否有意留白 -->
+契约包已冻结：`Result/AppError`（7 个 stage、15 个错误码，含提示与 retryable 默认）、域模型 zod（Project/Segment/Shot/PromptRev/Asset/Generation/Approval/Grant/WorkflowProfile/VoiceProfile/DialogueLine/DubTake/LipsyncJob/AudioTrack/QcFinding）、`PromptStyle` 注册表（H3/Seedance2.0/2.5/neutral）、三个 Provider 接口、IPC 通道与 engine RPC 常量。13 个单测通过，全仓 check 绿。RunningHub 状态码映射按计划留给 028。后续只允许加字段，破坏性变更走 ADR-003。

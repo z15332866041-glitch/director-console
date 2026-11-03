@@ -1,0 +1,293 @@
+import { z } from 'zod'
+
+/* ---------- 通用 ---------- */
+
+export const CostSchema = z.object({
+  amount: z.number(),
+  unit: z.enum(['credit', 'usd', 'cny']),
+  raw: z.string().optional()
+})
+export type CostInfo = z.infer<typeof CostSchema>
+
+export const SegmentStatusSchema = z.enum([
+  'pending',
+  'queued',
+  'running',
+  'awaiting_review',
+  'approved',
+  'redo',
+  'skipped'
+])
+export type SegmentStatus = z.infer<typeof SegmentStatusSchema>
+
+/* ---------- 项目 ---------- */
+
+export const ProjectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  path: z.string(),
+  aspect: z.string().default('16:9'),
+  fps: z.number().int().positive().default(24),
+  createdAt: z.string()
+})
+export type Project = z.infer<typeof ProjectSchema>
+
+/* ---------- 剧本 ---------- */
+
+export const ScriptDocSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  srcPath: z.string(),
+  kind: z.enum(['prose', 'shotlist', 'mixed']),
+  structured: z.unknown()
+})
+export type ScriptDoc = z.infer<typeof ScriptDocSchema>
+
+/* ---------- 分镜 ---------- */
+
+export const ShotSchema = z.object({
+  id: z.string(),
+  segmentId: z.string(),
+  no: z.number().int().positive(),
+  durSec: z.number().positive(),
+  size: z.string().optional(),
+  camera: z.string().optional(),
+  visual: z.string(),
+  line: z.string().optional(),
+  speaker: z.string().optional(),
+  sound: z.string().optional()
+})
+export type Shot = z.infer<typeof ShotSchema>
+
+export const SegmentSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  no: z.number().int().positive(),
+  durationSec: z.number().positive(),
+  scene: z.string().optional(),
+  cast: z.array(z.string()).default([]),
+  status: SegmentStatusSchema.default('pending'),
+  currentVersion: z.number().int().nonnegative().default(0)
+})
+export type Segment = z.infer<typeof SegmentSchema>
+
+/* ---------- 提示词 ---------- */
+
+export const PromptRevSchema = z.object({
+  id: z.string(),
+  segmentId: z.string(),
+  rev: z.number().int().positive(),
+  text: z.string(),
+  skillId: z.string(),
+  styleId: z.string(),
+  styleVersion: z.string().optional(),
+  diffFromPrev: z.string().optional(),
+  createdBy: z.enum(['agent', 'user'])
+})
+export type PromptRev = z.infer<typeof PromptRevSchema>
+
+/* ---------- 资产 ---------- */
+
+export const AssetSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  kind: z.enum(['character', 'scene', 'prop', 'crowd']),
+  name: z.string(),
+  aliases: z.array(z.string()).default([]),
+  images: z.array(z.string()).default([]),
+  features: z.record(z.string(), z.unknown()).default({}),
+  status: z.enum(['missing', 'draft', 'confirmed']).default('missing')
+})
+export type Asset = z.infer<typeof AssetSchema>
+
+/* ---------- 音色 / 配音（ADR-010） ---------- */
+
+export const VoiceProfileSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  characterId: z.string(),
+  isLead: z.boolean().default(false),
+  provider: z.string(),
+  voiceId: z.string(),
+  params: z.record(z.string(), z.unknown()).default({}),
+  baseline: z.record(z.string(), z.unknown()).default({}),
+  license: z.record(z.string(), z.unknown()).default({})
+})
+export type VoiceProfile = z.infer<typeof VoiceProfileSchema>
+
+export const DialogueLineSchema = z.object({
+  id: z.string(),
+  shotId: z.string(),
+  speaker: z.string(),
+  text: z.string(),
+  kind: z.enum(['on_camera', 'vo']),
+  emotion: z.string().optional(),
+  rate: z.number().positive().default(1),
+  targetSec: z.number().positive(),
+  charBudget: z.number().int().positive()
+})
+export type DialogueLine = z.infer<typeof DialogueLineSchema>
+
+export const DubTakeSchema = z.object({
+  id: z.string(),
+  lineId: z.string(),
+  version: z.number().int().positive(),
+  audioPath: z.string(),
+  durationSec: z.number().positive(),
+  provider: z.string(),
+  cost: CostSchema.optional(),
+  gateResult: z.record(z.string(), z.unknown()).optional(),
+  approved: z.boolean().default(false)
+})
+export type DubTake = z.infer<typeof DubTakeSchema>
+
+export const LipsyncJobSchema = z.object({
+  id: z.string(),
+  shotId: z.string(),
+  mode: z.enum(['C', 'B']),
+  videoPath: z.string().optional(),
+  audioPath: z.string(),
+  method: z.string(),
+  outputPath: z.string().optional(),
+  qcScore: z.number().min(0).max(1).optional()
+})
+export type LipsyncJob = z.infer<typeof LipsyncJobSchema>
+
+export const AudioTrackSchema = z.object({
+  id: z.string(),
+  segmentId: z.string(),
+  kind: z.enum(['dialogue', 'vo', 'sfx', 'amb']),
+  path: z.string()
+})
+export type AudioTrack = z.infer<typeof AudioTrackSchema>
+
+/* ---------- 工作流档案（ADR-008 / ADR-009） ---------- */
+
+export const SlotPolicySchema = z.enum([
+  'derive',
+  'pad-placeholder',
+  'pad-duplicate',
+  'canvas-bypass',
+  'manual-variants'
+])
+export type SlotPolicy = z.infer<typeof SlotPolicySchema>
+
+export const NodeSlotSchema = z.object({
+  nodeId: z.string(),
+  field: z.string()
+})
+export type NodeSlot = z.infer<typeof NodeSlotSchema>
+
+export const DerivedVariantSchema = z.object({
+  slots: z.number().int().positive(),
+  providerWorkflowId: z.string(),
+  createdAt: z.string(),
+  stale: z.boolean().default(false)
+})
+export type DerivedVariant = z.infer<typeof DerivedVariantSchema>
+
+export const WorkflowCapabilitySchema = z.object({
+  maxImages: z.number().int().nonnegative(),
+  supportedSizes: z.array(z.string()).default([]),
+  promptStyle: z.string().optional(),
+  audioSlots: z.array(NodeSlotSchema).default([]),
+  audioRefMax: z.number().int().nonnegative().default(0),
+  lengthRule: z.string().optional(),
+  notes: z.string().optional()
+})
+export type WorkflowCapability = z.infer<typeof WorkflowCapabilitySchema>
+
+export const AuditIssueSchema = z.object({
+  level: z.enum(['error', 'warn']),
+  code: z.string(),
+  message: z.string()
+})
+export type AuditIssue = z.infer<typeof AuditIssueSchema>
+
+export const AuditReportSchema = z.object({
+  ok: z.boolean(),
+  nodeCount: z.number().int().nonnegative(),
+  issues: z.array(AuditIssueSchema).default([])
+})
+export type AuditReport = z.infer<typeof AuditReportSchema>
+
+export const WorkflowProfileSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  provider: z.enum(['runninghub']),
+  workflowId: z.string(),
+  sourceGraphPath: z.string().optional(),
+  neededSlots: z.array(z.number().int().positive()).default([]),
+  slotPolicy: SlotPolicySchema.default('derive'),
+  mapping: z.object({
+    prompt: NodeSlotSchema.optional(),
+    width: NodeSlotSchema.optional(),
+    height: NodeSlotSchema.optional(),
+    length: NodeSlotSchema.optional(),
+    imageSlots: z.array(NodeSlotSchema).default([]),
+    required: z.array(NodeSlotSchema).default([])
+  }),
+  capability: WorkflowCapabilitySchema,
+  derived: z.array(DerivedVariantSchema).default([]),
+  audit: AuditReportSchema.optional(),
+  verifiedAt: z.string().optional()
+})
+export type WorkflowProfile = z.infer<typeof WorkflowProfileSchema>
+
+/* ---------- 生成 / 审批 / 授权 ---------- */
+
+export const GenerationSchema = z.object({
+  id: z.string(),
+  segmentId: z.string(),
+  version: z.number().int().positive(),
+  provider: z.string(),
+  workflowProfileId: z.string().optional(),
+  request: z.record(z.string(), z.unknown()),
+  file: z.string().optional(),
+  cost: CostSchema.optional(),
+  elapsedMs: z.number().int().nonnegative().optional(),
+  state: z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']),
+  errorCode: z.string().optional()
+})
+export type Generation = z.infer<typeof GenerationSchema>
+
+export const ApprovalSchema = z.object({
+  id: z.string(),
+  segmentId: z.string(),
+  version: z.number().int().positive(),
+  verdict: z.enum(['pass', 'redraw', 'edit']),
+  note: z.string().optional(),
+  at: z.string()
+})
+export type Approval = z.infer<typeof ApprovalSchema>
+
+export const GrantSchema = z.object({
+  id: z.string(),
+  scope: z.enum(['single', 'batch', 'project']),
+  budgetCap: z.number().nonnegative().optional(),
+  budgetUsed: z.number().nonnegative().default(0),
+  expiresAt: z.string().optional(),
+  revokedAt: z.string().optional()
+})
+export type Grant = z.infer<typeof GrantSchema>
+
+/* ---------- 质检（含音色） ---------- */
+
+export const QcFindingSchema = z.object({
+  id: z.string(),
+  segmentId: z.string(),
+  version: z.number().int().positive(),
+  kind: z.enum([
+    'dialogue_mismatch',
+    'text_on_screen',
+    'face_mismatch',
+    'attribute_mismatch',
+    'speaker_mismatch',
+    'mechanical'
+  ]),
+  severity: z.enum(['info', 'warn', 'error']),
+  atSec: z.number().nonnegative().optional(),
+  detail: z.string(),
+  evidencePath: z.string().optional()
+})
+export type QcFinding = z.infer<typeof QcFindingSchema>
