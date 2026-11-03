@@ -42,6 +42,11 @@ export const IPC = {
     consistency: 'dc:asset:consistency',
     exportGap: 'dc:asset:exportGap'
   },
+  workflow: {
+    list: 'dc:workflow:list',
+    import: 'dc:workflow:import',
+    update: 'dc:workflow:update'
+  },
   generation: {
     preflight: 'dc:generation:preflight',
     start: 'dc:generation:start',

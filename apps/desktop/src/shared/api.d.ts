@@ -22,6 +22,24 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  workflow: {
+    list(input: { projectPath: string }): Promise<
+      DcResultOrError<
+        {
+          id: string
+          name: string
+          provider: string
+          workflowId: string
+          slots: { nodeId: string; classType: string; fieldName: string; mediaType: string }[]
+          summary: { text: number; image: number; audio: number }
+        }[]
+      >
+    >
+    import(input: { projectPath: string; name: string; workflowId: string; graphJson: string }): Promise<
+      DcResultOrError<{ id: string; name: string; summary: { text: number; image: number; audio: number } }>
+    >
+    update(input: { projectPath: string; id: string; slots: unknown[] }): Promise<DcResultOrError<unknown>>
+  }
   asset: {
     list(input: { projectPath: string }): Promise<
       DcResultOrError<{ id: string; kind: string; name: string; status: string; images: { path: string; sha256: string; bytes: number }[] }[]>

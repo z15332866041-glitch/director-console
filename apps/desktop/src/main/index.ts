@@ -14,6 +14,8 @@ import { createStoryboardService } from './services/storyboardService'
 import { registerStoryboardChannels } from './ipc/storyboard'
 import { registerPromptChannels } from './ipc/prompt'
 import { registerAssetChannels } from './ipc/asset'
+import { registerWorkflowChannels } from './ipc/workflow'
+import { createWorkflowService } from './services/workflowService'
 import { createAssetService } from './services/assetService'
 import { createImageService } from './services/imageService'
 import { createOpenAiImage } from '@dc/adapters'
@@ -119,6 +121,7 @@ if (!gotLock) {
         model: process.env['DC_IMAGE_MODEL'] ?? 'gpt-image-1'
       })
     }
+    registerWorkflowChannels(createWorkflowService({ getDb: (p) => projectService.getDb(p) }))
     registerAssetChannels(
       createAssetService({ getDb: (p) => projectService.getDb(p) }),
       createImageService({ getDb: (p) => projectService.getDb(p) }),

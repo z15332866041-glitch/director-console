@@ -34,6 +34,13 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  workflow: {
+    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.workflow.list, input),
+    import: (input: { projectPath: string; name: string; workflowId: string; graphJson: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.workflow.import, input),
+    update: (input: { projectPath: string; id: string; slots: unknown[] }): Promise<DcResult<unknown>> =>
+      invoke(IPC.workflow.update, input)
+  },
   asset: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.asset.list, input),
     upsert: (input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResult<unknown>> =>
