@@ -202,6 +202,14 @@ export interface DcApi {
     import(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>
     get(input: { projectPath: string }): Promise<DcResultOrError<unknown>>
     extract(input: { projectPath: string }): Promise<DcResultOrError<ScriptExtraction>>
+    reconcile(input: { projectPath: string; transcript: string }): Promise<
+      DcResultOrError<{
+        matched: { id: string }[]
+        missing: { id: string; speaker: string; text: string }[]
+        mismatched: { id: string; speaker: string; text: string; candidate: string }[]
+        coverage: number
+      }>
+    >
     saveExtraction(input: { projectPath: string; extraction: ScriptExtraction }): Promise<DcResultOrError<ScriptExtraction>>
   }
   settings: {

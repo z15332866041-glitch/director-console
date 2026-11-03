@@ -12,6 +12,12 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   const [draft, setDraft] = useState<Draft | null>(null)
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
+  const [transcript, setTranscript] = useState('')
+  const [recon, setRecon] = useState<{
+    coverage: number
+    missing: { speaker: string; text: string }[]
+    mismatched: { speaker: string; text: string; candidate: string }[]
+  } | null>(null)
 
   const load = async (): Promise<void> => {
     if (!project) return
@@ -59,6 +65,21 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     setBusy(false)
     if (r.ok) toast.ok('已保存到 剧本/结构化.json')
     else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const reconcile = async (): Promise<void> => {
+    if (!project) return
+    if (!transcript.trim()) {
+      toast.warn('先粘贴 ASR 转写文本')
+      return
+    }
+    setBusy(true)
+    const r = await window.dc.script.reconcile({ projectPath: project.path, transcript })
+    setBusy(false)
+    if (r.ok) {
+      setRecon(r.data)
+      toast.ok(`对账完成：覆盖 ${(r.data.coverage * 100).toFixed(0)}%`)
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const skip = (): void => {
@@ -294,6 +315,36 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
                     </li>
                   ))}
                 </ul>
+              </div>
+
+              <div className="panel-inner">
+                <h3>台词对账（粘贴 ASR 转写，每行一句）</h3>
+                <textarea
+                  className="prompt-editor"
+                  rows={6}
+                  value={transcript}
+                  onChange={(e) => setTranscript(e.target.value)}
+                  placeholder="走\n等一下"
+                />
+                <div className="row">
+                  <Button type="button" onClick={() => void reconcile()} disabled={busy}>
+                    对账
+                  </Button>
+                </div>
+                {recon ? (
+                  <div>
+                    <p className="muted">覆盖 {Math.round(recon.coverage * 100)}%</p>
+                    {recon.missing.length ? (
+                      <p className="issue-warn">缺 {recon.missing.length} 条：{recon.missing.map((m) => m.text).slice(0, 5).join('、')}</p>
+                    ) : null}
+                    {recon.mismatched.length ? (
+                      <p className="issue-warn">
+                        疑 {recon.mismatched.length} 条：
+                        {recon.mismatched.map((m) => `${m.text}≈${m.candidate}`).slice(0, 3).join('；')}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
 
               <div className="row" style={{ marginTop: 16 }}>

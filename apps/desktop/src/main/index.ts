@@ -10,6 +10,7 @@ import { createSecretService } from './services/secretService'
 import { registerSettingsChannels } from './ipc/settings'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
+import { createReconcileService } from './services/reconcileService'
 import { createStoryboardService } from './services/storyboardService'
 import { registerStoryboardChannels } from './ipc/storyboard'
 import { registerPromptChannels } from './ipc/prompt'
@@ -115,7 +116,11 @@ if (!gotLock) {
         apiKey: key
       })
     }
-    registerScriptChannels(createScriptService({ getDb: (p) => projectService.getDb(p) }), getLlm)
+    registerScriptChannels(
+      createScriptService({ getDb: (p) => projectService.getDb(p) }),
+      getLlm,
+      createReconcileService({ getDb: (p) => projectService.getDb(p) })
+    )
     registerStoryboardChannels(createStoryboardService({ getDb: (p) => projectService.getDb(p) }), getLlm)
 
     const templatesDir = ((): string => {

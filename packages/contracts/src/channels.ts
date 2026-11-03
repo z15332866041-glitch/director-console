@@ -11,6 +11,7 @@ export const IPC = {
     get: 'dc:script:get',
     extract: 'dc:script:extract',
     saveExtraction: 'dc:script:saveExtraction',
+    reconcile: 'dc:script:reconcile',
     parse: 'dc:script:parse',
     saveStructured: 'dc:script:saveStructured'
   },

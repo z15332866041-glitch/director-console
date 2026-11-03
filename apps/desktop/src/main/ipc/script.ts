@@ -3,10 +3,11 @@ import { z } from 'zod'
 import { IPC, ScriptExtractionSchema, appError } from '@dc/contracts'
 import { register } from './register'
 import type { LlmLike, ScriptService } from '../services/scriptService'
+import type { ReconcileService } from '../services/reconcileService'
 
 const projectSchema = z.object({ projectPath: z.string().min(1) })
 
-export function registerScriptChannels(svc: ScriptService, getLlm: () => LlmLike): void {
+export function registerScriptChannels(svc: ScriptService, getLlm: () => LlmLike, rec?: ReconcileService): void {
   register(IPC.script.import, projectSchema, async ({ projectPath }) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const options = {
@@ -19,6 +20,11 @@ export function registerScriptChannels(svc: ScriptService, getLlm: () => LlmLike
     return svc.importScript({ projectPath, sourcePath: filePath })
   })
   register(IPC.script.get, projectSchema, ({ projectPath }) => svc.get({ projectPath }))
+  register(
+    IPC.script.reconcile,
+    z.object({ projectPath: z.string().min(1), transcript: z.string().min(1) }),
+    (input) => rec!.run(input)
+  )
   register(IPC.script.extract, projectSchema, ({ projectPath }) => svc.extract({ projectPath, llm: getLlm() }))
   register(
     IPC.script.saveExtraction,
