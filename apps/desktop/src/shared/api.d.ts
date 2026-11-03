@@ -22,6 +22,14 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  storyboard: {
+    generate(input: {
+      projectPath: string
+      mode: 'all' | 'batch'
+      sceneFrom?: number
+      sceneTo?: number
+    }): Promise<DcResultOrError<{ segments: number; shots: number; totalSec: number; notes: string[] }>>
+  }
   script: {
     import(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>
     get(input: { projectPath: string }): Promise<DcResultOrError<unknown>>

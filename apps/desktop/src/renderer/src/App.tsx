@@ -4,6 +4,7 @@ import { Layout } from './app/Layout'
 import { HomePage } from './app/pages'
 import { ProjectPage } from './app/ProjectPage'
 import { ScriptPage } from './app/ScriptPage'
+import { StoryboardPage } from './app/StoryboardPage'
 import { parseHash, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
 import Settings from './Settings'
@@ -11,7 +12,6 @@ import { ConfirmHost, ToastHost } from './ui/feedback'
 import { PlaceholderPage } from './app/pages'
 
 const PLACEHOLDERS: Partial<Record<RouteKey, { hint: string }>> = {
-  storyboard: { hint: '分镜生成与编辑在 013–017 接入。' },
   prompt: { hint: '模板与提示词渲染在 018–022 接入。' },
   assets: { hint: '资产库与生图在 023–027 接入。' },
   generate: { hint: '工作流档案与生成调度在 028–036 接入。' },
@@ -53,6 +53,8 @@ export default function App(): React.JSX.Element {
       />
     ) : route === 'script' ? (
       <ScriptPage project={project} />
+    ) : route === 'storyboard' ? (
+      <StoryboardPage project={project} />
     ) : route === 'settings' ? (
       <Settings />
     ) : (

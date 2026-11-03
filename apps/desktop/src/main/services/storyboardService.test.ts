@@ -1,0 +1,89 @@
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { createProjectService } from './projectService'
+import { createScriptService } from './scriptService'
+import { createStoryboardService } from './storyboardService'
+
+function shot(n: number, durSec: number) {
+  return { sceneIndex: 1, visual: `镜头${n}`, durSec }
+}
+
+async function setup() {
+  const root = mkdtempSync(join(tmpdir(), 'dc-board-'))
+  const projects = createProjectService({ recentFile: join(root, 'recent.json') })
+  const project = projects.create({ name: '剧', path: join(root, 'proj') }).project
+  const src = join(root, 'a.txt')
+  writeFileSync(src, '第1场 客厅\n小明：走。', 'utf-8')
+  const script = createScriptService({ getDb: (p) => projects.getDb(p) })
+  await script.importScript({ projectPath: project.path, sourcePath: src })
+  const exLlm = {
+    completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+      ok: true,
+      data: parse({
+        docType: 'prose',
+        characters: [{ name: '小明' }],
+        scenes: [{ name: '客厅' }],
+        dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '小明', text: '走。' }],
+        suggestions: []
+      })
+    })
+  }
+  await script.extract({ projectPath: project.path, llm: exLlm })
+  const board = createStoryboardService({ getDb: (p) => projects.getDb(p) })
+  return { root, projects, project, board }
+}
+
+describe('storyboardService', () => {
+  it('generates segments and shots', async () => {
+    const { projects, project, board } = await setup()
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({ shots: [shot(1, 5), shot(2, 4), shot(3, 6)], notes: ['注意客厅光线'] })
+      })
+    }
+    const r = await board.generate({ projectPath: project.path, llm, mode: 'all' })
+    expect(r.shots).toBe(3)
+    expect(r.segments).toBeGreaterThanOrEqual(1)
+    const db = projects.getDb(project.path)!
+    const segs = db.prepare('SELECT no, content_sec FROM segment ORDER BY no').all() as {
+      no: number
+      content_sec: number
+    }[]
+    expect(segs.length).toBe(r.segments)
+    const rows = db
+      .prepare('SELECT s.dur_sec FROM shot s JOIN segment g ON g.id = s.segment_id ORDER BY g.no, s.no')
+      .all() as { dur_sec: number }[]
+    expect(rows.map((x) => x.dur_sec)).toEqual([5, 4, 6])
+    expect(existsSync(join(project.path, '剧本', '分镜.json'))).toBe(true)
+    expect(readFileSync(join(project.path, '剧本', '分镜.json'), 'utf-8')).toContain('镜头1')
+    projects.close({ path: project.path })
+  })
+
+  it('rejects shots longer than the window', async () => {
+    const { projects, project, board } = await setup()
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({ shots: [shot(1, 14.5)], notes: [] })
+      })
+    }
+    await expect(board.generate({ projectPath: project.path, llm, mode: 'all' })).rejects.toThrowError(/超过/)
+    projects.close({ path: project.path })
+  })
+
+  it('batch filters by scene range', async () => {
+    const { projects, project, board } = await setup()
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({ shots: [{ ...shot(1, 3), sceneIndex: 1 }, { ...shot(2, 3), sceneIndex: 2 }], notes: [] })
+      })
+    }
+    const r = await board.generate({ projectPath: project.path, llm, mode: 'batch', sceneFrom: 1, sceneTo: 1 })
+    expect(r.shots).toBe(1)
+    projects.close({ path: project.path })
+  })
+})

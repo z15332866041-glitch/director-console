@@ -153,6 +153,27 @@ export const SegmentSchema = z.object({
 })
 export type Segment = z.infer<typeof SegmentSchema>
 
+
+/* ---------- 分镜草稿（TICKET-014） ---------- */
+
+export const ShotDraftSchema = z.object({
+  sceneIndex: z.number().int().nonnegative(),
+  size: z.string().optional(),
+  camera: z.string().optional(),
+  visual: z.string(),
+  line: z.string().optional(),
+  speaker: z.string().optional(),
+  sound: z.string().optional(),
+  durSec: z.number().positive().max(20)
+})
+export type ShotDraft = z.infer<typeof ShotDraftSchema>
+
+export const StoryboardDraftSchema = z.object({
+  shots: z.array(ShotDraftSchema).min(1),
+  notes: z.array(z.string()).default([])
+})
+export type StoryboardDraft = z.infer<typeof StoryboardDraftSchema>
+
 /* ---------- 提示词 ---------- */
 
 export const PromptRevSchema = z.object({

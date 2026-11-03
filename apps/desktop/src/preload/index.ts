@@ -34,6 +34,14 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  storyboard: {
+    generate: (input: {
+      projectPath: string
+      mode: 'all' | 'batch'
+      sceneFrom?: number
+      sceneTo?: number
+    }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.generate, input)
+  },
   script: {
     import: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.import, input),
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.get, input),

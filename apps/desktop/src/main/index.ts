@@ -9,6 +9,8 @@ import { createSecretService } from './services/secretService'
 import { registerSettingsChannels } from './ipc/settings'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
+import { createStoryboardService } from './services/storyboardService'
+import { registerStoryboardChannels } from './ipc/storyboard'
 import { createOpenAiLlm } from '@dc/adapters'
 
 const isDev = !app.isPackaged
@@ -89,6 +91,7 @@ if (!gotLock) {
       })
     }
     registerScriptChannels(createScriptService({ getDb: (p) => projectService.getDb(p) }), getLlm)
+    registerStoryboardChannels(createStoryboardService({ getDb: (p) => projectService.getDb(p) }), getLlm)
 
     createWindow()
     app.on('activate', () => {
