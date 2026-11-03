@@ -1,0 +1,72 @@
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { createProjectService } from './projectService'
+import { createScriptService } from './scriptService'
+import { createStoryboardService } from './storyboardService'
+import { createPromptService } from './promptService'
+
+const templatesDir = join(process.cwd(), '..', '..', 'templates', 'styles')
+
+async function setup() {
+  const root = mkdtempSync(join(tmpdir(), 'dc-prompt-'))
+  const projects = createProjectService({ recentFile: join(root, 'recent.json') })
+  const project = projects.create({ name: '剧', path: join(root, 'proj') }).project
+  const src = join(root, 'a.txt')
+  writeFileSync(src, '第1场 客厅\n小明：走。', 'utf-8')
+  const script = createScriptService({ getDb: (p) => projects.getDb(p) })
+  await script.importScript({ projectPath: project.path, sourcePath: src })
+  const exLlm = {
+    completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+      ok: true,
+      data: parse({
+        docType: 'prose',
+        characters: [{ name: '小明' }],
+        scenes: [{ name: '客厅' }],
+        dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '小明', text: '走。' }],
+        suggestions: []
+      })
+    })
+  }
+  await script.extract({ projectPath: project.path, llm: exLlm })
+  const board = createStoryboardService({ getDb: (p) => projects.getDb(p) })
+  const boardLlm = {
+    completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+      ok: true,
+      data: parse({ shots: [{ sceneIndex: 1, visual: '小明起身', line: '走。', speaker: '小明', size: '中景', camera: '固定', durSec: 5 }], notes: [] })
+    })
+  }
+  await board.generate({ projectPath: project.path, llm: boardLlm, mode: 'all' })
+  return { root, projects, project }
+}
+
+describe('promptService', () => {
+  it('lists four styles', async () => {
+    const { projects } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    const styles = svc.listStyles().map((s) => s.id).sort()
+    expect(styles).toEqual(['minimax-h3', 'neutral', 'seedance-2.0', 'seedance-2.5'])
+  })
+
+  it('renders segments with timing and shots', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    const r = svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    expect(r.segments.length).toBeGreaterThan(0)
+    const text = r.segments[0]!.text
+    expect(text).toContain('时长预算')
+    expect(text).toContain('小明起身')
+    expect(text).not.toContain('{{')
+    expect(existsSync(r.files[0]!)).toBe(true)
+    expect(readFileSync(r.files[0]!, 'utf-8')).toContain('小明')
+    projects.close({ path: project.path })
+  })
+
+  it('rejects unknown style', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    expect(() => svc.render({ projectPath: project.path, styleId: 'nope' })).toThrowError(/找不到模板/)
+    projects.close({ path: project.path })
+  })
+})

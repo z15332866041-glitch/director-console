@@ -34,6 +34,11 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  prompt: {
+    styles: (): Promise<DcResult<unknown>> => invoke(IPC.prompt.styles),
+    render: (input: { projectPath: string; styleId: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.prompt.render, input)
+  },
   storyboard: {
     generate: (input: {
       projectPath: string

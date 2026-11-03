@@ -1,5 +1,6 @@
 import { app, BrowserWindow, safeStorage } from 'electron'
 import { appError } from '@dc/contracts'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { initLogger, log } from './log/logger'
 import { registerAppChannels } from './ipc/register'
@@ -11,6 +12,8 @@ import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
 import { createStoryboardService } from './services/storyboardService'
 import { registerStoryboardChannels } from './ipc/storyboard'
+import { registerPromptChannels } from './ipc/prompt'
+import { createPromptService } from './services/promptService'
 import { createOpenAiLlm } from '@dc/adapters'
 
 const isDev = !app.isPackaged
@@ -92,6 +95,17 @@ if (!gotLock) {
     }
     registerScriptChannels(createScriptService({ getDb: (p) => projectService.getDb(p) }), getLlm)
     registerStoryboardChannels(createStoryboardService({ getDb: (p) => projectService.getDb(p) }), getLlm)
+
+    const templatesDir = ((): string => {
+      const candidates = [
+        process.env['DC_TEMPLATES_DIR'],
+        join(app.getAppPath(), 'templates', 'styles'),
+        join(app.getAppPath(), '..', '..', 'templates', 'styles'),
+        join(process.resourcesPath, 'templates', 'styles')
+      ].filter((x): x is string => Boolean(x))
+      return candidates.find((c) => existsSync(join(c, 'minimax-h3', 'meta.json'))) ?? candidates[0]!
+    })()
+    registerPromptChannels(createPromptService({ getDb: (p) => projectService.getDb(p), templatesDir }))
 
     createWindow()
     app.on('activate', () => {

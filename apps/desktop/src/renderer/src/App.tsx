@@ -5,6 +5,7 @@ import { HomePage } from './app/pages'
 import { ProjectPage } from './app/ProjectPage'
 import { ScriptPage } from './app/ScriptPage'
 import { StoryboardPage } from './app/StoryboardPage'
+import { PromptPage } from './app/PromptPage'
 import { parseHash, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
 import Settings from './Settings'
@@ -12,7 +13,6 @@ import { ConfirmHost, ToastHost } from './ui/feedback'
 import { PlaceholderPage } from './app/pages'
 
 const PLACEHOLDERS: Partial<Record<RouteKey, { hint: string }>> = {
-  prompt: { hint: '模板与提示词渲染在 018–022 接入。' },
   assets: { hint: '资产库与生图在 023–027 接入。' },
   generate: { hint: '工作流档案与生成调度在 028–036 接入。' },
   approval: { hint: '审批与实时改词在 042–043 接入。' },
@@ -55,6 +55,8 @@ export default function App(): React.JSX.Element {
       <ScriptPage project={project} />
     ) : route === 'storyboard' ? (
       <StoryboardPage project={project} />
+    ) : route === 'prompt' ? (
+      <PromptPage project={project} />
     ) : route === 'settings' ? (
       <Settings />
     ) : (

@@ -1,5 +1,6 @@
 export * from './segment'
 export * from './validate'
+export * from './prompt'
 
 export const CORE_VERSION = '0.1.0'
 

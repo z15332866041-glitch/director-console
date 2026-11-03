@@ -22,6 +22,12 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  prompt: {
+    styles(): Promise<DcResultOrError<{ id: string; displayName: string; version: string; model?: string }[]>>
+    render(input: { projectPath: string; styleId: string }): Promise<
+      DcResultOrError<{ files: string[]; segments: { no: number; text: string }[] }>
+    >
+  }
   storyboard: {
     generate(input: {
       projectPath: string
