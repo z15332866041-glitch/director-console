@@ -26,6 +26,7 @@ export interface DcApi {
     import(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>
     get(input: { projectPath: string }): Promise<DcResultOrError<unknown>>
     extract(input: { projectPath: string }): Promise<DcResultOrError<ScriptExtraction>>
+    saveExtraction(input: { projectPath: string; extraction: ScriptExtraction }): Promise<DcResultOrError<ScriptExtraction>>
   }
   settings: {
     listKeys(): Promise<DcResultOrError<SecretInfo[]>>

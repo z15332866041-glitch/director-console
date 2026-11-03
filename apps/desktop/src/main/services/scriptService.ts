@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { appError, ScriptStructuredSchema } from '@dc/contracts'
+import { appError, ScriptExtractionSchema, ScriptStructuredSchema } from '@dc/contracts'
 import type { LlmRequest, Result, ScriptDoc, ScriptExtraction, ScriptStructured } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 import { parseScript, parseText } from './scriptParser'
@@ -21,6 +21,7 @@ export interface ScriptService {
   }>
   get(input: { projectPath: string }): ScriptDoc | null
   extract(input: { projectPath: string; llm: LlmLike }): Promise<ScriptExtraction>
+  saveExtraction(input: { projectPath: string; extraction: ScriptExtraction }): ScriptExtraction
 }
 
 export function createScriptService(deps: { getDb: (path: string) => DatabaseSync | null }): ScriptService {
@@ -91,6 +92,25 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
         `[②剧本] 结构化: ${result.data.docType}，角色 ${result.data.characters.length} / 场景 ${result.data.scenes.length} / 台词 ${result.data.dialogue.length}`
       )
       return result.data
+    },
+
+    saveExtraction({ projectPath, extraction }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db
+        .prepare('SELECT id, structured FROM script_doc ORDER BY rowid DESC LIMIT 1')
+        .get() as { id: string; structured: string } | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '还没有导入剧本')
+      const parsed = ScriptExtractionSchema.parse(extraction)
+      const structured = ScriptStructuredSchema.parse(JSON.parse(row.structured))
+      const merged: ScriptStructured = { ...structured, extraction: parsed }
+      db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), row.id)
+      writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')
+      commitAll(
+        projectPath,
+        `[②剧本] 编辑: 角色 ${parsed.characters.length} / 场景 ${parsed.scenes.length} / 台词 ${parsed.dialogue.length}`
+      )
+      return parsed
     },
 
     get({ projectPath }) {

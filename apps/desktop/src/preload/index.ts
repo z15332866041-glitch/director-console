@@ -37,7 +37,9 @@ const api = {
   script: {
     import: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.import, input),
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.get, input),
-    extract: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.extract, input)
+    extract: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.extract, input),
+    saveExtraction: (input: { projectPath: string; extraction: unknown }): Promise<DcResult<unknown>> =>
+      invoke(IPC.script.saveExtraction, input)
   },
   settings: {
     listKeys: (): Promise<DcResult<unknown>> => invoke(IPC.settings.listKeys),

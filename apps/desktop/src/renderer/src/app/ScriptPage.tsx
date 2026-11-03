@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { Project, ScriptExtraction, ScriptStructured } from '@dc/contracts'
-import { Button } from '../ui/primitives'
+import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
+
+type Draft = ScriptExtraction
 
 export function ScriptPage({ project }: { project: Project | null }): React.JSX.Element {
   const [data, setData] = useState<ScriptStructured | null>(null)
   const [encoding, setEncoding] = useState<string>('')
-  const [extraction, setExtraction] = useState<ScriptExtraction | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
 
   const load = async (): Promise<void> => {
@@ -16,7 +19,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     if (r.ok && r.data) {
       const doc = r.data as { structured: ScriptStructured | null }
       setData(doc.structured)
-      setExtraction(doc.structured?.extraction ?? null)
+      setDraft(doc.structured?.extraction ?? null)
     }
   }
 
@@ -31,12 +34,10 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     setBusy(false)
     if (r.ok) {
       setData(r.data.structured)
-      setExtraction(r.data.structured.extraction ?? null)
+      setDraft(r.data.structured.extraction ?? null)
       setEncoding(r.data.encoding)
       toast.ok(`已导入：${r.data.structured.stats.scenes} 场 / ${r.data.structured.stats.chars} 字（${r.data.encoding}）`)
-    } else {
-      toast.error(`${r.error.code}: ${r.error.message}`)
-    }
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const extract = async (): Promise<void> => {
@@ -45,11 +46,24 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     const r = await window.dc.script.extract({ projectPath: project.path })
     setBusy(false)
     if (r.ok) {
-      setExtraction(r.data)
+      setDraft(r.data)
+      setChecked({})
       toast.ok(`抽取完成：角色 ${r.data.characters.length} / 场景 ${r.data.scenes.length} / 台词 ${r.data.dialogue.length}`)
-    } else {
-      toast.error(`${r.error.code}: ${r.error.message}`)
-    }
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const save = async (): Promise<void> => {
+    if (!project || !draft) return
+    setBusy(true)
+    const r = await window.dc.script.saveExtraction({ projectPath: project.path, extraction: draft })
+    setBusy(false)
+    if (r.ok) toast.ok('已保存到 剧本/结构化.json')
+    else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const skip = (): void => {
+    toast.info('已跳过校验（不影响后续；013 接入分镜时会再提示）')
+    window.location.hash = '#/storyboard'
   }
 
   if (!project) {
@@ -59,6 +73,13 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
         <EmptyState title="尚未打开项目" hint="先到「项目」页新建或打开一个项目。" />
       </section>
     )
+  }
+
+  const patch = (fn: (d: Draft) => void): void => {
+    if (!draft) return
+    const next = structuredClone(draft)
+    fn(next)
+    setDraft(next)
   }
 
   return (
@@ -91,43 +112,199 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
             <dt>字数</dt>
             <dd>{data.stats.chars}</dd>
             <dt>文档类型</dt>
-            <dd>{extraction?.docType ?? '未抽取'}</dd>
+            <dd>{draft?.docType ?? '未抽取'}</dd>
           </dl>
 
-          {extraction ? (
-            <div className="extract-grid">
+          {draft ? (
+            <>
               <div className="panel-inner">
-                <h3>角色（{extraction.characters.length}）</h3>
-                <ul>
-                  {extraction.characters.map((c) => (
-                    <li key={c.name}>
-                      {c.name}
-                      {c.aliases.length ? <span className="muted">（{c.aliases.join('/')}）</span> : null}
+                <h3>角色（{draft.characters.length}）</h3>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>姓名</th>
+                      <th>别名（逗号分隔）</th>
+                      <th>外形</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {draft.characters.map((c, i) => (
+                      <tr key={i}>
+                        <td>
+                          <Input
+                            value={c.name}
+                            onChange={(e) => patch((d) => { d.characters[i]!.name = e.target.value })}
+                          />
+                        </td>
+                        <td>
+                          <Input
+                            value={c.aliases.join(',')}
+                            onChange={(e) =>
+                              patch((d) => {
+                                d.characters[i]!.aliases = e.target.value.split(',').map((s) => s.trim()).filter(Boolean)
+                              })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <Input
+                            value={c.appearance ?? ''}
+                            onChange={(e) => patch((d) => { d.characters[i]!.appearance = e.target.value })}
+                          />
+                        </td>
+                        <td>
+                          <Button type="button" variant="ghost" onClick={() => patch((d) => { d.characters.splice(i, 1) })}>
+                            删
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => patch((d) => { d.characters.push({ name: '新角色', aliases: [] }) })}
+                >
+                  + 角色
+                </Button>
+              </div>
+
+              <div className="panel-inner">
+                <h3>场景（{draft.scenes.length}）</h3>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>名称</th>
+                      <th>年代</th>
+                      <th>光线</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {draft.scenes.map((s, i) => (
+                      <tr key={i}>
+                        <td>
+                          <Input value={s.name} onChange={(e) => patch((d) => { d.scenes[i]!.name = e.target.value })} />
+                        </td>
+                        <td>
+                          <Input value={s.era ?? ''} onChange={(e) => patch((d) => { d.scenes[i]!.era = e.target.value })} />
+                        </td>
+                        <td>
+                          <Input value={s.light ?? ''} onChange={(e) => patch((d) => { d.scenes[i]!.light = e.target.value })} />
+                        </td>
+                        <td>
+                          <Button type="button" variant="ghost" onClick={() => patch((d) => { d.scenes.splice(i, 1) })}>
+                            删
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <Button type="button" variant="ghost" onClick={() => patch((d) => { d.scenes.push({ name: '新场景' }) })}>
+                  + 场景
+                </Button>
+              </div>
+
+              <div className="panel-inner">
+                <h3>台词（{draft.dialogue.length}）</h3>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>场</th>
+                      <th>说话人</th>
+                      <th>台词</th>
+                      <th>类型</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {draft.dialogue.map((l, i) => (
+                      <tr key={l.id}>
+                        <td style={{ width: 70 }}>
+                          <Input
+                            type="number"
+                            value={l.sceneIndex}
+                            onChange={(e) => patch((d) => { d.dialogue[i]!.sceneIndex = Number(e.target.value) })}
+                          />
+                        </td>
+                        <td>
+                          <Input value={l.speaker} onChange={(e) => patch((d) => { d.dialogue[i]!.speaker = e.target.value })} />
+                        </td>
+                        <td>
+                          <Input value={l.text} onChange={(e) => patch((d) => { d.dialogue[i]!.text = e.target.value })} />
+                        </td>
+                        <td>
+                          <Select
+                            value={l.kind}
+                            onChange={(e) =>
+                              patch((d) => {
+                                d.dialogue[i]!.kind = e.target.value as 'dialogue' | 'vo' | 'action'
+                              })
+                            }
+                          >
+                            <option value="dialogue">对白</option>
+                            <option value="vo">画外</option>
+                            <option value="action">动作</option>
+                          </Select>
+                        </td>
+                        <td>
+                          <Button type="button" variant="ghost" onClick={() => patch((d) => { d.dialogue.splice(i, 1) })}>
+                            删
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() =>
+                    patch((d) => {
+                      d.dialogue.push({
+                        id: `manual-${d.dialogue.length + 1}`,
+                        sceneIndex: 1,
+                        speaker: '未知',
+                        text: '',
+                        kind: 'dialogue'
+                      })
+                    })
+                  }
+                >
+                  + 台词
+                </Button>
+              </div>
+
+              <div className="panel-inner">
+                <h3>建议校验（可跳过，不阻塞）</h3>
+                <ul className="check-list">
+                  {draft.suggestions.map((sug) => (
+                    <li key={sug}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={checked[sug] ?? false}
+                          onChange={(e) => setChecked({ ...checked, [sug]: e.target.checked })}
+                        />
+                        {sug}
+                      </label>
                     </li>
                   ))}
                 </ul>
               </div>
-              <div className="panel-inner">
-                <h3>场景（{extraction.scenes.length}）</h3>
-                <ul>
-                  {extraction.scenes.map((s) => (
-                    <li key={s.name}>{s.name}</li>
-                  ))}
-                </ul>
+
+              <div className="row" style={{ marginTop: 16 }}>
+                <Button type="button" onClick={() => void save()} disabled={busy}>
+                  保存修改
+                </Button>
+                <Button type="button" variant="ghost" onClick={skip}>
+                  跳过校验，继续
+                </Button>
               </div>
-              <div className="panel-inner">
-                <h3>台词（{extraction.dialogue.length}）</h3>
-                <p className="muted">逐条台词与说话人已写入 structured，012 确认后再进分镜。</p>
-              </div>
-              <div className="panel-inner">
-                <h3>建议校验（可跳过）</h3>
-                <ul>
-                  {extraction.suggestions.map((sug) => (
-                    <li key={sug}>{sug}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
+            </>
           ) : null}
 
           <div className="scene-list">

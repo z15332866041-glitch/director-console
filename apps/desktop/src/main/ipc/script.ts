@@ -1,6 +1,6 @@
 import { BrowserWindow, dialog } from 'electron'
 import { z } from 'zod'
-import { IPC, appError } from '@dc/contracts'
+import { IPC, ScriptExtractionSchema, appError } from '@dc/contracts'
 import { register } from './register'
 import type { LlmLike, ScriptService } from '../services/scriptService'
 
@@ -20,4 +20,9 @@ export function registerScriptChannels(svc: ScriptService, getLlm: () => LlmLike
   })
   register(IPC.script.get, projectSchema, ({ projectPath }) => svc.get({ projectPath }))
   register(IPC.script.extract, projectSchema, ({ projectPath }) => svc.extract({ projectPath, llm: getLlm() }))
+  register(
+    IPC.script.saveExtraction,
+    z.object({ projectPath: z.string().min(1), extraction: ScriptExtractionSchema }),
+    ({ projectPath, extraction }) => svc.saveExtraction({ projectPath, extraction: ScriptExtractionSchema.parse(extraction) })
+  )
 }

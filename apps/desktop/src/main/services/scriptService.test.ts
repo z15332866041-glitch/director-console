@@ -54,6 +54,37 @@ describe('scriptService', () => {
     svc.close({ path: project.path })
   })
 
+  it('saves edited extraction', async () => {
+    const { root, svc, project } = setup()
+    const src = join(root, 'a.txt')
+    writeFileSync(src, '第1场 客厅\n小明：走。', 'utf-8')
+    const script = createScriptService({ getDb: (p) => svc.getDb(p) })
+    await script.importScript({ projectPath: project.path, sourcePath: src })
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({
+          docType: 'prose',
+          characters: [{ name: '小明' }],
+          scenes: [{ name: '客厅' }],
+          dialogue: [],
+          suggestions: []
+        })
+      })
+    }
+    const ex = await script.extract({ projectPath: project.path, llm })
+    const saved = script.saveExtraction({
+      projectPath: project.path,
+      extraction: { ...ex, characters: [{ name: '小明改', aliases: ['明'] }] }
+    })
+    expect(saved.characters[0]?.name).toBe('小明改')
+    const got = script.get({ projectPath: project.path }) as {
+      structured: { extraction?: { characters: { name: string }[] } }
+    }
+    expect(got.structured.extraction?.characters[0]?.name).toBe('小明改')
+    svc.close({ path: project.path })
+  })
+
   it('propagates llm errors', async () => {
     const { root, svc, project } = setup()
     const src = join(root, 'a.txt')

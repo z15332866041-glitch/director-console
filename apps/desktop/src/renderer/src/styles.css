@@ -453,3 +453,19 @@ body {
   margin: 0;
   padding-left: 18px;
 }
+
+.check-list {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.check-list label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #c6ccd3;
+}
