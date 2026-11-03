@@ -22,6 +22,12 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  approval: {
+    list(input: { projectPath: string }): Promise<
+      DcResultOrError<{ segmentNo: number; version: number; file: string | null; verdict: string | null; note: string | null; at: string | null }[]>
+    >
+    submit(input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): Promise<DcResultOrError<unknown>>
+  }
   qc: {
     setVlm(input: { projectPath: string; enabled: boolean; costPerCheck?: number }): Promise<
       DcResultOrError<{ enabled: boolean; costPerCheck: number }>

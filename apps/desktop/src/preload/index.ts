@@ -34,6 +34,11 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  approval: {
+    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.approval.list, input),
+    submit: (input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.approval.submit, input)
+  },
   qc: {
     ocrCheck: (input: { projectPath: string; json: string }): Promise<DcResult<unknown>> => invoke(IPC.qc.ocrCheck, input),
     faceCheck: (input: { projectPath: string; json: string }): Promise<DcResult<unknown>> =>

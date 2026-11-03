@@ -23,6 +23,8 @@ import { registerPreflightChannels } from './ipc/preflight'
 import { registerAuditChannels } from './ipc/audit'
 import { registerEngineChannels } from './ipc/engine'
 import { registerQcChannels } from './ipc/qc'
+import { registerApprovalChannels } from './ipc/approval'
+import { createApprovalService } from './services/approvalService'
 import { createQcService } from './services/qcService'
 import { createVlmService } from './services/vlmService'
 import { createSidecar } from './services/sidecar'
@@ -158,6 +160,7 @@ if (!gotLock) {
     const auditService = createAuditService({ getDb: (p) => projectService.getDb(p) })
     registerAuditChannels(auditService)
     let sidecar: ReturnType<typeof createSidecar> | null = null
+    registerApprovalChannels(createApprovalService({ getDb: (p) => projectService.getDb(p) }))
     registerQcChannels(
       createQcService({ getDb: (p) => projectService.getDb(p) }),
       createVlmService({ getDb: (p) => projectService.getDb(p) }),

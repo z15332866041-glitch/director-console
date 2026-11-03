@@ -8,6 +8,7 @@ import { StoryboardPage } from './app/StoryboardPage'
 import { PromptPage } from './app/PromptPage'
 import { AssetsPage } from './app/AssetsPage'
 import { GeneratePage } from './app/GeneratePage'
+import { ApprovalPage } from './app/ApprovalPage'
 import { parseHash, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
 import Settings from './Settings'
@@ -15,7 +16,6 @@ import { ConfirmHost, ToastHost } from './ui/feedback'
 import { PlaceholderPage } from './app/pages'
 
 const PLACEHOLDERS: Partial<Record<RouteKey, { hint: string }>> = {
-  approval: { hint: '审批与实时改词在 042–043 接入。' },
   report: { hint: '质检报告与导出在 044–046 接入。' }
 }
 
@@ -61,6 +61,8 @@ export default function App(): React.JSX.Element {
       <AssetsPage project={project} />
     ) : route === 'generate' ? (
       <GeneratePage project={project} />
+    ) : route === 'approval' ? (
+      <ApprovalPage project={project} />
     ) : route === 'settings' ? (
       <Settings project={project} />
     ) : (
