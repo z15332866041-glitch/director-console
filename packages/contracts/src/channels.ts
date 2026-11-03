@@ -47,6 +47,10 @@ export const IPC = {
     import: 'dc:workflow:import',
     update: 'dc:workflow:update'
   },
+  cost: {
+    summary: 'dc:cost:summary',
+    setEstimate: 'dc:cost:setEstimate'
+  },
   batch: {
     create: 'dc:batch:create',
     list: 'dc:batch:list',

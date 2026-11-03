@@ -25,6 +25,15 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [segNo, setSegNo] = useState('1')
   const [from, setFrom] = useState('1')
   const [to, setTo] = useState('1')
+  const [cost, setCost] = useState<{
+    totals: Record<string, number>
+    perTaskEstimate: number
+    budget: number
+    exceeded: boolean
+    tasks: number
+  } | null>(null)
+  const [perTask, setPerTask] = useState('0')
+  const [budget, setBudget] = useState('0')
   const [batches, setBatches] = useState<
     { id: string; state: string; from: number; to: number; progress: Record<string, number> }[]
   >([])
@@ -39,6 +48,25 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (t.ok) setTasks(t.data)
     const b = await window.dc.batch.list({ projectPath: project.path })
     if (b.ok) setBatches(b.data)
+    const c = await window.dc.cost.summary({ projectPath: project.path })
+    if (c.ok) {
+      setCost(c.data)
+      setPerTask(String(c.data.perTaskEstimate))
+      setBudget(String(c.data.budget))
+    }
+  }
+
+  const saveCost = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.cost.setEstimate({
+      projectPath: project.path,
+      perTask: Number(perTask),
+      budget: Number(budget)
+    })
+    if (r.ok) {
+      setCost(r.data)
+      toast.ok('成本设置已保存')
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const createBatch = async (): Promise<void> => {
@@ -178,6 +206,22 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           导入档案
         </Button>
       </div>
+
+      <h3 className="subtitle">成本</h3>
+      <div className="row">
+        <span className="muted">已完成 {cost?.tasks ?? 0} 个任务</span>
+        {Object.entries(cost?.totals ?? {}).map(([unit, amount]) => (
+          <span key={unit}>
+            {unit}: {amount}
+          </span>
+        ))}
+        <Input value={perTask} onChange={(e) => setPerTask(e.target.value)} style={{ maxWidth: 90 }} placeholder="单任务预估" />
+        <Input value={budget} onChange={(e) => setBudget(e.target.value)} style={{ maxWidth: 90 }} placeholder="预算上限" />
+        <Button type="button" variant="ghost" onClick={() => void saveCost()}>
+          保存
+        </Button>
+      </div>
+      {cost?.exceeded ? <p className="issue-warn">已超出预算上限，请检查批次成本。</p> : null}
 
       <h3 className="subtitle">批次</h3>
       <div className="row">

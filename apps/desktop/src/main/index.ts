@@ -17,6 +17,8 @@ import { registerAssetChannels } from './ipc/asset'
 import { registerWorkflowChannels } from './ipc/workflow'
 import { registerGenerationChannels } from './ipc/generation'
 import { registerBatchChannels } from './ipc/batch'
+import { registerCostChannels } from './ipc/cost'
+import { createCostService } from './services/costService'
 import { createBatchService } from './services/batchService'
 import { registerAppFileChannels } from './ipc/app'
 import { createGenerationService } from './services/generationService'
@@ -143,6 +145,7 @@ if (!gotLock) {
       createRunningHubExecutor(projectPath, { getDb: (p) => projectService.getDb(p), client: getRunningHub() })
     )
     registerBatchChannels(createBatchService({ getDb: (p) => projectService.getDb(p), generation: generationService }))
+    registerCostChannels(createCostService({ getDb: (p) => projectService.getDb(p) }))
     registerAssetChannels(
       createAssetService({ getDb: (p) => projectService.getDb(p) }),
       createImageService({ getDb: (p) => projectService.getDb(p) }),

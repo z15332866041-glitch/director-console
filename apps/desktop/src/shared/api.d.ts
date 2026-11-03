@@ -22,6 +22,30 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  cost: {
+    summary(input: { projectPath: string }): Promise<
+      DcResultOrError<{
+        tasks: number
+        done: number
+        failed: number
+        totals: Record<string, number>
+        perTaskEstimate: number
+        budget: number
+        exceeded: boolean
+      }>
+    >
+    setEstimate(input: { projectPath: string; perTask?: number; budget?: number }): Promise<
+      DcResultOrError<{
+        tasks: number
+        done: number
+        failed: number
+        totals: Record<string, number>
+        perTaskEstimate: number
+        budget: number
+        exceeded: boolean
+      }>
+    >
+  }
   batch: {
     create(input: { projectPath: string; segmentFrom: number; segmentTo: number; profileId?: string }): Promise<
       DcResultOrError<{ id: string; state: string; taskIds: string[]; progress: Record<string, number> }>

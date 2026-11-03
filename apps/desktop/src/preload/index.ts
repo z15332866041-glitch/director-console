@@ -34,6 +34,11 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  cost: {
+    summary: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.cost.summary, input),
+    setEstimate: (input: { projectPath: string; perTask?: number; budget?: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.cost.setEstimate, input)
+  },
   batch: {
     create: (input: { projectPath: string; segmentFrom: number; segmentTo: number; profileId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.batch.create, input),

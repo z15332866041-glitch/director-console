@@ -14,12 +14,21 @@ export interface GenerationTask {
   request: Record<string, unknown> | null
 }
 
+export interface GenerationCost {
+  amount: number
+  unit: 'credit' | 'usd' | 'cny'
+  raw?: string
+}
+
 export type GenerationExecutor = (task: {
   id: string
   segmentNo: number
   prompt: string
   references: string[]
-}) => Promise<{ ok: true; file: string } | { ok: false; code: string; message: string }>
+}) => Promise<
+  | { ok: true; file: string; cost?: GenerationCost; elapsedMs?: number }
+  | { ok: false; code: string; message: string }
+>
 
 export interface GenerationService {
   enqueue(input: { projectPath: string; segmentNo: number; profileId?: string; prompt: string }): GenerationTask
@@ -147,7 +156,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
 
       const pick = (): GenerationTask[] => query(db, "WHERE g.state = 'queued'").slice(0, Math.max(1, concurrency))
       const claim = db.prepare("UPDATE generation SET state = 'running' WHERE id = ?")
-      const done = db.prepare("UPDATE generation SET state = 'done', file = ? WHERE id = ?")
+      const done = db.prepare("UPDATE generation SET state = 'done', file = ?, cost = ?, elapsed_ms = ? WHERE id = ?")
       const fail = db.prepare("UPDATE generation SET state = 'failed', error_code = ? WHERE id = ?")
 
       while (true) {
@@ -163,7 +172,9 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
             prompt: String(req['prompt'] ?? ''),
             references: (req['references'] as string[] | undefined) ?? []
           })
-          if (result.ok) done.run(result.file, task.id)
+          if (result.ok) {
+            done.run(result.file, result.cost ? JSON.stringify(result.cost) : null, result.elapsedMs ?? null, task.id)
+          }
           else {
             failed++
             fail.run(result.code, task.id)
