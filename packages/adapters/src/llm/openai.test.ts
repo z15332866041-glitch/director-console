@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest'
+import { createOpenAiLlm, extractJsonText } from './openai'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' }
+  })
+}
+
+const base = { baseUrl: 'https://mock.local/v1', model: 'm', apiKey: 'k', retries: 0, retryDelayMs: 0 }
+
+describe('openai llm', () => {
+  it('returns content', async () => {
+    const calls: unknown[] = []
+    const llm = createOpenAiLlm({
+      ...base,
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        calls.push(JSON.parse(String(init?.body)))
+        return jsonResponse({ choices: [{ message: { content: 'hi' } }] })
+      }) as unknown as typeof fetch
+    })
+    const r = await llm.complete({ messages: [{ role: 'user', content: 'x' }] })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.data).toBe('hi')
+    expect(calls).toHaveLength(1)
+  })
+
+  it('maps 401 to AUTH', async () => {
+    const llm = createOpenAiLlm({ ...base, fetchImpl: (async () => jsonResponse({}, 401)) as unknown as typeof fetch })
+    const r = await llm.complete({ messages: [] })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('AUTH')
+  })
+
+  it('marks 429 retryable', async () => {
+    const llm = createOpenAiLlm({ ...base, fetchImpl: (async () => jsonResponse({}, 429)) as unknown as typeof fetch })
+    const r = await llm.complete({ messages: [] })
+    if (!r.ok) {
+      expect(r.error.code).toBe('RATE_LIMIT')
+      expect(r.error.retryable).toBe(true)
+    }
+  })
+
+  it('parses json from fences', async () => {
+    const llm = createOpenAiLlm({
+      ...base,
+      fetchImpl: (async () =>
+        jsonResponse({ choices: [{ message: { content: '```json\n{"a":1}\n```' } }] })) as unknown as typeof fetch
+    })
+    const r = await llm.completeJson({ messages: [] }, (v) => v as { a: number })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.data.a).toBe(1)
+  })
+
+  it('rejects invalid json', async () => {
+    const llm = createOpenAiLlm({
+      ...base,
+      fetchImpl: (async () => jsonResponse({ choices: [{ message: { content: 'not json' } }] })) as unknown as typeof fetch
+    })
+    const r = await llm.completeJson({ messages: [] }, (v) => v)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('PROVIDER_ERROR')
+  })
+
+  it('extracts json substring', () => {
+    expect(extractJsonText('前言 {"a":1} 后记')).toBe('{"a":1}')
+    expect(extractJsonText('```json\n[1,2]\n```')).toBe('[1,2]')
+  })
+})

@@ -28,6 +28,7 @@ export type ErrorCode =
   | 'DB_MIGRATION_FAILED'
   | 'DB_CORRUPTED'
   | 'GIT_UNAVAILABLE'
+  | 'PROVIDER_ERROR'
   | 'SECRET_STORAGE_UNAVAILABLE'
   | 'SECRET_CORRUPTED'
   | 'UNEXPECTED'
@@ -62,6 +63,7 @@ export const ERROR_HINTS: Record<ErrorCode, string[]> = {
   DB_MIGRATION_FAILED: ['恢复 app.db.bak', '导出诊断包反馈'],
   DB_CORRUPTED: ['从备份恢复', '重新创建项目'],
   GIT_UNAVAILABLE: ['安装 Git 并加入 PATH', '关闭自动提交后继续'],
+  PROVIDER_ERROR: ['检查模型名与请求参数', '稍后重试或换供应商'],
   SECRET_STORAGE_UNAVAILABLE: ['确认系统支持 DPAPI（Windows 用户登录态）', '不要改用明文保存'],
   SECRET_CORRUPTED: ['删除 secrets.json 后重新填写密钥'],
   UNEXPECTED: ['导出诊断包并反馈']

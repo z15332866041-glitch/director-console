@@ -181,6 +181,10 @@ importers:
         version: 3.2.7(@types/node@24.19.2)(supports-color@7.2.0)
 
   packages/adapters:
+    dependencies:
+      '@dc/contracts':
+        specifier: workspace:*
+        version: link:../contracts
     devDependencies:
       vitest:
         specifier: ^3.2.0

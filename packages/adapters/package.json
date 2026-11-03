@@ -11,5 +11,8 @@
   },
   "devDependencies": {
     "vitest": "^3.2.0"
+  },
+  "dependencies": {
+    "@dc/contracts": "workspace:*"
   }
 }
