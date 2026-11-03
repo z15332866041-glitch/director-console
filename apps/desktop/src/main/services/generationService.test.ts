@@ -104,6 +104,18 @@ describe('generationService', () => {
     projects.close({ path: project.path })
   })
 
+  it('recovers interrupted running tasks', async () => {
+    const { projects, project, gen } = await setup()
+    const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    const db = projects.getDb(project.path)!
+    db.prepare("UPDATE generation SET state = 'running' WHERE id = ?").run(t.id)
+    const r = gen.recover({ projectPath: project.path })
+    expect(r.interrupted).toBe(1)
+    expect(gen.list({ projectPath: project.path })[0]?.state).toBe('failed')
+    expect(gen.list({ projectPath: project.path })[0]?.errorCode).toBe('INTERRUPTED')
+    projects.close({ path: project.path })
+  })
+
   it('reruns a task as a new version', async () => {
     const { projects, project, gen } = await setup()
     const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })

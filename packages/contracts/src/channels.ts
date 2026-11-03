@@ -69,6 +69,7 @@ export const IPC = {
     retry: 'dc:generation:retry',
     run: 'dc:generation:run',
     rerun: 'dc:generation:rerun',
+    recover: 'dc:generation:recover',
     openPath: 'dc:generation:openPath'
   },
   approval: {

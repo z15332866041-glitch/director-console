@@ -89,7 +89,8 @@ if (!gotLock) {
     const projectService = createProjectService({
       recentFile: join(app.getPath('userData'), 'recent-projects.json')
     })
-    registerProjectChannels(projectService)
+    let recoveryHandler: (projectPath: string) => void = () => {}
+    registerProjectChannels(projectService, (projectPath) => recoveryHandler(projectPath))
 
     const secretService = createSecretService({
       filePath: join(app.getPath('userData'), 'secrets.json'),
@@ -148,13 +149,23 @@ if (!gotLock) {
     registerAuditChannels(auditService)
     registerPreflightChannels(createPreflightService({ getDb: (p) => projectService.getDb(p) }), auditService)
     const generationService = createGenerationService({ getDb: (p) => projectService.getDb(p) })
+    const batchService = createBatchService({ getDb: (p) => projectService.getDb(p), generation: generationService })
+    recoveryHandler = (projectPath) => {
+      const interrupted = generationService.recover({ projectPath })
+      const reconciled = batchService.reconcile({ projectPath })
+      auditService.record({
+        projectPath,
+        action: 'project.recover',
+        payload: { interrupted: interrupted.interrupted, finishedBatches: reconciled.finished }
+      })
+    }
     registerGenerationChannels(
       generationService,
       (projectPath) =>
         createRunningHubExecutor(projectPath, { getDb: (p) => projectService.getDb(p), client: getRunningHub() }),
       auditService
     )
-    registerBatchChannels(createBatchService({ getDb: (p) => projectService.getDb(p), generation: generationService }))
+    registerBatchChannels(batchService)
     registerCostChannels(createCostService({ getDb: (p) => projectService.getDb(p) }))
     registerAssetChannels(
       createAssetService({ getDb: (p) => projectService.getDb(p) }),

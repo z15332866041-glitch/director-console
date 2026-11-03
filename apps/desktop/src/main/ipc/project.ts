@@ -13,9 +13,20 @@ const createSchema = z.object({
 
 const pathSchema = z.object({ path: z.string().min(1) })
 
-export function registerProjectChannels(svc: ProjectService): void {
-  register(IPC.project.create, createSchema, (input) => svc.create(input))
-  register(IPC.project.open, pathSchema, (input) => svc.open(input))
+export function registerProjectChannels(
+  svc: ProjectService,
+  onOpened?: (projectPath: string) => void
+): void {
+  register(IPC.project.create, createSchema, (input) => {
+    const r = svc.create(input)
+    onOpened?.(r.project.path)
+    return r
+  })
+  register(IPC.project.open, pathSchema, (input) => {
+    const r = svc.open(input)
+    onOpened?.(r.path)
+    return r
+  })
   register(IPC.project.close, pathSchema, (input) => svc.close(input))
   register(IPC.project.listRecent, z.undefined(), () => svc.listRecent())
   register(IPC.project.pickDirectory, z.undefined(), async () => {

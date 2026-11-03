@@ -62,6 +62,7 @@ const api = {
     retry: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.retry, input),
     run: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.run, input),
     rerun: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.rerun, input),
+    recover: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.recover, input),
     openPath: (input: { projectPath: string; relPath: string }): Promise<DcResult<void>> =>
       invoke(IPC.generation.openPath, input)
   },

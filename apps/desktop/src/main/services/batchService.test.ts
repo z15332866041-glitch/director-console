@@ -48,6 +48,17 @@ describe('batchService', () => {
     projects.close({ path: project.path })
   })
 
+  it('reconciles finished batches', () => {
+    const { projects, project, gen, batch } = setup()
+    const b = batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })
+    const db = projects.getDb(project.path)!
+    for (const id of b.taskIds) db.prepare("UPDATE generation SET state = 'done' WHERE id = ?").run(id)
+    const r = batch.reconcile({ projectPath: project.path })
+    expect(r.finished).toBe(1)
+    expect(batch.list({ projectPath: project.path })[0]?.state).toBe('finished')
+    projects.close({ path: project.path })
+  })
+
   it('refuses segments without prompts', () => {
     const { projects, project, batch } = setup(false)
     expect(() => batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })).toThrowError(/没有提示词/)

@@ -78,6 +78,15 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const recover = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.generation.recover({ projectPath: project.path })
+    if (r.ok) {
+      toast.ok(`已回收 ${r.data.interrupted} 个中断任务`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const runPreflight = async (): Promise<void> => {
     if (!project) return
     const r = await window.dc.preflight.check({
@@ -337,6 +346,9 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         </Button>
         <Button type="button" onClick={() => void runQueue()} disabled={busy || tasks.length === 0}>
           运行队列
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => void recover()} disabled={busy}>
+          恢复中断任务
         </Button>
         <span className="muted">需要设置页填 RunningHub Key；无 Key 会明确报错。</span>
       </div>

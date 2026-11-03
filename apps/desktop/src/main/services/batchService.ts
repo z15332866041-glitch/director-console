@@ -29,6 +29,7 @@ export interface BatchService {
   list(input: { projectPath: string }): BatchInfo[]
   pause(input: { projectPath: string; id: string }): BatchInfo
   resume(input: { projectPath: string; id: string }): BatchInfo
+  reconcile(input: { projectPath: string }): { finished: number }
 }
 
 export function createBatchService(deps: {
@@ -112,6 +113,30 @@ export function createBatchService(deps: {
       }
       db.prepare("UPDATE batch SET state = 'paused' WHERE id = ?").run(id)
       return withProgress(db, { ...info, state: 'paused' })
+    },
+
+    reconcile({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      let finished = 0
+      const rows = db.prepare("SELECT * FROM batch WHERE state = 'queued'").all() as Record<string, unknown>[]
+      for (const row of rows) {
+        const info = parse(row)
+        if (info.taskIds.length === 0) continue
+        const active = db
+          .prepare(
+            `SELECT COUNT(*) AS c FROM generation WHERE id IN (${info.taskIds.map(() => '?').join(',')}) AND state IN ('queued','running')`
+          )
+          .get(...info.taskIds) as { c: number }
+        if (active.c === 0) {
+          db.prepare("UPDATE batch SET state = 'finished', ended_at = ? WHERE id = ?").run(
+            new Date().toISOString(),
+            info.id
+          )
+          finished++
+        }
+      }
+      return { finished }
     },
 
     resume({ projectPath, id }) {

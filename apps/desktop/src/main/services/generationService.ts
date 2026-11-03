@@ -36,6 +36,7 @@ export interface GenerationService {
   cancel(input: { projectPath: string; id: string }): void
   retry(input: { projectPath: string; id: string }): void
   rerun(input: { projectPath: string; id: string }): GenerationTask
+  recover(input: { projectPath: string }): { interrupted: number }
   runQueue(input: {
     projectPath: string
     executor: GenerationExecutor
@@ -124,6 +125,15 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
         throw appError('validate', 'VALIDATION', '只有失败/取消的任务可重试')
       }
       db.prepare("UPDATE generation SET state = 'queued', error_code = NULL WHERE id = ?").run(id)
+    },
+
+    recover({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const r = db
+        .prepare("UPDATE generation SET state = 'failed', error_code = 'INTERRUPTED' WHERE state = 'running'")
+        .run()
+      return { interrupted: Number(r.changes ?? 0) }
     },
 
     rerun({ projectPath, id }) {
