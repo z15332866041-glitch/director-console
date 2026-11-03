@@ -4,6 +4,7 @@ export * from './prompt'
 export * from './diff'
 export * from './consistency'
 export * from './asrMatch'
+export * from './ocrDetect'
 
 export const CORE_VERSION = '0.1.0'
 

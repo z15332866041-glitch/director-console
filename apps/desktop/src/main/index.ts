@@ -22,6 +22,8 @@ import { registerCostChannels } from './ipc/cost'
 import { registerPreflightChannels } from './ipc/preflight'
 import { registerAuditChannels } from './ipc/audit'
 import { registerEngineChannels } from './ipc/engine'
+import { registerQcChannels } from './ipc/qc'
+import { createQcService } from './services/qcService'
 import { createSidecar } from './services/sidecar'
 import { createAuditService } from './services/auditService'
 import { createPreflightService } from './services/preflightService'
@@ -155,6 +157,7 @@ if (!gotLock) {
     const auditService = createAuditService({ getDb: (p) => projectService.getDb(p) })
     registerAuditChannels(auditService)
     let sidecar: ReturnType<typeof createSidecar> | null = null
+    registerQcChannels(createQcService({ getDb: (p) => projectService.getDb(p) }))
     registerEngineChannels(() => {
       if (!sidecar) {
         const script = join(app.getAppPath(), '..', '..', 'engine', 'sidecar', 'main.py')

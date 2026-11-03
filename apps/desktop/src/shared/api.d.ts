@@ -22,6 +22,15 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  qc: {
+    ocrCheck(input: { projectPath: string; json: string }): Promise<
+      DcResultOrError<{
+        subtitleCount: number
+        overlayCount: number
+        events: { kind: string; text: string; time?: number; confidence: number }[]
+      }>
+    >
+  }
   engine: {
     ping(): Promise<DcResultOrError<{ pong: boolean; version: string }>>
   }

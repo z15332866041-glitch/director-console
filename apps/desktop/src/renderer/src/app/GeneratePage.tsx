@@ -45,6 +45,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     byProvider: { provider: string; amount: number; tasks: number }[]
     topSegments: { no: number; amount: number }[]
   } | null>(null)
+  const [ocrJson, setOcrJson] = useState('')
+  const [ocrResult, setOcrResult] = useState<{ subtitleCount: number; overlayCount: number } | null>(null)
   const [audits, setAudits] = useState<{ id: string; at: string; action: string; target: string | null }[]>([])
   const [batches, setBatches] = useState<
     { id: string; state: string; from: number; to: number; progress: Record<string, number> }[]
@@ -82,6 +84,15 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (r.ok) {
       setCost(r.data)
       toast.ok('成本设置已保存')
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const ocrCheck = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.qc.ocrCheck({ projectPath: project.path, json: ocrJson })
+    if (r.ok) {
+      setOcrResult({ subtitleCount: r.data.subtitleCount, overlayCount: r.data.overlayCount })
+      toast.ok(`字幕 ${r.data.subtitleCount} / 画面文字 ${r.data.overlayCount}`)
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -244,6 +255,25 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         <Button type="button" onClick={() => void add()} disabled={busy || !graphJson.trim()}>
           导入档案
         </Button>
+      </div>
+
+      <h3 className="subtitle">字幕/文字检测（OCR 结果 JSON）</h3>
+      <textarea
+        className="prompt-editor"
+        rows={4}
+        placeholder='{"frames":[{"width":1920,"height":1080,"time":1,"boxes":[{"text":"字幕","x":0,"y":1000,"width":300,"height":60}]}]}'
+        value={ocrJson}
+        onChange={(e) => setOcrJson(e.target.value)}
+      />
+      <div className="row">
+        <Button type="button" onClick={() => void ocrCheck()} disabled={busy || !ocrJson.trim()}>
+          检测
+        </Button>
+        {ocrResult ? (
+          <span className="muted">
+            字幕 {ocrResult.subtitleCount} / 画面文字 {ocrResult.overlayCount}
+          </span>
+        ) : null}
       </div>
 
       <h3 className="subtitle">审计日志</h3>
