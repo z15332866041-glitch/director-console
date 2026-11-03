@@ -2,10 +2,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { appError } from '@dc/contracts'
+import { appError, ScriptStructuredSchema } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 
-export type AssetKind = 'character' | 'scene' | 'prop'
+export type AssetKind = 'character' | 'scene' | 'prop' | 'generated'
 
 export interface AssetImage {
   path: string
@@ -26,6 +26,11 @@ export interface AssetService {
   upsert(input: { projectPath: string; kind: AssetKind; name: string; filePath?: string }): AssetInfo
   bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): { segmentNo: number; cast: string[] }
   gap(input: { projectPath: string }): { segmentNo: number; reason: string }[]
+  manifest(input: { projectPath: string; segmentNo: number }): {
+    refs: { order: number; assetId: string; name: string; path: string; exists: boolean }[]
+    warnings: string[]
+  }
+  consistency(input: { projectPath: string }): { issues: { level: string; code: string; message: string }[] }
 }
 
 function sha256File(file: string): string {
@@ -119,6 +124,59 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       db.prepare('UPDATE segment SET "cast" = ? WHERE id = ?').run(JSON.stringify(assetIds), seg.id)
       commitAll(projectPath, `[⑤资产] 绑定: 第 ${segmentNo} 段 ${assetIds.length} 个参考`)
       return { segmentNo, cast: assetIds }
+    },
+
+    manifest({ projectPath, segmentNo }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const seg = db.prepare('SELECT id, "cast" FROM segment WHERE no = ?').get(segmentNo) as
+        | { id: string; cast: string | null }
+        | undefined
+      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      const cast = seg.cast ? (JSON.parse(seg.cast) as string[]) : []
+      const warnings: string[] = []
+      if (cast.length > 9) warnings.push(`参考图 ${cast.length} 张，超过 9 张上限，多余会被忽略`)
+      if (cast.length === 0) warnings.push('本段未绑定参考图')
+      const refs = cast.map((id, i) => {
+        const a = db.prepare('SELECT name, images FROM asset WHERE id = ?').get(id) as
+          | { name: string; images: string | null }
+          | undefined
+        const images = a?.images ? (JSON.parse(a.images) as { path: string }[]) : []
+        const rel = images[0]?.path ?? ''
+        const exists = rel ? existsSync(join(projectPath, rel)) : false
+        if (!exists) warnings.push(`@图片${i + 1} 缺图：${a?.name ?? id}`)
+        return { order: i + 1, assetId: id, name: a?.name ?? id, path: rel, exists }
+      })
+      return { refs, warnings }
+    },
+
+    consistency({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
+        | { structured: string }
+        | undefined
+      const extraction = row ? ScriptStructuredSchema.parse(JSON.parse(row.structured)).extraction : undefined
+      const assets = this.list({ projectPath })
+      const issues: { level: string; code: string; message: string }[] = []
+      const byName = new Map(assets.map((a) => [a.name, a]))
+      for (const c of extraction?.characters ?? []) {
+        if (!byName.has(c.name)) {
+          issues.push({ level: 'warn', code: 'ASSET_MISSING', message: `角色「${c.name}」没有对应资产` })
+        }
+      }
+      for (const s of extraction?.scenes ?? []) {
+        if (!byName.has(s.name)) {
+          issues.push({ level: 'warn', code: 'ASSET_MISSING', message: `场景「${s.name}」没有对应资产` })
+        }
+      }
+      const names = new Set([...(extraction?.characters ?? []).map((c) => c.name), ...(extraction?.scenes ?? []).map((s) => s.name)])
+      for (const a of assets) {
+        if (a.kind !== 'generated' && !names.has(a.name)) {
+          issues.push({ level: 'info', code: 'ASSET_UNUSED', message: `资产「${a.name}」不在角色/场景表里` })
+        }
+      }
+      return { issues }
     },
 
     gap({ projectPath }) {

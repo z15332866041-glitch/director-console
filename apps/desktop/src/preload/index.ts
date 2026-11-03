@@ -42,7 +42,11 @@ const api = {
       invoke(IPC.asset.bind, input),
     gap: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.asset.gap, input),
     generate: (input: { projectPath: string; prompt: string; segmentNo?: number }): Promise<DcResult<unknown>> =>
-      invoke(IPC.asset.generate, input)
+      invoke(IPC.asset.generate, input),
+    manifest: (input: { projectPath: string; segmentNo: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.asset.manifest, input),
+    consistency: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.asset.consistency, input)
   },
   prompt: {
     styles: (): Promise<DcResult<unknown>> => invoke(IPC.prompt.styles),

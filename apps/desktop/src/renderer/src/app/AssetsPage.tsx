@@ -23,6 +23,8 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
   const [prompt, setPrompt] = useState('')
   const [genSegment, setGenSegment] = useState('1')
   const [lastGen, setLastGen] = useState<{ path: string; references: number } | null>(null)
+  const [manifest, setManifest] = useState<{ refs: { order: number; name: string; exists: boolean }[]; warnings: string[] } | null>(null)
+  const [issues, setIssues] = useState<{ level: string; code: string; message: string }[] | null>(null)
 
   const load = async (): Promise<void> => {
     if (!project) return
@@ -52,6 +54,20 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
       setName('')
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const showManifest = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.asset.manifest({ projectPath: project.path, segmentNo: Number(segmentNo) })
+    if (r.ok) setManifest(r.data)
+    else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const checkConsistency = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.asset.consistency({ projectPath: project.path })
+    if (r.ok) setIssues(r.data.issues)
+    else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const generate = async (): Promise<void> => {
@@ -158,7 +174,48 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
         <Button type="button" onClick={() => void bind()} disabled={busy || selected.length === 0}>
           绑定到段
         </Button>
+        <Button type="button" variant="ghost" onClick={() => void showManifest()}>
+          查看参考清单
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => void checkConsistency()}>
+          一致性检查
+        </Button>
       </div>
+
+      {manifest ? (
+        <div className="panel-inner">
+          <h3>第 {segmentNo} 段参考清单</h3>
+          <ul>
+            {manifest.refs.map((r) => (
+              <li key={r.order} className={r.exists ? '' : 'issue-warn'}>
+                @图片{r.order} — {r.name} {r.exists ? '' : '（缺图）'}
+              </li>
+            ))}
+          </ul>
+          {manifest.warnings.map((w) => (
+            <p key={w} className="issue-warn">
+              {w}
+            </p>
+          ))}
+        </div>
+      ) : null}
+
+      {issues ? (
+        <div className="panel-inner">
+          <h3>资产一致性</h3>
+          {issues.length === 0 ? (
+            <p className="muted">角色/场景都有对应资产。</p>
+          ) : (
+            <ul className="issue-list">
+              {issues.map((i, k) => (
+                <li key={k} className={`issue-${i.level}`}>
+                  [{i.level}] {i.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
 
       <h3 className="subtitle">生成参考图</h3>
       <div className="row">

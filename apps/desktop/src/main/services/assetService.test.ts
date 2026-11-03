@@ -63,6 +63,33 @@ describe('assetService', () => {
     projects.close({ path: project.path })
   })
 
+  it('builds an ordered reference manifest', async () => {
+    const { root, projects, project, assets } = await setup()
+    const img1 = join(root, 'a.png')
+    const img2 = join(root, 'b.png')
+    writeFileSync(img1, Buffer.from([1]))
+    writeFileSync(img2, Buffer.from([2]))
+    const a = assets.upsert({ projectPath: project.path, kind: 'character', name: '小明', filePath: img1 })
+    const b = assets.upsert({ projectPath: project.path, kind: 'scene', name: '客厅', filePath: img2 })
+    assets.bind({ projectPath: project.path, segmentNo: 1, assetIds: [b.id, a.id] })
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
+    expect(m.refs.map((r) => r.name)).toEqual(['客厅', '小明'])
+    expect(m.refs.every((r) => r.exists)).toBe(true)
+    expect(m.warnings).toEqual([])
+    projects.close({ path: project.path })
+  })
+
+  it('flags missing asset images and gaps in consistency', async () => {
+    const { root, projects, project, assets } = await setup()
+    const img = join(root, 'a.png')
+    writeFileSync(img, Buffer.from([1]))
+    const a = assets.upsert({ projectPath: project.path, kind: 'character', name: '小明', filePath: img })
+    assets.bind({ projectPath: project.path, segmentNo: 1, assetIds: [a.id] })
+    const c = assets.consistency({ projectPath: project.path })
+    expect(c.issues.some((i) => i.message.includes('客厅'))).toBe(true)
+    projects.close({ path: project.path })
+  })
+
   it('rejects unknown asset binding', async () => {
     const { projects, project, assets } = await setup()
     expect(() => assets.bind({ projectPath: project.path, segmentNo: 1, assetIds: ['nope'] })).toThrowError(/找不到资产/)

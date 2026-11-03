@@ -38,6 +38,12 @@ export function registerAssetChannels(svc: AssetService, images: ImageService, g
   )
   register(IPC.asset.gap, project, ({ projectPath }) => svc.gap({ projectPath }))
   register(
+    IPC.asset.manifest,
+    project.extend({ segmentNo: z.number().int().positive() }),
+    (input) => svc.manifest(input)
+  )
+  register(IPC.asset.consistency, project, ({ projectPath }) => svc.consistency({ projectPath }))
+  register(
     IPC.asset.generate,
     project.extend({ prompt: z.string().min(1), segmentNo: z.number().int().positive().optional() }),
     (input) => images.generate({ ...input, provider: getProvider() })

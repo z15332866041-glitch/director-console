@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { basename } from 'node:path'
 import { appError, err, ok } from '@dc/contracts'
 import type { Result } from '@dc/contracts'
 
@@ -29,18 +31,34 @@ export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 120_000)
       try {
-        const res = await fetchImpl(`${opts.baseUrl.replace(/\/$/, '')}/images/generations`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${opts.apiKey}` },
-          body: JSON.stringify({
+        const base = opts.baseUrl.replace(/\/$/, '')
+        const refs = req.references ?? []
+        let url = `${base}/images/generations`
+        let body: BodyInit
+        const headers: Record<string, string> = { authorization: `Bearer ${opts.apiKey}` }
+        if (refs.length > 0) {
+          url = `${base}/images/edits`
+          const form = new FormData()
+          form.append('model', opts.model ?? 'gpt-image-1')
+          form.append('prompt', req.prompt)
+          form.append('n', '1')
+          form.append('size', req.size ?? opts.size ?? '1024x1024')
+          form.append('response_format', 'b64_json')
+          for (const ref of refs.slice(0, 9)) {
+            form.append('image[]', new Blob([readFileSync(ref)], { type: 'image/png' }), basename(ref))
+          }
+          body = form
+        } else {
+          headers['content-type'] = 'application/json'
+          body = JSON.stringify({
             model: opts.model ?? 'gpt-image-1',
             prompt: req.prompt,
             n: 1,
             size: req.size ?? opts.size ?? '1024x1024',
             response_format: 'b64_json'
-          }),
-          signal: controller.signal
-        })
+          })
+        }
+        const res = await fetchImpl(url, { method: 'POST', headers, body, signal: controller.signal })
         if (!res.ok) {
           const body = await res.text().catch(() => '')
           if (res.status === 401 || res.status === 403) {

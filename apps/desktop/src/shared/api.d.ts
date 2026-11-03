@@ -32,6 +32,12 @@ export interface DcApi {
     generate(input: { projectPath: string; prompt: string; segmentNo?: number }): Promise<
       DcResultOrError<{ assetId: string; path: string; sha256: string; references: number }>
     >
+    manifest(input: { projectPath: string; segmentNo: number }): Promise<
+      DcResultOrError<{ refs: { order: number; name: string; exists: boolean }[]; warnings: string[] }>
+    >
+    consistency(input: { projectPath: string }): Promise<
+      DcResultOrError<{ issues: { level: string; code: string; message: string }[] }>
+    >
   }
   prompt: {
     styles(): Promise<DcResultOrError<{ id: string; displayName: string; version: string; model?: string }[]>>

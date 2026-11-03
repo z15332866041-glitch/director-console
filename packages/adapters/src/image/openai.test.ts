@@ -1,3 +1,6 @@
+import { writeFileSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createOpenAiImage } from './openai'
 
@@ -21,6 +24,27 @@ describe('openai image adapter', () => {
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.data.bytes.toString()).toBe('img')
     expect(body['prompt']).toBe('a cat')
+  })
+
+  it('uses multipart edits when references exist', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dc-img-adapter-'))
+    const ref = join(dir, 'a.png')
+    writeFileSync(ref, Buffer.from([1, 2]))
+    let url = ''
+    let images = 0
+    const provider = createOpenAiImage({
+      ...base,
+      fetchImpl: (async (u: string, init?: RequestInit) => {
+        url = u
+        const body = init?.body
+        if (body instanceof FormData) images = body.getAll('image[]').length
+        return json({ data: [{ b64_json: Buffer.from('x').toString('base64') }] })
+      }) as unknown as typeof fetch
+    })
+    const r = await provider.generate({ prompt: 'p', references: [ref] })
+    expect(r.ok).toBe(true)
+    expect(url).toContain('/images/edits')
+    expect(images).toBe(1)
   })
 
   it('maps 401 to AUTH', async () => {

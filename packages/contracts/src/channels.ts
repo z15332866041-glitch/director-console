@@ -38,6 +38,8 @@ export const IPC = {
     bind: 'dc:asset:bind',
     gap: 'dc:asset:gap',
     generate: 'dc:asset:generate',
+    manifest: 'dc:asset:manifest',
+    consistency: 'dc:asset:consistency',
     exportGap: 'dc:asset:exportGap'
   },
   generation: {
