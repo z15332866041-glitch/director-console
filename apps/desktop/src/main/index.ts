@@ -16,6 +16,8 @@ import { registerPromptChannels } from './ipc/prompt'
 import { registerAssetChannels } from './ipc/asset'
 import { registerWorkflowChannels } from './ipc/workflow'
 import { registerGenerationChannels } from './ipc/generation'
+import { registerBatchChannels } from './ipc/batch'
+import { createBatchService } from './services/batchService'
 import { registerAppFileChannels } from './ipc/app'
 import { createGenerationService } from './services/generationService'
 import { createRunningHubExecutor } from './services/runninghubExecutor'
@@ -136,9 +138,11 @@ if (!gotLock) {
       })
     }
     registerAppFileChannels()
-    registerGenerationChannels(createGenerationService({ getDb: (p) => projectService.getDb(p) }), (projectPath) =>
+    const generationService = createGenerationService({ getDb: (p) => projectService.getDb(p) })
+    registerGenerationChannels(generationService, (projectPath) =>
       createRunningHubExecutor(projectPath, { getDb: (p) => projectService.getDb(p), client: getRunningHub() })
     )
+    registerBatchChannels(createBatchService({ getDb: (p) => projectService.getDb(p), generation: generationService }))
     registerAssetChannels(
       createAssetService({ getDb: (p) => projectService.getDb(p) }),
       createImageService({ getDb: (p) => projectService.getDb(p) }),

@@ -34,6 +34,13 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  batch: {
+    create: (input: { projectPath: string; segmentFrom: number; segmentTo: number; profileId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.batch.create, input),
+    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.batch.list, input),
+    pause: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.batch.pause, input),
+    resume: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.batch.resume, input)
+  },
   generation: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.list, input),
     start: (input: { projectPath: string; segmentNo: number; prompt: string; profileId?: string }): Promise<DcResult<unknown>> =>

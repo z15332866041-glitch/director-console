@@ -1,0 +1,56 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { createProjectService } from './projectService'
+import { createGenerationService } from './generationService'
+import { createBatchService } from './batchService'
+
+function setup(prompts = true) {
+  const root = mkdtempSync(join(tmpdir(), 'dc-batch-'))
+  const projects = createProjectService({ recentFile: join(root, 'recent.json') })
+  const project = projects.create({ name: '剧', path: join(root, 'proj') }).project
+  const db = projects.getDb(project.path)!
+  const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+  for (const no of [1, 2]) {
+    db.prepare(
+      'INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, content_sec, status, current_version) VALUES (?, ?, ?, 15, 362, 15.08, 14.08, \'pending\', 0)'
+    ).run(`s${no}`, pid, no)
+    if (prompts) {
+      db.prepare(
+        "INSERT INTO prompt_rev (id, segment_id, rev, text, skill_id, style_id, style_version, created_by) VALUES (?, ?, 1, 'p', 'dc', 'minimax-h3', '1', 'template')"
+      ).run(`r${no}`, `s${no}`)
+    }
+  }
+  const gen = createGenerationService({ getDb: (p) => projects.getDb(p) })
+  const batch = createBatchService({ getDb: (p) => projects.getDb(p), generation: gen })
+  return { projects, project, gen, batch }
+}
+
+describe('batchService', () => {
+  it('creates tasks for a segment range', () => {
+    const { projects, project, gen, batch } = setup()
+    const b = batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })
+    expect(b.taskIds).toHaveLength(2)
+    expect(b.progress.queued).toBe(2)
+    expect(gen.list({ projectPath: project.path })).toHaveLength(2)
+    projects.close({ path: project.path })
+  })
+
+  it('pauses and resumes', () => {
+    const { projects, project, batch } = setup()
+    const b = batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })
+    const paused = batch.pause({ projectPath: project.path, id: b.id })
+    expect(paused.state).toBe('paused')
+    expect(paused.progress.cancelled).toBe(2)
+    const resumed = batch.resume({ projectPath: project.path, id: b.id })
+    expect(resumed.progress.queued).toBe(2)
+    projects.close({ path: project.path })
+  })
+
+  it('refuses segments without prompts', () => {
+    const { projects, project, batch } = setup(false)
+    expect(() => batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })).toThrowError(/没有提示词/)
+    projects.close({ path: project.path })
+  })
+})

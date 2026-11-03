@@ -1,0 +1,130 @@
+import { randomUUID } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { appError } from '@dc/contracts'
+import type { GenerationService } from './generationService'
+
+export interface BatchInfo {
+  id: string
+  state: string
+  from: number
+  to: number
+  taskIds: string[]
+  progress: { total: number; queued: number; running: number; done: number; failed: number; cancelled: number }
+}
+
+interface BatchRange {
+  from: number
+  to: number
+  profileId?: string
+  taskIds: string[]
+}
+
+export interface BatchService {
+  create(input: {
+    projectPath: string
+    segmentFrom: number
+    segmentTo: number
+    profileId?: string
+  }): BatchInfo
+  list(input: { projectPath: string }): BatchInfo[]
+  pause(input: { projectPath: string; id: string }): BatchInfo
+  resume(input: { projectPath: string; id: string }): BatchInfo
+}
+
+export function createBatchService(deps: {
+  getDb: (path: string) => DatabaseSync | null
+  generation: GenerationService
+}): BatchService {
+  function parse(row: Record<string, unknown>): BatchInfo {
+    const range = row['range'] ? (JSON.parse(String(row['range'])) as BatchRange) : { from: 0, to: 0, taskIds: [] }
+    return {
+      id: String(row['id']),
+      state: String(row['state']),
+      from: range.from,
+      to: range.to,
+      taskIds: range.taskIds ?? [],
+      progress: { total: 0, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 }
+    }
+  }
+
+  function withProgress(db: DatabaseSync, info: BatchInfo): BatchInfo {
+    const progress = { total: info.taskIds.length, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 }
+    for (const id of info.taskIds) {
+      const row = db.prepare('SELECT state FROM generation WHERE id = ?').get(id) as { state: string } | undefined
+      if (!row) continue
+      if (row.state in progress) progress[row.state as keyof typeof progress]++
+    }
+    return { ...info, progress }
+  }
+
+  return {
+    create({ projectPath, segmentFrom, segmentTo, profileId }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
+      if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
+      if (segmentTo < segmentFrom) throw appError('validate', 'VALIDATION', '结束段不能小于起始段')
+
+      const segs = db.prepare('SELECT id, no FROM segment WHERE no BETWEEN ? AND ? ORDER BY no').all(segmentFrom, segmentTo) as {
+        id: string
+        no: number
+      }[]
+      if (segs.length === 0) throw appError('validate', 'VALIDATION', '该范围没有分段')
+
+      const taskIds: string[] = []
+      for (const seg of segs) {
+        const rev = db
+          .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+          .get(seg.id) as { text: string } | undefined
+        if (!rev?.text) throw appError('validate', 'VALIDATION', `第 ${seg.no} 段没有提示词，先渲染`)
+        const task = deps.generation.enqueue({
+          projectPath,
+          segmentNo: seg.no,
+          prompt: rev.text,
+          ...(profileId ? { profileId } : {})
+        })
+        taskIds.push(task.id)
+      }
+
+      const id = randomUUID()
+      const range: BatchRange = { from: segmentFrom, to: segmentTo, ...(profileId ? { profileId } : {}), taskIds }
+      db.prepare(
+        "INSERT INTO batch (id, project_id, range, state, estimated_cost, started_at) VALUES (?, ?, ?, 'queued', NULL, ?)"
+      ).run(id, project.id, JSON.stringify(range), new Date().toISOString())
+      return withProgress(db, { id, state: 'queued', from: segmentFrom, to: segmentTo, taskIds, progress: { total: 0, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 } })
+    },
+
+    list({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) return []
+      const rows = db.prepare('SELECT * FROM batch ORDER BY rowid DESC').all() as Record<string, unknown>[]
+      return rows.map((r) => withProgress(db, parse(r)))
+    },
+
+    pause({ projectPath, id }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db.prepare('SELECT * FROM batch WHERE id = ?').get(id) as Record<string, unknown> | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '找不到批次')
+      const info = parse(row)
+      for (const taskId of info.taskIds) {
+        db.prepare("UPDATE generation SET state = 'cancelled' WHERE id = ? AND state = 'queued'").run(taskId)
+      }
+      db.prepare("UPDATE batch SET state = 'paused' WHERE id = ?").run(id)
+      return withProgress(db, { ...info, state: 'paused' })
+    },
+
+    resume({ projectPath, id }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db.prepare('SELECT * FROM batch WHERE id = ?').get(id) as Record<string, unknown> | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '找不到批次')
+      const info = parse(row)
+      for (const taskId of info.taskIds) {
+        db.prepare("UPDATE generation SET state = 'queued' WHERE id = ? AND state = 'cancelled'").run(taskId)
+      }
+      db.prepare("UPDATE batch SET state = 'queued' WHERE id = ?").run(id)
+      return withProgress(db, { ...info, state: 'queued' })
+    }
+  }
+}

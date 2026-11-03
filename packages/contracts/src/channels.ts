@@ -47,6 +47,12 @@ export const IPC = {
     import: 'dc:workflow:import',
     update: 'dc:workflow:update'
   },
+  batch: {
+    create: 'dc:batch:create',
+    list: 'dc:batch:list',
+    pause: 'dc:batch:pause',
+    resume: 'dc:batch:resume'
+  },
   generation: {
     preflight: 'dc:generation:preflight',
     start: 'dc:generation:start',

@@ -22,6 +22,24 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  batch: {
+    create(input: { projectPath: string; segmentFrom: number; segmentTo: number; profileId?: string }): Promise<
+      DcResultOrError<{ id: string; state: string; taskIds: string[]; progress: Record<string, number> }>
+    >
+    list(input: { projectPath: string }): Promise<
+      DcResultOrError<
+        {
+          id: string
+          state: string
+          from: number
+          to: number
+          progress: { total: number; queued: number; running: number; done: number; failed: number; cancelled: number }
+        }[]
+      >
+    >
+    pause(input: { projectPath: string; id: string }): Promise<DcResultOrError<unknown>>
+    resume(input: { projectPath: string; id: string }): Promise<DcResultOrError<unknown>>
+  }
   generation: {
     list(input: { projectPath: string }): Promise<
       DcResultOrError<

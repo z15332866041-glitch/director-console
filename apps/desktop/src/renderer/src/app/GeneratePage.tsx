@@ -23,6 +23,11 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     { id: string; segmentNo: number; version: number; state: string; errorCode: string | null; file: string | null }[]
   >([])
   const [segNo, setSegNo] = useState('1')
+  const [from, setFrom] = useState('1')
+  const [to, setTo] = useState('1')
+  const [batches, setBatches] = useState<
+    { id: string; state: string; from: number; to: number; progress: Record<string, number> }[]
+  >([])
 
   const load = async (): Promise<void> => {
     if (!project) return
@@ -32,6 +37,30 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     ])
     if (r.ok) setProfiles(r.data)
     if (t.ok) setTasks(t.data)
+    const b = await window.dc.batch.list({ projectPath: project.path })
+    if (b.ok) setBatches(b.data)
+  }
+
+  const createBatch = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.batch.create({
+      projectPath: project.path,
+      segmentFrom: Number(from),
+      segmentTo: Number(to),
+      ...(profiles[0] ? { profileId: profiles[0].id } : {})
+    })
+    if (r.ok) {
+      toast.ok(`批次已创建：${r.data.taskIds.length} 个任务`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const toggleBatch = async (b: { id: string; state: string }): Promise<void> => {
+    if (!project) return
+    const fn = b.state === 'paused' ? window.dc.batch.resume : window.dc.batch.pause
+    const r = await fn({ projectPath: project.path, id: b.id })
+    if (r.ok) void load()
+    else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const enqueue = async (): Promise<void> => {
@@ -149,6 +178,47 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           导入档案
         </Button>
       </div>
+
+      <h3 className="subtitle">批次</h3>
+      <div className="row">
+        <Input value={from} onChange={(e) => setFrom(e.target.value)} style={{ maxWidth: 80 }} />
+        <span className="muted">到</span>
+        <Input value={to} onChange={(e) => setTo(e.target.value)} style={{ maxWidth: 80 }} />
+        <Button type="button" onClick={() => void createBatch()} disabled={busy}>
+          创建批次
+        </Button>
+        <span className="muted">按段范围批量入队（需要该段已有提示词）。</span>
+      </div>
+      {batches.length ? (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>范围</th>
+              <th>状态</th>
+              <th>进度</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {batches.map((b) => (
+              <tr key={b.id}>
+                <td>
+                  {b.from}–{b.to}
+                </td>
+                <td>{b.state}</td>
+                <td className="muted">
+                  完成 {b.progress.done ?? 0}/{b.progress.total ?? 0}，失败 {b.progress.failed ?? 0}
+                </td>
+                <td>
+                  <Button type="button" variant="ghost" onClick={() => void toggleBatch(b)}>
+                    {b.state === 'paused' ? '继续' : '暂停'}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
 
       <h3 className="subtitle">生成队列</h3>
       <div className="row">
