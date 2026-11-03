@@ -39,7 +39,11 @@ export function registerGenerationChannels(
       return task
     })
   register(IPC.generation.run, project, ({ projectPath }) =>
-    svc.runQueue({ projectPath, executor: getExecutor(projectPath) }).then((r) => {
+    svc.runQueue({
+      projectPath,
+      executor: getExecutor(projectPath),
+      onRetry: (info) => audit?.record({ projectPath, action: 'generation.retryAttempt', target: info.taskId, payload: info })
+    }).then((r) => {
       audit?.record({ projectPath, action: 'generation.run', payload: r })
       return r
     })

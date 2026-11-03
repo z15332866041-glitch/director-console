@@ -40,7 +40,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     const uploads: string[] = []
     for (const ref of task.references.slice(0, imageSlots.length)) {
       const r = await deps.client.upload(ref)
-      if (!r.ok) return { ok: false, code: r.error.code, message: r.error.message }
+      if (!r.ok) return { ok: false, code: r.error.code, message: r.error.message, retryable: r.error.retryable }
       uploads.push(r.data)
     }
 
@@ -55,10 +55,10 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     })
 
     const created = await deps.client.createTask({ workflowId: profile.workflow_id, nodeInfoList })
-    if (!created.ok) return { ok: false, code: created.error.code, message: created.error.message }
+    if (!created.ok) return { ok: false, code: created.error.code, message: created.error.message, retryable: created.error.retryable }
 
     const done = await deps.client.waitFor(created.data)
-    if (!done.ok) return { ok: false, code: done.error.code, message: done.error.message }
+    if (!done.ok) return { ok: false, code: done.error.code, message: done.error.message, retryable: done.error.retryable }
     const fileUrl = done.data.fileUrl
     if (!fileUrl) return { ok: false, code: 'PROVIDER_ERROR', message: 'RunningHub 未返回文件地址' }
 

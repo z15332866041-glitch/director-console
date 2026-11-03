@@ -27,7 +27,7 @@ export type GenerationExecutor = (task: {
   references: string[]
 }) => Promise<
   | { ok: true; file: string; cost?: GenerationCost; elapsedMs?: number }
-  | { ok: false; code: string; message: string }
+  | { ok: false; code: string; message: string; retryable?: boolean }
 >
 
 export interface GenerationService {
@@ -40,7 +40,10 @@ export interface GenerationService {
     projectPath: string
     executor: GenerationExecutor
     concurrency?: number
-  }): Promise<{ processed: number; failed: number }>
+    maxAttempts?: number
+    baseDelayMs?: number
+    onRetry?: (info: { taskId: string; attempt: number; code: string }) => void
+  }): Promise<{ processed: number; failed: number; retried: number }>
 }
 
 export function createGenerationService(deps: { getDb: (path: string) => DatabaseSync | null }): GenerationService {
@@ -148,11 +151,19 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       return query(db, 'WHERE g.id = ?', [newId])[0]!
     },
 
-    async runQueue({ projectPath, executor, concurrency = 1 }) {
+    async runQueue({ projectPath, executor, concurrency = 1, maxAttempts, baseDelayMs, onRetry }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const readSetting = (key: string, fallback: number): number => {
+        const row = db.prepare('SELECT value FROM setting WHERE key = ?').get(key) as { value: string } | undefined
+        const n = Number(row?.value ?? fallback)
+        return Number.isFinite(n) ? n : fallback
+      }
+      const attempts = Math.max(1, maxAttempts ?? readSetting('retry.maxAttempts', 3))
+      const delayBase = Math.max(0, baseDelayMs ?? readSetting('retry.baseDelayMs', 1000))
       let processed = 0
       let failed = 0
+      let retried = 0
 
       const pick = (): GenerationTask[] => query(db, "WHERE g.state = 'queued'").slice(0, Math.max(1, concurrency))
       const claim = db.prepare("UPDATE generation SET state = 'running' WHERE id = ?")
@@ -166,22 +177,34 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
           claim.run(task.id)
           processed++
           const req = task.request ?? {}
-          const result = await executor({
+          let result = await executor({
             id: task.id,
             segmentNo: task.segmentNo,
             prompt: String(req['prompt'] ?? ''),
             references: (req['references'] as string[] | undefined) ?? []
           })
+          let attempt = 1
+          while (!result.ok && result.retryable && attempt < attempts) {
+            onRetry?.({ taskId: task.id, attempt, code: result.code })
+            retried++
+            if (delayBase > 0) await new Promise((r) => setTimeout(r, delayBase * 2 ** (attempt - 1)))
+            attempt++
+            result = await executor({
+              id: task.id,
+              segmentNo: task.segmentNo,
+              prompt: String(req['prompt'] ?? ''),
+              references: (req['references'] as string[] | undefined) ?? []
+            })
+          }
           if (result.ok) {
             done.run(result.file, result.cost ? JSON.stringify(result.cost) : null, result.elapsedMs ?? null, task.id)
-          }
-          else {
+          } else {
             failed++
             fail.run(result.code, task.id)
           }
         }
       }
-      return { processed, failed }
+      return { processed, failed, retried }
     }
   }
 }

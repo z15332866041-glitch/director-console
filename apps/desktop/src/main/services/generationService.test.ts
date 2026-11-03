@@ -67,6 +67,43 @@ describe('generationService', () => {
     projects.close({ path: project.path })
   })
 
+  it('retries retryable failures with backoff', async () => {
+    const { projects, project, gen } = await setup()
+    gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    let calls = 0
+    const r = await gen.runQueue({
+      projectPath: project.path,
+      baseDelayMs: 0,
+      maxAttempts: 3,
+      executor: async () => {
+        calls++
+        if (calls < 3) return { ok: false, code: 'TIMEOUT', message: 't', retryable: true }
+        return { ok: true, file: 'ok.mp4' }
+      }
+    })
+    expect(r.retried).toBe(2)
+    expect(r.failed).toBe(0)
+    expect(gen.list({ projectPath: project.path })[0]?.state).toBe('done')
+    projects.close({ path: project.path })
+  })
+
+  it('does not retry non-retryable failures', async () => {
+    const { projects, project, gen } = await setup()
+    gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    let calls = 0
+    const r = await gen.runQueue({
+      projectPath: project.path,
+      baseDelayMs: 0,
+      executor: async () => {
+        calls++
+        return { ok: false, code: 'AUTH', message: 'no', retryable: false }
+      }
+    })
+    expect(calls).toBe(1)
+    expect(r.failed).toBe(1)
+    projects.close({ path: project.path })
+  })
+
   it('reruns a task as a new version', async () => {
     const { projects, project, gen } = await setup()
     const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
