@@ -22,6 +22,11 @@ export type ErrorCode =
   | 'PROVIDER_CAPABILITY'
   | 'ENGINE_UNAVAILABLE'
   | 'NOT_IMPLEMENTED'
+  | 'PATH_NOT_WRITABLE'
+  | 'PROJECT_EXISTS'
+  | 'PROJECT_NOT_FOUND'
+  | 'DB_MIGRATION_FAILED'
+  | 'DB_CORRUPTED'
   | 'UNEXPECTED'
 
 export interface AppError {
@@ -48,6 +53,11 @@ export const ERROR_HINTS: Record<ErrorCode, string[]> = {
   PROVIDER_CAPABILITY: ['换用支持该能力的供应商', '减少请求参数'],
   ENGINE_UNAVAILABLE: ['检查 Python sidecar 是否安装完整', '查看日志'],
   NOT_IMPLEMENTED: ['该能力尚未实现，查看里程碑'],
+  PATH_NOT_WRITABLE: ['换一个有写权限的目录', '检查目录是否被占用'],
+  PROJECT_EXISTS: ['换一个项目名或目录', '直接打开已有项目'],
+  PROJECT_NOT_FOUND: ['确认项目目录包含 .director/app.db', '重新创建项目'],
+  DB_MIGRATION_FAILED: ['恢复 app.db.bak', '导出诊断包反馈'],
+  DB_CORRUPTED: ['从备份恢复', '重新创建项目'],
   UNEXPECTED: ['导出诊断包并反馈']
 }
 

@@ -32,6 +32,15 @@ export const ProjectSchema = z.object({
 })
 export type Project = z.infer<typeof ProjectSchema>
 
+export const RecentProjectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  path: z.string(),
+  lastOpenedAt: z.string(),
+  missing: z.boolean().default(false)
+})
+export type RecentProject = z.infer<typeof RecentProjectSchema>
+
 /* ---------- 剧本 ---------- */
 
 export const ScriptDocSchema = z.object({

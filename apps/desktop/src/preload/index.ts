@@ -25,6 +25,13 @@ const api = {
   app: {
     getVersion: (): Promise<DcResult<string>> => invoke(IPC.app.version),
     isDev: (): Promise<DcResult<boolean>> => invoke(IPC.app.isDev)
+  },
+  project: {
+    create: (input: { name: string; path: string; aspect?: string; fps?: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.project.create, input),
+    open: (input: { path: string }): Promise<DcResult<unknown>> => invoke(IPC.project.open, input),
+    close: (input: { path: string }): Promise<DcResult<void>> => invoke(IPC.project.close, input),
+    listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent)
   }
 }
 

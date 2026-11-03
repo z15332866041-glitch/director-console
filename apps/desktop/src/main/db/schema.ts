@@ -1,0 +1,193 @@
+export interface Migration {
+  version: number
+  name: string
+  sql: string
+}
+
+const INIT_SQL = `
+CREATE TABLE IF NOT EXISTS project (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  path TEXT NOT NULL UNIQUE,
+  aspect TEXT NOT NULL DEFAULT '16:9',
+  fps INTEGER NOT NULL DEFAULT 24,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS script_doc (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  src_path TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  structured TEXT,
+  FOREIGN KEY (project_id) REFERENCES project(id)
+);
+
+CREATE TABLE IF NOT EXISTS segment (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  no INTEGER NOT NULL,
+  requested_sec REAL,
+  frames INTEGER,
+  actual_sec REAL,
+  lead_in_sec REAL DEFAULT 0.5,
+  tail_out_sec REAL DEFAULT 0.5,
+  content_sec REAL,
+  scene TEXT,
+  cast TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  current_version INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (project_id, no),
+  FOREIGN KEY (project_id) REFERENCES project(id)
+);
+
+CREATE TABLE IF NOT EXISTS shot (
+  id TEXT PRIMARY KEY,
+  segment_id TEXT NOT NULL,
+  no INTEGER NOT NULL,
+  dur_sec REAL NOT NULL,
+  size TEXT,
+  camera TEXT,
+  visual TEXT NOT NULL,
+  line TEXT,
+  speaker TEXT,
+  sound TEXT,
+  FOREIGN KEY (segment_id) REFERENCES segment(id)
+);
+
+CREATE TABLE IF NOT EXISTS prompt_rev (
+  id TEXT PRIMARY KEY,
+  segment_id TEXT NOT NULL,
+  rev INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  skill_id TEXT NOT NULL,
+  style_id TEXT NOT NULL,
+  style_version TEXT,
+  diff_from_prev TEXT,
+  created_by TEXT NOT NULL,
+  UNIQUE (segment_id, rev),
+  FOREIGN KEY (segment_id) REFERENCES segment(id)
+);
+
+CREATE TABLE IF NOT EXISTS asset (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  aliases TEXT,
+  images TEXT,
+  features TEXT,
+  status TEXT NOT NULL DEFAULT 'missing',
+  FOREIGN KEY (project_id) REFERENCES project(id)
+);
+
+CREATE TABLE IF NOT EXISTS generation (
+  id TEXT PRIMARY KEY,
+  segment_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  workflow_profile_id TEXT,
+  request TEXT,
+  file TEXT,
+  cost TEXT,
+  elapsed_ms INTEGER,
+  state TEXT NOT NULL,
+  error_code TEXT,
+  UNIQUE (segment_id, version),
+  FOREIGN KEY (segment_id) REFERENCES segment(id)
+);
+
+CREATE TABLE IF NOT EXISTS approval (
+  id TEXT PRIMARY KEY,
+  segment_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  verdict TEXT NOT NULL,
+  note TEXT,
+  at TEXT NOT NULL,
+  FOREIGN KEY (segment_id) REFERENCES segment(id)
+);
+
+CREATE TABLE IF NOT EXISTS grant (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  budget_cap REAL,
+  budget_used REAL NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS batch (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  range TEXT,
+  state TEXT NOT NULL,
+  estimated_cost TEXT,
+  started_at TEXT,
+  ended_at TEXT,
+  FOREIGN KEY (project_id) REFERENCES project(id)
+);
+
+CREATE TABLE IF NOT EXISTS qc_finding (
+  id TEXT PRIMARY KEY,
+  segment_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  at_sec REAL,
+  detail TEXT NOT NULL,
+  evidence TEXT,
+  FOREIGN KEY (segment_id) REFERENCES segment(id)
+);
+
+CREATE TABLE IF NOT EXISTS workflow_profile (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  workflow_id TEXT NOT NULL,
+  source_graph TEXT,
+  needed_slots TEXT,
+  slot_policy TEXT NOT NULL DEFAULT 'derive',
+  mapping TEXT,
+  capability TEXT,
+  derived TEXT,
+  audit TEXT,
+  verified_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS voice_profile (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  priority INTEGER NOT NULL DEFAULT 99,
+  is_lead INTEGER NOT NULL DEFAULT 0,
+  sample_path TEXT,
+  duration_s REAL,
+  source TEXT,
+  notes TEXT,
+  FOREIGN KEY (project_id) REFERENCES project(id)
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT,
+  payload TEXT,
+  cost TEXT
+);
+
+CREATE TABLE IF NOT EXISTS setting (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_segment_project ON segment(project_id, no);
+CREATE INDEX IF NOT EXISTS idx_shot_segment ON shot(segment_id, no);
+CREATE INDEX IF NOT EXISTS idx_asset_project ON asset(project_id, name);
+CREATE INDEX IF NOT EXISTS idx_generation_segment ON generation(segment_id, version);
+CREATE INDEX IF NOT EXISTS idx_qc_segment ON qc_finding(segment_id, version);
+CREATE INDEX IF NOT EXISTS idx_voice_project ON voice_profile(project_id, character_id);
+`
+
+export const MIGRATIONS: Migration[] = [{ version: 1, name: 'init', sql: INIT_SQL }]

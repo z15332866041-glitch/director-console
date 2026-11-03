@@ -1,3 +1,5 @@
+import type { Project, RecentProject } from '@dc/contracts'
+
 export interface DcResult<T> {
   ok: true
   data: T
@@ -12,6 +14,12 @@ export interface DcApi {
   app: {
     getVersion(): Promise<DcResultOrError<string>>
     isDev(): Promise<DcResultOrError<boolean>>
+  }
+  project: {
+    create(input: { name: string; path: string; aspect?: string; fps?: number }): Promise<DcResultOrError<Project>>
+    open(input: { path: string }): Promise<DcResultOrError<Project>>
+    close(input: { path: string }): Promise<DcResultOrError<void>>
+    listRecent(): Promise<DcResultOrError<RecentProject[]>>
   }
 }
 

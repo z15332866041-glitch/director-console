@@ -1,0 +1,148 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { appError, RecentProjectSchema } from '@dc/contracts'
+import type { Project, RecentProject } from '@dc/contracts'
+import { DB_DIR, DB_FILE, openDatabase } from '../db/database'
+
+const ILLEGAL = /[<>:"/\\|?*]/
+
+export interface CreateProjectInput {
+  name: string
+  path: string
+  aspect?: string
+  fps?: number
+}
+
+export interface ProjectService {
+  create(input: CreateProjectInput): Project
+  open(input: { path: string }): Project
+  close(input: { path: string }): void
+  listRecent(): RecentProject[]
+  getDb(path: string): DatabaseSync | null
+}
+
+export function createProjectService(opts: { recentFile: string }): ProjectService {
+  const dbs = new Map<string, DatabaseSync>()
+
+  function recordRecent(p: Project): void {
+    const list = readRecent()
+    const next: RecentProject[] = [
+      { id: p.id, name: p.name, path: p.path, lastOpenedAt: new Date().toISOString(), missing: false },
+      ...list.filter((x) => x.path !== p.path)
+    ].slice(0, 10)
+    writeFileSync(opts.recentFile, JSON.stringify(next, null, 2), 'utf-8')
+  }
+
+  function readRecent(): RecentProject[] {
+    if (!existsSync(opts.recentFile)) return []
+    try {
+      const raw: unknown = JSON.parse(readFileSync(opts.recentFile, 'utf-8'))
+      const parsed = RecentProjectSchema.array().safeParse(raw)
+      return parsed.success ? parsed.data : []
+    } catch {
+      return []
+    }
+  }
+
+  function rowToProject(row: Record<string, unknown>): Project {
+    return {
+      id: String(row['id']),
+      name: String(row['name']),
+      path: String(row['path']),
+      aspect: String(row['aspect'] ?? '16:9'),
+      fps: Number(row['fps'] ?? 24),
+      createdAt: String(row['created_at'])
+    }
+  }
+
+  return {
+    create(input) {
+      const name = input.name.trim()
+      if (!name) throw appError('validate', 'VALIDATION', '项目名不能为空')
+      if (ILLEGAL.test(name)) throw appError('validate', 'VALIDATION', '项目名包含非法字符')
+
+      if (!isAbsolute(input.path)) throw appError('validate', 'VALIDATION', '项目路径必须是绝对路径')
+      const target = resolve(input.path)
+
+      if (existsSync(target)) {
+        let entries: string[] = []
+        try {
+          entries = readdirSync(target)
+        } catch {
+          throw appError('local', 'PATH_NOT_WRITABLE', `目录不可读：${target}`)
+        }
+        if (entries.length > 0) throw appError('local', 'PROJECT_EXISTS', `目录非空：${target}`)
+      } else {
+        try {
+          mkdirSync(target, { recursive: true })
+        } catch (e) {
+          throw appError('local', 'PATH_NOT_WRITABLE', `无法创建目录：${String(e)}`)
+        }
+      }
+
+      const dbPath = join(target, DB_DIR, DB_FILE)
+      const db = openDatabase(dbPath)
+      const project: Project = {
+        id: randomUUID(),
+        name,
+        path: target,
+        aspect: input.aspect ?? '16:9',
+        fps: input.fps ?? 24,
+        createdAt: new Date().toISOString()
+      }
+      try {
+        db.prepare(
+          'INSERT INTO project (id, name, path, aspect, fps, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+        ).run(project.id, project.name, project.path, project.aspect, project.fps, project.createdAt)
+      } catch (e) {
+        db.close()
+        throw appError('local', 'DB_CORRUPTED', `写入项目失败：${String(e)}`)
+      }
+      dbs.set(project.path, db)
+      recordRecent(project)
+      return project
+    },
+
+    open(input) {
+      const target = resolve(input.path)
+      const dbPath = join(target, DB_DIR, DB_FILE)
+      if (!existsSync(dbPath)) {
+        throw appError('local', 'PROJECT_NOT_FOUND', `未找到项目库：${dbPath}`)
+      }
+      const existing = dbs.get(target)
+      const db = existing ?? openDatabase(dbPath)
+      const row = db.prepare('SELECT * FROM project LIMIT 1').get() as
+        | Record<string, unknown>
+        | undefined
+      if (!row) {
+        if (!existing) db.close()
+        throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
+      }
+      dbs.set(target, db)
+      const project = rowToProject(row)
+      recordRecent(project)
+      return project
+    },
+
+    close(input) {
+      const target = resolve(input.path)
+      const db = dbs.get(target)
+      if (!db) return
+      db.close()
+      dbs.delete(target)
+    },
+
+    listRecent() {
+      return readRecent().map((r) => ({
+        ...r,
+        missing: !existsSync(join(r.path, DB_DIR, DB_FILE))
+      }))
+    },
+
+    getDb(path) {
+      return dbs.get(resolve(path)) ?? null
+    }
+  }
+}

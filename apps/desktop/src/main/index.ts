@@ -2,6 +2,8 @@ import { app, BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { initLogger, log } from './log/logger'
 import { registerAppChannels } from './ipc/register'
+import { registerProjectChannels } from './ipc/project'
+import { createProjectService } from './services/projectService'
 
 const isDev = !app.isPackaged
 
@@ -54,6 +56,10 @@ if (!gotLock) {
     initLogger()
     log('info', 'app ready', { version: app.getVersion(), isDev })
     registerAppChannels(() => app.getVersion(), () => isDev)
+    const projectService = createProjectService({
+      recentFile: join(app.getPath('userData'), 'recent-projects.json')
+    })
+    registerProjectChannels(projectService)
     createWindow()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

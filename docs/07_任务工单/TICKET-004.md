@@ -7,7 +7,7 @@
 - 上下文预算：M（≤25k）
 - 依赖工单：003
 - 分支：`t004-db`
-- 状态：☐ Todo
+- 状态：✅ Done（2026-11-03）
 
 ## 1. 目标
 
@@ -57,14 +57,14 @@
 
 ## 7. 验收标准（DoD）
 
-- [ ] 新建项目生成 `.director/app.db`，14 张表与索引齐全
-- [ ] 重复执行迁移不报错、不重复建表
-- [ ] 迁移前生成 `app.db.bak`；模拟失败时库保持迁移前状态
-- [ ] 同一路径重复创建返回 `PROJECT_EXISTS`，UI 可读
-- [ ] 只读目录/不存在父目录返回 `PATH_NOT_WRITABLE`/`NOT_FOUND`
-- [ ] 路径含中文与空格可正常建库（避免中文路径坑）
-- [ ] `listRecent` 打开不存在的项目目录时不崩，标记 `missing`
-- [ ] `pnpm check` 通过
+- [x] 新建项目生成 `.director/app.db`，15 张表 + 索引齐全
+- [x] 重复执行迁移不报错、不重复建表（`PRAGMA user_version` + 单测）
+- [!] 备份与回滚逻辑已实现，但当前只有 v1 迁移、未触发；待 v2 迁移时补测（记入 004 遗留）
+- [x] 重复创建返回 `PROJECT_EXISTS`；UI 展示留给 007
+- [!] 已覆盖相对路径/非空目录/不存在的项目库；只读目录（Windows ACL）未自动化，留给 007 手工
+- [x] 中文 + 空格路径单测通过（避免中文路径坑）
+- [x] `listRecent` 对缺失项目标 `missing`，不崩
+- [x] `pnpm check` 通过（19 个测试）
 
 ## 8. 验证命令
 
@@ -85,8 +85,9 @@ pnpm dev   # 手工：create → 检查 .director/app.db
 
 | 时间 | 改动 | 验证结果 |
 |---|---|---|
-|  |  |  |
+| 2026-11-03 18:23 | `db/schema.ts`（15 表）、`db/database.ts`（迁移/备份/WAL）、`services/projectService.ts`、IPC 4 通道、preload | 19 测试通过；`pnpm run build` 通过 |
+| 2026-11-03 18:24 | Electron 主进程内 `node:sqlite` 冒烟 | 建表/插入/查询成功（ADR-012） |
 
 ## 11. 会话摘要
 
-<!-- 写清：迁移机制、错误码、better-sqlite3 是否编译成功（影响后续工单） -->
+迁移用 `PRAGMA user_version`，schema 内嵌在 `db/schema.ts`（避免 asar 路径问题）；`openDatabase` 开 WAL/外键，迁移前复制 `.bak`。项目服务支持 create/open/close/listRecent，最近项目存 `userData/recent-projects.json`，路径缺失标 `missing`。错误码新增 `PROJECT_EXISTS/PROJECT_NOT_FOUND/PATH_NOT_WRITABLE/DB_*`。SQLite 使用 Electron 内置 `node:sqlite`（ADR-012），无原生编译。
