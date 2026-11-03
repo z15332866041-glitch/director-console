@@ -9,6 +9,7 @@ export const IPC = {
   script: {
     import: 'dc:script:import',
     get: 'dc:script:get',
+    extract: 'dc:script:extract',
     parse: 'dc:script:parse',
     saveStructured: 'dc:script:saveStructured'
   },

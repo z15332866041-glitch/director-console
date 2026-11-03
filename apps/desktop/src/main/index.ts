@@ -1,4 +1,5 @@
 import { app, BrowserWindow, safeStorage } from 'electron'
+import { appError } from '@dc/contracts'
 import { join } from 'node:path'
 import { initLogger, log } from './log/logger'
 import { registerAppChannels } from './ipc/register'
@@ -8,6 +9,7 @@ import { createSecretService } from './services/secretService'
 import { registerSettingsChannels } from './ipc/settings'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
+import { createOpenAiLlm } from '@dc/adapters'
 
 const isDev = !app.isPackaged
 
@@ -75,7 +77,18 @@ if (!gotLock) {
     })
     registerSettingsChannels(secretService)
 
-    registerScriptChannels(createScriptService({ getDb: (p) => projectService.getDb(p) }))
+    const getLlm = (): ReturnType<typeof createOpenAiLlm> => {
+      const key = secretService.get('openai')
+      if (!key) {
+        throw appError('auth', 'AUTH', '未配置 OpenAI Key：请到设置页填写后再抽取')
+      }
+      return createOpenAiLlm({
+        baseUrl: process.env['DC_LLM_BASE_URL'] ?? 'https://api.openai.com/v1',
+        model: process.env['DC_LLM_MODEL'] ?? 'gpt-4o-mini',
+        apiKey: key
+      })
+    }
+    registerScriptChannels(createScriptService({ getDb: (p) => projectService.getDb(p) }), getLlm)
 
     createWindow()
     app.on('activate', () => {

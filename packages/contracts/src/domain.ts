@@ -82,10 +82,46 @@ export const SceneSchema = z.object({
 })
 export type Scene = z.infer<typeof SceneSchema>
 
+export const ScriptCharacterSchema = z.object({
+  name: z.string(),
+  aliases: z.array(z.string()).default([]),
+  appearance: z.string().optional(),
+  voice: z.string().optional(),
+  notes: z.string().optional()
+})
+export type ScriptCharacter = z.infer<typeof ScriptCharacterSchema>
+
+export const ScriptSceneSchema = z.object({
+  name: z.string(),
+  era: z.string().optional(),
+  light: z.string().optional(),
+  mood: z.string().optional()
+})
+export type ScriptScene = z.infer<typeof ScriptSceneSchema>
+
+export const ScriptDialogueSchema = z.object({
+  id: z.string(),
+  sceneIndex: z.number().int().nonnegative(),
+  speaker: z.string(),
+  text: z.string(),
+  kind: z.enum(['dialogue', 'vo', 'action']).default('dialogue')
+})
+export type ScriptDialogue = z.infer<typeof ScriptDialogueSchema>
+
+export const ScriptExtractionSchema = z.object({
+  docType: z.enum(['prose', 'shotlist', 'mixed']),
+  characters: z.array(ScriptCharacterSchema).default([]),
+  scenes: z.array(ScriptSceneSchema).default([]),
+  dialogue: z.array(ScriptDialogueSchema).default([]),
+  suggestions: z.array(z.string()).default([])
+})
+export type ScriptExtraction = z.infer<typeof ScriptExtractionSchema>
+
 export const ScriptStructuredSchema = z.object({
   raw: z.string(),
   scenes: z.array(SceneSchema),
-  stats: z.object({ chars: z.number().int().nonnegative(), scenes: z.number().int().nonnegative() })
+  stats: z.object({ chars: z.number().int().nonnegative(), scenes: z.number().int().nonnegative() }),
+  extraction: ScriptExtractionSchema.optional()
 })
 export type ScriptStructured = z.infer<typeof ScriptStructuredSchema>
 

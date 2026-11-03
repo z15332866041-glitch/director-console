@@ -45,7 +45,9 @@ export function initRepo(projectPath: string): void {
 
 export function commitAll(projectPath: string, message: string): void {
   git(projectPath, ['add', '-A'])
-  git(projectPath, ['commit', '-m', message], )
+  const status = git(projectPath, ['status', '--porcelain'])
+  if (!status.trim()) return
+  git(projectPath, ['commit', '-m', message])
 }
 
 export function tag(projectPath: string, name: string): void {

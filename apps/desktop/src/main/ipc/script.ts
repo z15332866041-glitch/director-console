@@ -2,11 +2,11 @@ import { BrowserWindow, dialog } from 'electron'
 import { z } from 'zod'
 import { IPC, appError } from '@dc/contracts'
 import { register } from './register'
-import type { ScriptService } from '../services/scriptService'
+import type { LlmLike, ScriptService } from '../services/scriptService'
 
 const projectSchema = z.object({ projectPath: z.string().min(1) })
 
-export function registerScriptChannels(svc: ScriptService): void {
+export function registerScriptChannels(svc: ScriptService, getLlm: () => LlmLike): void {
   register(IPC.script.import, projectSchema, async ({ projectPath }) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const options = {
@@ -19,4 +19,5 @@ export function registerScriptChannels(svc: ScriptService): void {
     return svc.importScript({ projectPath, sourcePath: filePath })
   })
   register(IPC.script.get, projectSchema, ({ projectPath }) => svc.get({ projectPath }))
+  register(IPC.script.extract, projectSchema, ({ projectPath }) => svc.extract({ projectPath, llm: getLlm() }))
 }

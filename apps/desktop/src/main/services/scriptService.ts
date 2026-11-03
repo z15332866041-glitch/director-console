@@ -3,10 +3,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError, ScriptStructuredSchema } from '@dc/contracts'
-import type { ScriptDoc, ScriptStructured } from '@dc/contracts'
+import type { LlmRequest, Result, ScriptDoc, ScriptExtraction, ScriptStructured } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 import { parseScript, parseText } from './scriptParser'
+import { buildExtractionRequest, parseExtraction } from './scriptStructure'
 import { extOf, extractDocxText, extractPdfText } from './scriptExtract'
+
+export interface LlmLike {
+  completeJson<T>(req: LlmRequest, parse: (v: unknown) => T): Promise<Result<T>>
+}
 
 export interface ScriptService {
   importScript(input: { projectPath: string; sourcePath: string }): Promise<{
@@ -15,6 +20,7 @@ export interface ScriptService {
     encoding: string
   }>
   get(input: { projectPath: string }): ScriptDoc | null
+  extract(input: { projectPath: string; llm: LlmLike }): Promise<ScriptExtraction>
 }
 
 export function createScriptService(deps: { getDb: (path: string) => DatabaseSync | null }): ScriptService {
@@ -49,6 +55,7 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       const safeName = basename(sourcePath).replace(/[<>:"/\\|?*]/g, '_')
       writeFileSync(join(importDir, safeName), buf)
       writeFileSync(join(projectPath, '剧本', '正文.md'), structured.raw, 'utf-8')
+      writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(structured, null, 2), 'utf-8')
 
       const doc: ScriptDoc = {
         id: randomUUID(),
@@ -63,6 +70,27 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
 
       commitAll(projectPath, `[②剧本] 导入: ${safeName}（${encoding}，${structured.stats.scenes} 场）`)
       return { doc, structured, encoding }
+    },
+
+    async extract({ projectPath, llm }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db
+        .prepare('SELECT id, structured FROM script_doc ORDER BY rowid DESC LIMIT 1')
+        .get() as { id: string; structured: string } | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '还没有导入剧本')
+      const structured = ScriptStructuredSchema.parse(JSON.parse(row.structured))
+      const request = buildExtractionRequest(structured)
+      const result = await llm.completeJson(request, parseExtraction)
+      if (!result.ok) throw result.error
+      const merged: ScriptStructured = { ...structured, extraction: result.data }
+      db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), row.id)
+      writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')
+      commitAll(
+        projectPath,
+        `[②剧本] 结构化: ${result.data.docType}，角色 ${result.data.characters.length} / 场景 ${result.data.scenes.length} / 台词 ${result.data.dialogue.length}`
+      )
+      return result.data
     },
 
     get({ projectPath }) {

@@ -427,3 +427,29 @@ body {
   color: #c6ccd3;
   white-space: pre-wrap;
 }
+
+/* ---------- 结构化抽取 ---------- */
+.extract-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.panel-inner {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  background: var(--panel-2);
+}
+
+.panel-inner h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.panel-inner ul {
+  margin: 0;
+  padding-left: 18px;
+}

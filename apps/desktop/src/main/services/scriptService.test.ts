@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { createScriptService } from './scriptService'
+import { appError } from '@dc/contracts'
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), 'dc-script-'))
@@ -24,6 +25,45 @@ describe('scriptService', () => {
     expect(readFileSync(join(project.path, '剧本', '正文.md'), 'utf-8')).toContain('第1场')
     const got = script.get({ projectPath: project.path })
     expect((got?.structured as { raw: string }).raw).toContain('小明')
+    svc.close({ path: project.path })
+  })
+
+  it('extracts structure and persists it', async () => {
+    const { root, svc, project } = setup()
+    const src = join(root, 'a.txt')
+    writeFileSync(src, '第1场 客厅\n小明：走。', 'utf-8')
+    const script = createScriptService({ getDb: (p) => svc.getDb(p) })
+    await script.importScript({ projectPath: project.path, sourcePath: src })
+    const sample = {
+      docType: 'prose' as const,
+      characters: [{ name: '小明', aliases: [] }],
+      scenes: [{ name: '客厅' }],
+      dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '小明', text: '走。', kind: 'dialogue' as const }],
+      suggestions: ['核对台词条数']
+    }
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse(sample)
+      })
+    }
+    const out = await script.extract({ projectPath: project.path, llm })
+    expect(out.characters[0]?.name).toBe('小明')
+    const got = script.get({ projectPath: project.path }) as { structured: { extraction?: { dialogue: unknown[] } } }
+    expect(got.structured.extraction?.dialogue).toHaveLength(1)
+    svc.close({ path: project.path })
+  })
+
+  it('propagates llm errors', async () => {
+    const { root, svc, project } = setup()
+    const src = join(root, 'a.txt')
+    writeFileSync(src, '第1场\n台词', 'utf-8')
+    const script = createScriptService({ getDb: (p) => svc.getDb(p) })
+    await script.importScript({ projectPath: project.path, sourcePath: src })
+    const llm = {
+      completeJson: async () => ({ ok: false as const, error: appError('auth', 'AUTH', 'no key') })
+    }
+    await expect(script.extract({ projectPath: project.path, llm })).rejects.toThrowError(/no key/)
     svc.close({ path: project.path })
   })
 
