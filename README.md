@@ -13,9 +13,9 @@
 |---|---|
 | 需求 | v1.0 + 增补（模型感知提示词，ADR-008） |
 | 工作流文档 | 已建立（00–08 + 48 张工单排期 + Sprint 0 工单展开） |
-| 代码 | Sprint 1 完成（008–012：导入 + 结构化 + 编辑），下一张 013 |
+| 代码 | Sprint 2：013 完成（分段引擎），下一张 014 |
 | 决策 | 技术栈 Electron + React + TS + Python sidecar；图片 Agnes + OpenAI；视频 RunningHub(H3) + 字节 Seedance；语料 `D:\工作\短剧素材\智启泽州\素材` |
-| 当前工单 | `docs/07_任务工单/TICKET-013.md`（分段规则） |
+| 当前工单 | `docs/07_任务工单/TICKET-014.md`（分镜生成） |
 
 ## 启动（Windows 必须注意盘符）
 
