@@ -116,6 +116,16 @@ describe('promptService', () => {
     projects.close({ path: project.path })
   })
 
+  it('writes a consistency report', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const r = svc.consistency({ projectPath: project.path })
+    expect(existsSync(join(project.path, '提示词', '一致性报告.json'))).toBe(true)
+    expect(Array.isArray(r.issues)).toBe(true)
+    projects.close({ path: project.path })
+  })
+
   it('rejects unknown style', async () => {
     const { projects, project } = await setup()
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })

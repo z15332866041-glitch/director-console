@@ -39,6 +39,13 @@ export interface DcApi {
     chatEdit(input: { projectPath: string; no: number; instruction: string }): Promise<
       DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }>
     >
+    consistency(input: { projectPath: string }): Promise<
+      DcResultOrError<{
+        issues: { level: string; code: string; message: string; segmentNo?: number }[]
+        errors: number
+        warnings: number
+      }>
+    >
   }
   storyboard: {
     generate(input: {

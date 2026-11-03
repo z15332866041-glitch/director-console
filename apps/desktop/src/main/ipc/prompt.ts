@@ -15,6 +15,9 @@ export function registerPromptChannels(svc: PromptService, getLlm: () => LlmLike
     z.object({ projectPath: z.string().min(1), no: z.number().int().positive(), text: z.string().min(1) }),
     (input) => svc.save(input)
   )
+  register(IPC.prompt.consistency, z.object({ projectPath: z.string().min(1) }), ({ projectPath }) =>
+    svc.consistency({ projectPath })
+  )
   register(
     IPC.prompt.diff,
     z.object({ projectPath: z.string().min(1), no: z.number().int().positive() }),

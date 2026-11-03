@@ -26,6 +26,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const [busy, setBusy] = useState(false)
   const [diff, setDiff] = useState<{ no: number; fromRev: number; toRev: number; lines: { type: string; text: string }[] } | null>(null)
   const [instr, setInstr] = useState<Record<number, string>>({})
+  const [issues, setIssues] = useState<{ level: string; code: string; message: string }[] | null>(null)
 
   const load = async (): Promise<void> => {
     if (!project) return
@@ -65,6 +66,15 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     if (r.ok) {
       toast.ok(`第 ${seg.no} 段已保存 rev${r.data.rev}`)
       void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const consistency = async (): Promise<void> => {
+    if (!project) return
+    const r = await window.dc.prompt.consistency({ projectPath: project.path })
+    if (r.ok) {
+      setIssues(r.data.issues)
+      toast.ok(`一致性检查：${r.data.errors} error / ${r.data.warnings} warn`)
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -122,8 +132,28 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
         <Button type="button" onClick={() => void render()} disabled={busy}>
           {busy ? '处理中…' : '重新渲染全部段'}
         </Button>
+        <Button type="button" variant="ghost" onClick={() => void consistency()} disabled={busy}>
+          一致性检查
+        </Button>
         <span className="muted">重渲染会覆盖手改，但旧版本保留在 rev 历史</span>
       </div>
+
+      {issues ? (
+        <div className="panel-inner">
+          <h3>一致性结果</h3>
+          {issues.length === 0 ? (
+            <p className="muted">没有发现问题。</p>
+          ) : (
+            <ul className="issue-list">
+              {issues.map((it, i) => (
+                <li key={i} className={`issue-${it.level}`}>
+                  [{it.level}] {it.code} — {it.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
 
       {segments.length === 0 ? (
         <EmptyState title="还没有提示词" hint="先在分镜页生成分镜，再点“重新渲染全部段”。" />

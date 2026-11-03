@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { appError } from '@dc/contracts'
-import { diffLines, renderPrompt } from '@dc/core'
-import type { DiffLine } from '@dc/core'
+import { appError, ScriptStructuredSchema } from '@dc/contracts'
+import { checkConsistency, diffLines, renderPrompt } from '@dc/core'
+import type { ConsistencyIssue, DiffLine } from '@dc/core'
 import { commitAll } from './workspaceService'
 import type { LlmLike } from './scriptService'
 
@@ -28,6 +28,7 @@ export interface PromptService {
   list(input: { projectPath: string }): PromptSegment[]
   save(input: { projectPath: string; no: number; text: string }): PromptSegment
   diff(input: { projectPath: string; no: number }): { fromRev: number; toRev: number; lines: DiffLine[] }
+  consistency(input: { projectPath: string }): { issues: ConsistencyIssue[]; errors: number; warnings: number }
   rewrite(input: { projectPath: string; no: number; instruction: string; llm: LlmLike }): Promise<PromptSegment>
   render(input: { projectPath: string; styleId: string }): { files: string[]; segments: { no: number; text: string }[] }
 }
@@ -117,6 +118,25 @@ export function createPromptService(deps: {
       if (revs.length < 2) throw appError('validate', 'VALIDATION', '需要至少两个版本才能比较')
       const [to, from] = revs
       return { fromRev: from!.rev, toRev: to!.rev, lines: diffLines(from!.text, to!.text) }
+    },
+
+    consistency({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
+        | { structured: string }
+        | undefined
+      const structured = row ? ScriptStructuredSchema.parse(JSON.parse(row.structured)) : undefined
+      const prompts = this.list({ projectPath })
+      const result = checkConsistency({
+        characters: structured?.extraction?.characters.map((c) => ({ name: c.name, aliases: c.aliases })) ?? [],
+        scenes: structured?.extraction?.scenes.map((s) => ({ name: s.name })) ?? [],
+        prompts: prompts.map((p) => ({ no: p.no, text: p.text }))
+      })
+      mkdirSync(join(projectPath, '提示词'), { recursive: true })
+      writeFileSync(join(projectPath, '提示词', '一致性报告.json'), JSON.stringify(result, null, 2), 'utf-8')
+      commitAll(projectPath, `[④提示词] 一致性: ${result.errors} error / ${result.warnings} warn`)
+      return result
     },
 
     async rewrite({ projectPath, no, instruction, llm }) {
