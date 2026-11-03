@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { createScriptService } from './scriptService'
 import { createStoryboardService } from './storyboardService'
+import type { ShotDraft } from '@dc/contracts'
 
 function shot(n: number, durSec: number) {
   return { sceneIndex: 1, visual: `镜头${n}`, durSec }
@@ -59,6 +60,28 @@ describe('storyboardService', () => {
     expect(rows.map((x) => x.dur_sec)).toEqual([5, 4, 6])
     expect(existsSync(join(project.path, '剧本', '分镜.json'))).toBe(true)
     expect(readFileSync(join(project.path, '剧本', '分镜.json'), 'utf-8')).toContain('镜头1')
+    projects.close({ path: project.path })
+  })
+
+  it('reads and saves edited shots', async () => {
+    const { projects, project, board } = await setup()
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({ shots: [shot(1, 5), shot(2, 4)], notes: [] })
+      })
+    }
+    await board.generate({ projectPath: project.path, llm, mode: 'all' })
+    const view = board.get({ projectPath: project.path })
+    expect(view.segments.flatMap((s) => s.shots)).toHaveLength(2)
+    const shots: ShotDraft[] = [
+      { sceneIndex: 1, visual: '改过的镜头', durSec: 6 },
+      { sceneIndex: 1, visual: '第二镜', durSec: 3 }
+    ]
+    const r = board.save({ projectPath: project.path, shots })
+    expect(r.shots).toBe(2)
+    const after = board.get({ projectPath: project.path })
+    expect(after.segments[0]?.shots[0]?.visual).toBe('改过的镜头')
     projects.close({ path: project.path })
   })
 

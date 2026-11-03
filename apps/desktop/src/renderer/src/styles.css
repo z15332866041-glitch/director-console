@@ -469,3 +469,33 @@ body {
   align-items: center;
   color: #c6ccd3;
 }
+
+/* ---------- 分镜表格 ---------- */
+.board {
+  margin-top: 12px;
+}
+
+.board-head,
+.board-row {
+  display: grid;
+  grid-template-columns: 44px 70px 90px minmax(160px, 1fr) minmax(140px, 1fr) 90px 76px 44px;
+  gap: 6px;
+  align-items: center;
+}
+
+.board-head {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 6px 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.board-row .input {
+  min-width: 0;
+  padding: 4px 6px;
+}
+
+.virtual {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}

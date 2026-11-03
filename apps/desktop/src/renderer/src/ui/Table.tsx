@@ -1,3 +1,4 @@
+import React from 'react'
 import type { ReactNode } from 'react'
 
 export interface Column<T> {
@@ -57,6 +58,50 @@ export function Table<T>({
           )}
         </tbody>
       </table>
+    </div>
+  )
+}
+
+
+export function visibleRange(
+  scroll: number,
+  rowHeight: number,
+  height: number,
+  overscan: number,
+  count: number
+): { start: number; end: number } {
+  const visible = Math.ceil(height / rowHeight) + overscan * 2
+  const start = Math.min(Math.max(0, Math.floor(scroll / rowHeight) - overscan), Math.max(0, count - visible))
+  return { start, end: Math.min(count, start + visible) }
+}
+
+export function VirtualList<T>({
+  items,
+  rowHeight = 36,
+  height = 460,
+  overscan = 6,
+  render
+}: {
+  items: T[]
+  rowHeight?: number
+  height?: number
+  overscan?: number
+  render: (item: T, index: number) => React.ReactNode
+}): React.JSX.Element {
+  const [scroll, setScroll] = React.useState(0)
+  const { start, end } = visibleRange(scroll, rowHeight, height, overscan, items.length)
+  const slice = items.slice(start, end)
+  return (
+    <div className="virtual" style={{ height, overflow: 'auto' }} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}>
+      <div style={{ height: items.length * rowHeight, position: 'relative' }}>
+        <div style={{ transform: `translateY(${start * rowHeight}px)` }}>
+          {slice.map((item, i) => (
+            <div key={start + i} style={{ height: rowHeight }}>
+              {render(item, start + i)}
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   )
 }

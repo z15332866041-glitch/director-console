@@ -40,7 +40,10 @@ const api = {
       mode: 'all' | 'batch'
       sceneFrom?: number
       sceneTo?: number
-    }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.generate, input)
+    }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.generate, input),
+    get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.get, input),
+    save: (input: { projectPath: string; shots: unknown[] }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboard.save, input)
   },
   script: {
     import: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.import, input),

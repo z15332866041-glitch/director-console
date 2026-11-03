@@ -29,6 +29,10 @@ export interface DcApi {
       sceneFrom?: number
       sceneTo?: number
     }): Promise<DcResultOrError<{ segments: number; shots: number; totalSec: number; notes: string[] }>>
+    get(input: { projectPath: string }): Promise<DcResultOrError<{ segments: unknown[] }>>
+    save(input: { projectPath: string; shots: unknown[] }): Promise<
+      DcResultOrError<{ segments: number; shots: number; totalSec: number; notes: string[] }>
+    >
   }
   script: {
     import(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>

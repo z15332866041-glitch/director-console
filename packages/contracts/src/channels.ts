@@ -16,6 +16,7 @@ export const IPC = {
   },
   storyboard: {
     generate: 'dc:storyboard:generate',
+    get: 'dc:storyboard:get',
     save: 'dc:storyboard:save',
     validate: 'dc:storyboard:validate',
     lock: 'dc:storyboard:lock'

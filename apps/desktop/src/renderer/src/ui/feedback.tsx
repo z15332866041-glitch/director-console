@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 export type ToastTone = 'info' | 'ok' | 'warn' | 'error'
@@ -71,19 +71,43 @@ export function Modal({
   footer?: ReactNode
   onClose: () => void
 }): React.JSX.Element | null {
+  const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
+    const prev = document.activeElement as HTMLElement | null
+    const focusables = (): HTMLElement[] =>
+      Array.from(
+        ref.current?.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      ).filter((el) => !el.hasAttribute('disabled'))
+    focusables()[0]?.focus()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose()
+      if (e.key !== 'Tab') return
+      const list = focusables()
+      if (list.length === 0) return
+      const first = list[0]!
+      const last = list[list.length - 1]!
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      prev?.focus()
+    }
   }, [open, onClose])
 
   if (!open) return null
   return (
     <div className="overlay" onClick={onClose} role="presentation">
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+      <div ref={ref} className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <strong>{title}</strong>
           <button type="button" className="btn btn-ghost" onClick={onClose}>
