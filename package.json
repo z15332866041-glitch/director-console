@@ -7,14 +7,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "pnpm --filter @dc/desktop run dev",
+    "dev": "node scripts/dev.mjs",
     "build": "pnpm --filter @dc/desktop build",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "test": "pnpm -r test",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "env:check": "pwsh -File scripts/env-check.ps1",
-    "start": "pnpm --filter @dc/desktop run dev"
+    "start": "node scripts/dev.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",

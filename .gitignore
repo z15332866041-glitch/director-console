@@ -17,3 +17,6 @@ tests/corpus/
 
 # 项目运行数据
 .director/
+
+# Electron dev user data
+.userdata/
