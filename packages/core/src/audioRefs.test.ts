@@ -23,13 +23,13 @@ describe('allocateAudioRefs', () => {
     expect(r.missing).toEqual([])
   })
 
-  it('caps at 3 clips and reports missing', () => {
+  it('three or more speakers keep the lead only', () => {
     const r = allocateAudioRefs(
       ['a', 'b', 'c', 'd'],
       [s('a', 5), s('b', 5), s('c', 5), s('d', 5)]
     )
-    expect(r.clips).toHaveLength(3)
-    expect(r.missing).toContain('d')
+    expect(r.clips).toHaveLength(1)
+    expect(r.missing).toEqual(expect.arrayContaining(['b', 'c', 'd']))
   })
 
   it('does not exceed 15s total', () => {
@@ -54,5 +54,32 @@ describe('validateAudioPlan', () => {
     expect(validateAudioPlan('seedance-2.5', { clipCount: 10, totalSec: 30, hasVisualRef: false }).ok).toBe(true)
     expect(validateAudioPlan('seedance-2.5', { clipCount: 10, totalSec: 31, hasVisualRef: false }).ok).toBe(false)
     expect(AUDIO_LIMITS['seedance-2.5'].maxClips).toBe(10)
+  })
+})
+
+describe('三人及以上同框', () => {
+  const samples = [
+    { character: '甲', path: 'a', durationSec: 10, isLead: true },
+    { character: '乙', path: 'b', durationSec: 5 },
+    { character: '丙', path: 'c', durationSec: 5 }
+  ]
+
+  it('H3 只保主角 10s，配角不分配', () => {
+    const r = allocateAudioRefs(['甲', '乙', '丙'], samples, { maxClips: 3, maxTotalSec: 15, perClipMax: 15 })
+    expect(r.clips.map((c) => c.character)).toEqual(['甲'])
+    expect(r.totalSec).toBe(10)
+    expect(r.missing).toEqual(['乙', '丙'])
+    expect(r.note).toContain('只保主角')
+  })
+
+  it('Seedance 2.5 预算够时仍可全员 10s', () => {
+    const all = [
+      { character: '甲', path: 'a', durationSec: 10, isLead: true },
+      { character: '乙', path: 'b', durationSec: 10 },
+      { character: '丙', path: 'c', durationSec: 10 }
+    ]
+    const r = allocateAudioRefs(['甲', '乙', '丙'], all, { maxClips: 10, maxTotalSec: 30, perClipMax: 30 })
+    expect(r.clips).toHaveLength(3)
+    expect(r.totalSec).toBe(30)
   })
 })

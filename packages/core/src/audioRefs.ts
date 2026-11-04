@@ -71,6 +71,22 @@ export function allocateAudioRefs(
       .filter((s) => s.character === c && s.durationSec >= 2)
       .sort((a, b) => (b.isLead ? 1 : 0) - (a.isLead ? 1 : 0) || a.durationSec - b.durationSec)
 
+  // 三人及以上同框：音频预算不够每人 10s 时，只保主角，避免"人人 5s、人人崩"
+  const leadChar = unique.find((c) => byChar(c).some((s) => s.isLead)) ?? unique[0]
+  if (unique.length >= 3 && maxTotalSec < unique.length * 10 && leadChar) {
+    const cand = byChar(leadChar)
+    const preferred = cand.find((s) => s.durationSec >= 10 && s.durationSec <= perClipMax) ?? cand.find((s) => s.durationSec <= perClipMax) ?? cand[0]!
+    const duration = Math.min(preferred.durationSec, perClipMax, maxTotalSec)
+    const skipped = unique.filter((c) => c !== leadChar)
+    return {
+      clips: duration >= 2 ? [{ ...preferred, durationSec: duration }] : [],
+      totalSec: duration >= 2 ? Number(duration.toFixed(2)) : 0,
+      missing: [...skipped, ...(duration >= 2 ? [] : [leadChar])],
+      truncatedCharacters: [],
+      note: `三人及以上同框：只保主角「${leadChar}」${duration}s，配角不分配音频（避免全员 5s 崩音色）`
+    }
+  }
+
   let total = 0
   for (const c of unique) {
     if (clips.length >= maxClips) {
