@@ -104,7 +104,26 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
       const raw = String(statusRes.data ?? '').toUpperCase()
       const status: RunningHubTask['status'] =
         raw === 'SUCCESS' || raw === 'SUCCEEDED' ? 'succeeded' : raw === 'FAILED' || raw === 'ERROR' ? 'failed' : raw === 'RUNNING' ? 'running' : 'queued'
-      if (status === 'failed') return ok({ taskId, status })
+      if (status === 'failed') {
+        // 失败详情在 outputs 接口里（即使 code 非 0 也带 failedReason），直接读原始 body
+        let fr: { exception_type?: string; exception_message?: string; traceback?: string } | undefined
+        try {
+          const raw = await fetch(`${baseUrl}/task/openapi/outputs`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ apiKey: opts.apiKey, taskId })
+          })
+          const body = (await raw.json()) as { data?: { failedReason?: typeof fr } }
+          fr = body.data?.failedReason
+        } catch {
+          fr = undefined
+        }
+        const text = `${fr?.exception_type ?? ''} ${fr?.exception_message ?? ''} ${fr?.traceback ?? ''}`
+        if (/OutOfMemory|显存不足|CUDA out of memory/i.test(text)) {
+          return ok({ taskId, status: 'failed', error: 'OOM' })
+        }
+        return ok({ taskId, status: 'failed', error: fr?.exception_message?.slice(0, 300) ?? '任务失败' })
+      }
       if (status !== 'succeeded') return ok({ taskId, status })
       const outRes = await call<{ fileUrl?: string; fileType?: string }[]>('/task/openapi/outputs', {
         method: 'POST',
@@ -137,6 +156,9 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
         if (!r.ok) return r
         if (r.data.status === 'succeeded') return r
         if (r.data.status === 'failed') {
+          if (r.data.error === 'OOM') {
+            return err(appError('run', 'OOM', '显存不足（OOM）：请减少参考图、降低分辨率或缩短时长；不会自动降级'))
+          }
           return err(appError('run', 'PROVIDER_ERROR', r.data.error ?? 'RunningHub 生成失败'))
         }
         await new Promise((resolve) => setTimeout(resolve, interval))

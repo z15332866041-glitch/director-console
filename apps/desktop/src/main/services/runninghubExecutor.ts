@@ -85,6 +85,10 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
 
     const done = await deps.client.waitFor(created.data)
     if (!done.ok) return { ok: false, code: done.error.code, message: done.error.message, retryable: done.error.retryable }
+    if (done.data.status === 'failed') {
+      const msg = done.data.error ?? 'RunningHub 任务失败'
+      return { ok: false, code: msg === 'OOM' ? 'OOM' : 'PROVIDER_ERROR', message: msg === 'OOM' ? '显存不足（OOM），未自动降级；请减少参考图/降低分辨率/缩短时长' : msg, retryable: false }
+    }
     const fileUrl = done.data.fileUrl
     if (!fileUrl) return { ok: false, code: 'PROVIDER_ERROR', message: 'RunningHub 未返回文件地址' }
 

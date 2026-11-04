@@ -75,6 +75,21 @@ describe('runninghub client', () => {
     if (!r.ok) expect(r.error.code).toBe('RATE_LIMIT')
   })
 
+  it('maps failed OOM to error marker', async () => {
+    let n = 0
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async () => {
+        n++
+        if (n === 1) return json({ code: 0, data: 'FAILED' })
+        return json({ code: 805, msg: 'APIKEY_TASK_STATUS_ERROR', data: { failedReason: { exception_type: 'torch.OutOfMemoryError', exception_message: '显存不足' } } })
+      }) as unknown as typeof fetch
+    })
+    const r = await c.waitFor('t', { intervalMs: 1, timeoutMs: 1000 })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('OOM')
+  })
+
   it('polls until success and reads outputs', async () => {
     let n = 0
     const c = createRunningHubClient({
@@ -91,6 +106,7 @@ describe('runninghub client', () => {
       }) as unknown as typeof fetch
     })
     const r = await c.waitFor('t', { intervalMs: 1, timeoutMs: 1000 })
+    if (!r.ok) console.error('OOM_TEST_RESULT', JSON.stringify(r))
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.data.fileUrl).toBe('x.mp4')
   })
