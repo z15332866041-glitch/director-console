@@ -105,6 +105,13 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
         if (requestedAudio > 0 && slots === 0) {
           throw appError('validate', 'VALIDATION', '工作流档案没有音频槽位，无法注入参考音频；请换带音频节点的工作流')
         }
+        if (requestedAudio === 0 && slots > 0) {
+          throw appError(
+            'validate',
+            'VALIDATION',
+            '该工作流含音频输入（LoadAudio），但本段没有可用音色样本；请先绑定样本或换无音频档案'
+          )
+        }
         const effective = Math.min(requestedAudio, slots)
         request['audio'] = {
           requested: requestedAudio,
