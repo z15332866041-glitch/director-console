@@ -190,6 +190,10 @@ CREATE INDEX IF NOT EXISTS idx_qc_segment ON qc_finding(segment_id, version);
 CREATE INDEX IF NOT EXISTS idx_voice_project ON voice_profile(project_id, character_id);
 `
 
+const ERROR_MSG_SQL = `
+ALTER TABLE generation ADD COLUMN error_message TEXT;
+`
+
 const USAGE_SQL = `
 CREATE TABLE IF NOT EXISTS usage_log (
   id TEXT PRIMARY KEY,
@@ -210,5 +214,6 @@ CREATE INDEX IF NOT EXISTS idx_usage_kind ON usage_log(kind);
 
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
-  { version: 2, name: 'usage_log', sql: USAGE_SQL }
+  { version: 2, name: 'usage_log', sql: USAGE_SQL },
+  { version: 3, name: 'generation_error_message', sql: ERROR_MSG_SQL }
 ]

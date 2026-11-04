@@ -10,6 +10,7 @@ export interface ExecutorDeps {
   client: RunningHubClient
   download?: (url: string) => Promise<Buffer>
   onUsage?: (info: { projectPath: string; taskId: string; segmentNo: number; elapsedMs: number }) => void
+  silencePath?: string
 }
 
 interface SlotRow {
@@ -33,6 +34,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       .prepare('SELECT workflow_id, mapping FROM workflow_profile WHERE id = ?')
       .get(gen.workflow_profile_id) as { workflow_id: string; mapping: string | null } | undefined
     if (!profile) return { ok: false, code: 'NOT_FOUND', message: '工作流档案不存在' }
+    const startedAt = Date.now()
     const slots = profile.mapping ? (JSON.parse(profile.mapping) as SlotRow[]) : []
     const textSlots = slots.filter((s) => s.mediaType === 'text')
     const imageSlots = slots.filter((s) => s.mediaType === 'image')
@@ -48,7 +50,8 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
 
     const uploads: string[] = []
     for (const ref of task.references.slice(0, imageSlots.length)) {
-      const r = await deps.client.upload(ref)
+      const abs = isAbsolute(ref) ? ref : join(projectPath, ref)
+      const r = await deps.client.upload(abs)
       if (!r.ok) return { ok: false, code: r.error.code, message: r.error.message, retryable: r.error.retryable }
       uploads.push(r.data)
     }
@@ -62,10 +65,17 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       const name = uploads[i]
       if (name) nodeInfoList.push({ nodeId: s.nodeId, fieldName: s.fieldName, fieldValue: name })
     })
-    for (let i = 0; i < audioRefs.length; i++) {
+    const audioFiles: string[] = []
+    for (const ref of audioRefs) {
+      audioFiles.push(isAbsolute(ref) ? ref : join(projectPath, ref))
+    }
+    // 工作流音频槽多于实际样本时，用 2s 静音占位，避免 LoadAudio 空值导致整单失败
+    if (audioFiles.length < audioSlots.length && deps.silencePath) {
+      while (audioFiles.length < audioSlots.length) audioFiles.push(deps.silencePath)
+    }
+    for (let i = 0; i < audioFiles.length; i++) {
       const slot = audioSlots[i]!
-      const abs = isAbsolute(audioRefs[i]!) ? audioRefs[i]! : join(projectPath, audioRefs[i]!)
-      const up = await deps.client.upload(abs)
+      const up = await deps.client.upload(audioFiles[i]!)
       if (!up.ok) return { ok: false, code: up.error.code, message: up.error.message, retryable: up.error.retryable }
       nodeInfoList.push({ nodeId: slot.nodeId, fieldName: slot.fieldName, fieldValue: up.data })
     }
@@ -78,7 +88,6 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     const fileUrl = done.data.fileUrl
     if (!fileUrl) return { ok: false, code: 'PROVIDER_ERROR', message: 'RunningHub 未返回文件地址' }
 
-    const startedAt = Date.now()
     const bytes = await (deps.download ?? defaultDownload)(fileUrl)
     const sha = createHash('sha256').update(bytes).digest('hex')
     const segDir = join(projectPath, '生成', `段${String(task.segmentNo).padStart(2, '0')}`)

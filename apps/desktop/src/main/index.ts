@@ -241,7 +241,7 @@ if (!gotLock) {
         model: process.env['DC_IMAGE_MODEL'] ?? 'agnes-image-2.1-flash'
       })
     }
-    registerWorkflowChannels(createWorkflowService({ getDb: (p) => projectService.getDb(p) }))
+    registerWorkflowChannels(createWorkflowService({ getDb: (p) => projectService.getDb(p) }), () => getRunningHub())
     const getRunningHub = (): ReturnType<typeof createRunningHubClient> => {
       const key = secretService.get('runninghub')
       if (!key) throw appError('auth', 'AUTH', '未配置 RunningHub Key：请到设置页填写')
@@ -279,12 +279,23 @@ if (!gotLock) {
     })
     registerPreflightChannels(createPreflightService({ getDb: (p) => projectService.getDb(p) }), auditService)
     const generationService = createGenerationService({ getDb: (p) => projectService.getDb(p) })
+    const assetService = createAssetService({ getDb: (p) => projectService.getDb(p) })
     const batchService = createBatchService({
       getDb: (p) => projectService.getDb(p),
       generation: generationService,
       audioRefs: (projectPath, segmentNo) => {
         try {
           return audioAssignService.allocateSegment({ projectPath, segmentNo }).clips.map((c) => c.path)
+        } catch {
+          return []
+        }
+      },
+      references: (projectPath, segmentNo) => {
+        try {
+          return assetService
+            .manifest({ projectPath, segmentNo })
+            .refs.filter((r) => r.exists)
+            .map((r) => r.path)
         } catch {
           return []
         }
@@ -322,6 +333,9 @@ if (!gotLock) {
         createRunningHubExecutor(projectPath, {
           getDb: (p) => projectService.getDb(p),
           client: getRunningHub(),
+          silencePath: [join(process.resourcesPath, 'templates', 'silence-2s.wav'), join(app.getAppPath(), '..', '..', 'templates', 'silence-2s.wav')].find(
+            (c) => existsSync(c)
+          ),
           onUsage: (info) => {
             usageService.record({
               projectPath: info.projectPath,
@@ -337,7 +351,7 @@ if (!gotLock) {
     registerBatchChannels(batchService)
     registerCostChannels(createCostService({ getDb: (p) => projectService.getDb(p) }))
     registerAssetChannels(
-      createAssetService({ getDb: (p) => projectService.getDb(p) }),
+      assetService,
       createImageService({
         getDb: (p) => projectService.getDb(p),
         onUsage: (info) => {

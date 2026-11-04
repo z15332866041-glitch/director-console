@@ -13,6 +13,7 @@ export interface GenerationTask {
   profileId: string | null
   file: string | null
   errorCode: string | null
+  errorMessage?: string | null
   request: Record<string, unknown> | null
 }
 
@@ -41,6 +42,7 @@ export interface GenerationService {
     profileId?: string
     prompt: string
     audioRefs?: string[]
+    references?: string[]
   }): GenerationTask
   list(input: { projectPath: string }): GenerationTask[]
   cancel(input: { projectPath: string; id: string }): void
@@ -68,6 +70,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       provider: String(row['provider']),
       profileId: (row['workflow_profile_id'] as string | null) ?? null,
       file: (row['file'] as string | null) ?? null,
+      errorMessage: (row['error_message'] as string | null) ?? null,
       errorCode: (row['error_code'] as string | null) ?? null,
       request: row['request'] ? (JSON.parse(String(row['request'])) as Record<string, unknown>) : null
     }
@@ -83,7 +86,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
   }
 
   return {
-    enqueue({ projectPath, segmentNo, profileId, prompt, audioRefs }) {
+    enqueue({ projectPath, segmentNo, profileId, prompt, audioRefs, references }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
@@ -93,7 +96,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
         v: number | null
       }
       const version = (max.v ?? 0) + 1
-      const request: Record<string, unknown> = { prompt, references: [] }
+      const request: Record<string, unknown> = { prompt, references: references ?? [] }
       const requestedAudio = audioRefs?.length ?? 0
       if (profileId) {
         const p = db.prepare('SELECT capability FROM workflow_profile WHERE id = ?').get(profileId) as
@@ -219,7 +222,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       const pick = (): GenerationTask[] => query(db, "WHERE g.state = 'queued'").slice(0, Math.max(1, concurrency))
       const claim = db.prepare("UPDATE generation SET state = 'running' WHERE id = ?")
       const done = db.prepare("UPDATE generation SET state = 'done', file = ?, cost = ?, elapsed_ms = ? WHERE id = ?")
-      const fail = db.prepare("UPDATE generation SET state = 'failed', error_code = ? WHERE id = ?")
+      const fail = db.prepare("UPDATE generation SET state = 'failed', error_code = ?, error_message = ? WHERE id = ?")
 
       while (true) {
         const batch = pick()
@@ -254,7 +257,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
             done.run(result.file, result.cost ? JSON.stringify(result.cost) : null, result.elapsedMs ?? null, task.id)
           } else {
             failed++
-            fail.run(result.code, task.id)
+            fail.run(result.code, result.message, task.id)
           }
         }
       }
