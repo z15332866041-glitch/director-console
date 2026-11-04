@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { commitAll } from './workspaceService'
@@ -23,6 +24,7 @@ export interface WorkflowService {
     graphJson: string
   }): WorkflowProfile
   updateMapping(input: { projectPath: string; id: string; slots: WorkflowSlot[] }): WorkflowProfile
+  importPath(input: { projectPath: string; name: string; workflowId: string; filePath: string }): WorkflowProfile
 }
 
 export function createWorkflowService(deps: { getDb: (path: string) => DatabaseSync | null }): WorkflowService {
@@ -73,6 +75,16 @@ export function createWorkflowService(deps: { getDb: (path: string) => DatabaseS
       )
       commitAll(projectPath, `[⑥工作流] 导入: ${name}（文本 ${summary.text}/图 ${summary.image}/音 ${summary.audio}）`)
       return { id, name: name.trim(), provider: 'runninghub', workflowId: workflowId.trim(), slots, summary }
+    },
+
+    importPath({ projectPath, name, workflowId, filePath }) {
+      let graphJson: string
+      try {
+        graphJson = readFileSync(filePath, 'utf-8')
+      } catch (e) {
+        throw appError('validate', 'VALIDATION', `读不到工作流文件：${e instanceof Error ? e.message : String(e)}`)
+      }
+      return this.importProfile({ projectPath, name, workflowId, graphJson })
     },
 
     updateMapping({ projectPath, id, slots }) {

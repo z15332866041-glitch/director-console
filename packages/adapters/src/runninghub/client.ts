@@ -27,6 +27,7 @@ export interface RunningHubClient {
   createTask(input: { workflowId: string; nodeInfoList: NodeInfo[] }): Promise<Result<string>>
   queryTask(taskId: string): Promise<Result<RunningHubTask>>
   waitFor(taskId: string, opts?: { intervalMs?: number; timeoutMs?: number }): Promise<Result<RunningHubTask>>
+  getWorkflowJson?(workflowId: string): Promise<Result<string>>
 }
 
 interface ApiEnvelope<T> {
@@ -84,6 +85,17 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ taskId })
       })
+    },
+
+    async getWorkflowJson(workflowId) {
+      const r = await call<{ prompt?: string }>('/api/openapi/getJsonApiFormat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ apiKey: opts.apiKey, workflowId })
+      })
+      if (!r.ok) return r
+      if (!r.data?.prompt) return err(appError('run', 'PROVIDER_ERROR', 'RunningHub 返回的工作流 JSON 为空'))
+      return ok(r.data.prompt)
     },
 
     async waitFor(taskId, waitOpts) {

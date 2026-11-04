@@ -15,6 +15,16 @@ const slot = z.object({
 export function registerWorkflowChannels(svc: WorkflowService): void {
   register(IPC.workflow.list, project, ({ projectPath }) => svc.list({ projectPath }))
   register(
+    IPC.workflow.importPath,
+    z.object({
+      projectPath: z.string().min(1),
+      name: z.string().min(1),
+      workflowId: z.string().min(1),
+      filePath: z.string().min(1)
+    }),
+    (input) => svc.importPath(input)
+  )
+  register(
     IPC.workflow.import,
     project.extend({ name: z.string().min(1), workflowId: z.string().min(1), graphJson: z.string().min(2) }),
     (input) => svc.importProfile(input)

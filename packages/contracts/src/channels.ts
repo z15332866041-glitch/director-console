@@ -46,6 +46,7 @@ export const IPC = {
   workflow: {
     list: 'dc:workflow:list',
     import: 'dc:workflow:import',
+    importPath: 'dc:workflow:importPath',
     update: 'dc:workflow:update'
   },
   engine: {
@@ -90,6 +91,9 @@ export const IPC = {
   report: {
     generate: 'dc:report:generate',
     get: 'dc:report:get'
+  },
+  diagnostics: {
+    run: 'dc:diagnostics:run'
   },
   usage: {
     list: 'dc:usage:list',

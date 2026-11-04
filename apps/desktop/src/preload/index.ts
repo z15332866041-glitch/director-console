@@ -125,6 +125,8 @@ const api = {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.workflow.list, input),
     import: (input: { projectPath: string; name: string; workflowId: string; graphJson: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.workflow.import, input),
+    importPath: (input: { projectPath: string; name: string; workflowId: string; filePath: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.workflow.importPath, input),
     update: (input: { projectPath: string; id: string; slots: unknown[] }): Promise<DcResult<unknown>> =>
       invoke(IPC.workflow.update, input)
   },

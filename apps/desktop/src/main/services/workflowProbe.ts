@@ -21,13 +21,59 @@ function mediaOf(classType: string, fieldName: string, value: string): WorkflowS
   return 'other'
 }
 
-export function probeWorkflowSlots(graphJson: string): WorkflowSlot[] {
-  let graph: Record<string, GraphNode>
-  try {
-    graph = JSON.parse(graphJson) as Record<string, GraphNode>
-  } catch {
-    throw new Error('不是合法的 ComfyUI API JSON')
+interface UiInput {
+  name?: string
+  type?: string
+}
+
+interface UiNode {
+  id?: number | string
+  type?: string
+  title?: string
+  inputs?: UiInput[]
+  widgets_values?: unknown
+}
+
+function probeUiFormat(nodes: UiNode[]): WorkflowSlot[] {
+  const hasAggregatedImages = nodes.some((n) => (n.inputs ?? []).some((i) => /^ref_images\./.test(i.name ?? '')))
+  const slots: WorkflowSlot[] = []
+  for (const node of nodes) {
+    const classType = String(node.type ?? '')
+    if (/MarkdownNote|Note$/i.test(classType)) continue
+    if (hasAggregatedImages && /loadimage/i.test(classType)) continue
+    const widgets = node.widgets_values
+    const firstString = Array.isArray(widgets) ? widgets.find((w) => typeof w === 'string') : undefined
+    for (const input of node.inputs ?? []) {
+      const name = input.name ?? ''
+      const type = (input.type ?? '').toUpperCase()
+      let mediaType: WorkflowSlot['mediaType'] = 'other'
+      if (type === 'AUDIO' || /audio/i.test(name)) mediaType = 'audio'
+      else if (type === 'IMAGE' || /image/i.test(name)) mediaType = 'image'
+      else if (type === 'STRING' && /prompt|text/i.test(name)) mediaType = 'text'
+      if (mediaType === 'other') continue
+      slots.push({
+        nodeId: String(node.id ?? ''),
+        classType,
+        fieldName: name,
+        mediaType,
+        ...(mediaType === 'text' && typeof firstString === 'string' ? { currentValue: firstString } : {})
+      })
+    }
   }
+  return slots
+}
+
+export function probeWorkflowSlots(graphJson: string): WorkflowSlot[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(graphJson)
+  } catch {
+    throw new Error('不是合法的 ComfyUI JSON')
+  }
+  if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { nodes?: unknown }).nodes)) {
+    return probeUiFormat((parsed as { nodes: UiNode[] }).nodes)
+  }
+  const graph = parsed as Record<string, GraphNode>
   const slots: WorkflowSlot[] = []
   for (const [nodeId, node] of Object.entries(graph)) {
     const classType = node.class_type ?? ''

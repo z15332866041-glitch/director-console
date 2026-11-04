@@ -18,6 +18,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [name, setName] = useState('')
   const [workflowId, setWorkflowId] = useState('')
   const [graphJson, setGraphJson] = useState('')
+  const [graphFile, setGraphFile] = useState('')
   const [busy, setBusy] = useState(false)
   const [tasks, setTasks] = useState<
     { id: string; segmentNo: number; version: number; state: string; errorCode: string | null; file: string | null }[]
@@ -216,6 +217,23 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     void load()
   }, [project?.path])
 
+  const addFromFile = async (): Promise<void> => {
+    if (!project) return
+    setBusy(true)
+    const r = await window.dc.workflow.importPath({
+      projectPath: project.path,
+      name: name.trim() || 'H3 工作流',
+      workflowId: workflowId.trim(),
+      filePath: graphFile.trim()
+    })
+    setBusy(false)
+    if (r.ok) {
+      toast.ok(`已导入：文本 ${r.data.summary.text} / 图 ${r.data.summary.image} / 音 ${r.data.summary.audio}`)
+      setGraphFile('')
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const add = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
@@ -262,6 +280,17 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         value={graphJson}
         onChange={(e) => setGraphJson(e.target.value)}
       />
+      <div className="row">
+        <Input
+          placeholder="或填工作流 JSON 文件绝对路径（支持 ComfyUI UI/API 两种格式）"
+          value={graphFile}
+          onChange={(e) => setGraphFile(e.target.value)}
+          style={{ minWidth: 360 }}
+        />
+        <Button type="button" variant="ghost" onClick={() => void addFromFile()} disabled={busy || !graphFile.trim()}>
+          从文件导入
+        </Button>
+      </div>
       <div className="row">
         <Button type="button" onClick={() => void add()} disabled={busy || !graphJson.trim()}>
           导入档案

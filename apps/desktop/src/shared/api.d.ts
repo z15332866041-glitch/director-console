@@ -247,6 +247,7 @@ export interface DcApi {
         }[]
       >
     >
+    importPath(input: { projectPath: string; name: string; workflowId: string; filePath: string }): Promise<DcResultOrError<unknown>>
     import(input: { projectPath: string; name: string; workflowId: string; graphJson: string }): Promise<
       DcResultOrError<{ id: string; name: string; summary: { text: number; image: number; audio: number } }>
     >
