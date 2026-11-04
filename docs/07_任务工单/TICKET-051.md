@@ -27,7 +27,8 @@
 - [x] 槽不足：截断并记录降级原因
 - [x] 批量自动带分配结果
 - [x] 2 个执行器测试 + 入队阻断测试；check/build/smoke 通过
-- [!] 真实 H3 工作流（workflowId + JSON）未提供，未做真机联调
+- [x] 真机验证：9 图 + prompt 提交成功（任务 2117811707312295937，237s / 174 coins / mp4）
+- [!] 音频注入被拒：`ref_audios.ref_audio_0` 不是可写字段（803 NODE_INFO_MISMATCH），需在工作流里加 LoadAudio 节点并连线
 
 ## 4. 实现记录
 
