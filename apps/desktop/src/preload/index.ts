@@ -153,7 +153,11 @@ const api = {
     deleteKey: (input: { provider: string }): Promise<DcResult<void>> =>
       invoke(IPC.settings.deleteKey, input),
     testKey: (input: { provider: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.settings.testKey, input)
+      invoke(IPC.settings.testKey, input),
+    getLlm: (): Promise<DcResult<unknown>> => invoke(IPC.settings.getLlm),
+    setLlm: (input: { provider?: string; baseUrl?: string; model?: string; headers?: Record<string, string> }): Promise<DcResult<unknown>> =>
+      invoke(IPC.settings.setLlm, input),
+    llmPresets: (): Promise<DcResult<unknown>> => invoke(IPC.settings.llmPresets)
   }
 }
 

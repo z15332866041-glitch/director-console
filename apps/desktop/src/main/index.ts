@@ -8,6 +8,7 @@ import { registerProjectChannels } from './ipc/project'
 import { createProjectService } from './services/projectService'
 import { createSecretService } from './services/secretService'
 import { registerSettingsChannels } from './ipc/settings'
+import { createLlmConfigService } from './services/llmConfigService'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
 import { createReconcileService } from './services/reconcileService'
@@ -108,18 +109,23 @@ if (!gotLock) {
         decrypt: (cipher) => safeStorage.decryptString(Buffer.from(cipher, 'base64'))
       }
     })
-    registerSettingsChannels(secretService)
+    const llmConfigService = createLlmConfigService({
+      filePath: join(app.getPath('userData'), 'llm-config.json'),
+      crypto: {
+        available: () => safeStorage.isEncryptionAvailable(),
+        encrypt: (plain) => safeStorage.encryptString(plain).toString('base64'),
+        decrypt: (cipher) => safeStorage.decryptString(Buffer.from(cipher, 'base64'))
+      }
+    })
+    registerSettingsChannels(secretService, llmConfigService)
 
     const getLlm = (): ReturnType<typeof createOpenAiLlm> => {
-      const key = secretService.get('openai')
+      const cfg = llmConfigService.get()
+      const key = secretService.get(cfg.provider)
       if (!key) {
-        throw appError('auth', 'AUTH', '未配置 OpenAI Key：请到设置页填写后再抽取')
+        throw appError('auth', 'AUTH', `未配置 ${cfg.provider} Key：请到设置页填写后再抽取`)
       }
-      return createOpenAiLlm({
-        baseUrl: process.env['DC_LLM_BASE_URL'] ?? 'https://api.openai.com/v1',
-        model: process.env['DC_LLM_MODEL'] ?? 'gpt-4o-mini',
-        apiKey: key
-      })
+      return createOpenAiLlm({ baseUrl: cfg.baseUrl, model: cfg.model, apiKey: key, headers: cfg.headers })
     }
     registerScriptChannels(
       createScriptService({ getDb: (p) => projectService.getDb(p) }),

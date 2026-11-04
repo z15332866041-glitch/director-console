@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { IPC, ProviderIdSchema } from '@dc/contracts'
+import { LLM_PRESETS } from '@dc/adapters'
 import { register } from './register'
 import type { SecretService } from '../services/secretService'
+import type { LlmConfigService } from '../services/llmConfigService'
 
 const setSchema = z.object({
   provider: ProviderIdSchema,
@@ -9,9 +11,21 @@ const setSchema = z.object({
 })
 const providerSchema = z.object({ provider: ProviderIdSchema })
 
-export function registerSettingsChannels(svc: SecretService): void {
+export function registerSettingsChannels(svc: SecretService, llmConfig?: LlmConfigService): void {
   register(IPC.settings.listKeys, z.undefined(), () => svc.list())
   register(IPC.settings.setKey, setSchema, (input) => svc.set(input.provider, input.key))
   register(IPC.settings.deleteKey, providerSchema, (input) => svc.remove(input.provider))
   register(IPC.settings.testKey, providerSchema, (input) => svc.test(input.provider))
+  register(IPC.settings.getLlm, z.undefined(), () => llmConfig!.get())
+  register(IPC.settings.llmPresets, z.undefined(), () => LLM_PRESETS)
+  register(
+    IPC.settings.setLlm,
+    z.object({
+      provider: ProviderIdSchema.optional(),
+      baseUrl: z.string().min(1).optional(),
+      model: z.string().min(1).optional(),
+      headers: z.record(z.string(), z.string()).optional()
+    }),
+    (input) => llmConfig!.set(input)
+  )
 }

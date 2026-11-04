@@ -26,6 +26,22 @@ describe('openai llm', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('sends extra headers', async () => {
+    let headers: Record<string, string> = {}
+    const llm = createOpenAiLlm({
+      ...base,
+      headers: { 'x-opencode-go': 'v1', 'http-referer': 'director-console' },
+      fetchImpl: (async (_u: string, init?: RequestInit) => {
+        headers = (init?.headers ?? {}) as Record<string, string>
+        return jsonResponse({ choices: [{ message: { content: 'ok' } }] })
+      }) as unknown as typeof fetch
+    })
+    const r = await llm.complete({ messages: [] })
+    expect(r.ok).toBe(true)
+    expect(headers['x-opencode-go']).toBe('v1')
+    expect(headers['http-referer']).toBe('director-console')
+  })
+
   it('maps 401 to AUTH', async () => {
     const llm = createOpenAiLlm({ ...base, fetchImpl: (async () => jsonResponse({}, 401)) as unknown as typeof fetch })
     const r = await llm.complete({ messages: [] })

@@ -100,7 +100,10 @@ export const IPC = {
     listKeys: 'dc:settings:listKeys',
     setKey: 'dc:settings:setKey',
     deleteKey: 'dc:settings:deleteKey',
-    testKey: 'dc:settings:testKey'
+    testKey: 'dc:settings:testKey',
+    getLlm: 'dc:settings:getLlm',
+    setLlm: 'dc:settings:setLlm',
+    llmPresets: 'dc:settings:llmPresets'
   },
   event: {
     progress: 'dc:event:progress',

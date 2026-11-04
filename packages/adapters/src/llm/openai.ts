@@ -6,6 +6,7 @@ export interface OpenAiLlmOptions {
   baseUrl: string
   model: string
   apiKey: string
+  headers?: Record<string, string>
   timeoutMs?: number
   retries?: number
   retryDelayMs?: number
@@ -53,7 +54,8 @@ export function createOpenAiLlm(
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          authorization: `Bearer ${opts.apiKey}`
+          authorization: `Bearer ${opts.apiKey}`,
+          ...(opts.headers ?? {})
         },
         body: JSON.stringify({
           model: opts.model,

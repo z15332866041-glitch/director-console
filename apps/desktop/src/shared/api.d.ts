@@ -246,6 +246,23 @@ export interface DcApi {
     setKey(input: { provider: ProviderId; key: string }): Promise<DcResultOrError<SecretInfo>>
     deleteKey(input: { provider: ProviderId }): Promise<DcResultOrError<void>>
     testKey(input: { provider: ProviderId }): Promise<DcResultOrError<KeyTestResult>>
+    getLlm(): Promise<DcResultOrError<{ provider: ProviderId; baseUrl: string; model: string; headers: Record<string, string> }>>
+    llmPresets(): Promise<
+      DcResultOrError<
+        {
+          id: string
+          label: string
+          provider: ProviderId
+          baseUrl: string
+          models: string[]
+          notes?: string
+          headers?: Record<string, string>
+        }[]
+      >
+    >
+    setLlm(input: { provider?: ProviderId; baseUrl?: string; model?: string; headers?: Record<string, string> }): Promise<
+      DcResultOrError<{ provider: ProviderId; baseUrl: string; model: string; headers: Record<string, string> }>
+    >
   }
 }
 
