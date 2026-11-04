@@ -29,6 +29,10 @@ export interface DcApi {
     submit(input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): Promise<DcResultOrError<unknown>>
     batchPass(input: { projectPath: string }): Promise<DcResultOrError<{ passed: number; skipped: number }>>
   }
+  report: {
+    generate(input: { projectPath: string }): Promise<DcResultOrError<{ mdFile: string; manifestFile: string; counts: Record<string, number> }>>
+    get(input: { projectPath: string }): Promise<DcResultOrError<{ md: string | null; manifest: unknown }>>
+  }
   usage: {
     list(input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<
       DcResultOrError<

@@ -10,15 +10,12 @@ import { AssetsPage } from './app/AssetsPage'
 import { GeneratePage } from './app/GeneratePage'
 import { ApprovalPage } from './app/ApprovalPage'
 import { UsagePage } from './app/UsagePage'
+import { ReportPage } from './app/ReportPage'
 import { parseHash, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
 import Settings from './Settings'
 import { ConfirmHost, ToastHost } from './ui/feedback'
 import { PlaceholderPage } from './app/pages'
-
-const PLACEHOLDERS: Partial<Record<RouteKey, { hint: string }>> = {
-  report: { hint: '质检报告与导出在 044–046 接入。' }
-}
 
 export default function App(): React.JSX.Element {
   const [route, setRoute] = useState<RouteKey>(() => parseHash(window.location.hash))
@@ -66,10 +63,12 @@ export default function App(): React.JSX.Element {
       <ApprovalPage project={project} />
     ) : route === 'usage' ? (
       <UsagePage project={project} />
+    ) : route === 'report' ? (
+      <ReportPage project={project} />
     ) : route === 'settings' ? (
       <Settings project={project} />
     ) : (
-      <PlaceholderPage title={ROUTE_LABELS[route]} hint={PLACEHOLDERS[route]?.hint ?? '该模块尚未接入。'} />
+      <PlaceholderPage title={ROUTE_LABELS[route]} hint="该模块尚未接入。" />
     )
 
   return (

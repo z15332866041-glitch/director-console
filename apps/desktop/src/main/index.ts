@@ -12,6 +12,8 @@ import { registerSettingsChannels } from './ipc/settings'
 import { createLlmConfigService } from './services/llmConfigService'
 import { createUsageService } from './services/usageService'
 import { registerUsageChannels } from './ipc/usage'
+import { registerReportChannels } from './ipc/report'
+import { createReportService } from './services/reportService'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
 import { createReconcileService } from './services/reconcileService'
@@ -114,6 +116,7 @@ if (!gotLock) {
     })
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
     registerUsageChannels(usageService)
+    registerReportChannels(createReportService({ getDb: (p) => projectService.getDb(p) }))
     let activeProjectPath = ''
     const llmConfigService = createLlmConfigService({
       filePath: join(app.getPath('userData'), 'llm-config.json'),

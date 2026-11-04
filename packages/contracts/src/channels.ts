@@ -84,6 +84,10 @@ export const IPC = {
     list: 'dc:approval:list',
     batchPass: 'dc:approval:batchPass'
   },
+  report: {
+    generate: 'dc:report:generate',
+    get: 'dc:report:get'
+  },
   usage: {
     list: 'dc:usage:list',
     summary: 'dc:usage:summary'

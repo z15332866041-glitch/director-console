@@ -40,6 +40,10 @@ const api = {
       invoke(IPC.approval.submit, input),
     batchPass: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.approval.batchPass, input)
   },
+  report: {
+    generate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.generate, input),
+    get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.get, input)
+  },
   usage: {
     list: (input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.usage.list, input),

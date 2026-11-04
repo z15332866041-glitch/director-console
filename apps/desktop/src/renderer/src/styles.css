@@ -571,3 +571,15 @@ body {
 .diff-same {
   color: var(--muted);
 }
+
+.report-pre {
+  margin-top: 12px;
+  white-space: pre-wrap;
+  background: #0f1317;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  max-height: 560px;
+  overflow: auto;
+  font: 12.5px/1.6 'Consolas', 'Microsoft YaHei', monospace;
+}
