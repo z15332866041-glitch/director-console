@@ -20,7 +20,11 @@ export function createAsrService(opts: {
     opts.run ??
     ((python, args) =>
       new Promise((resolve) => {
-        execFile(python, args, { timeout: 10 * 60_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+        execFile(
+          python,
+          args,
+          { timeout: 10 * 60_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } },
+          (err, stdout, stderr) => {
           resolve({ code: err ? 1 : 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
         })
       }))

@@ -12,6 +12,10 @@ import sys
 
 
 def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True)
     ap.add_argument("--model", required=True)
