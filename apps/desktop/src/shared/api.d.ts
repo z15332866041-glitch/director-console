@@ -38,6 +38,32 @@ export interface DcApi {
     generate(input: { projectPath: string }): Promise<DcResultOrError<{ mdFile: string; manifestFile: string; counts: Record<string, number> }>>
     get(input: { projectPath: string }): Promise<DcResultOrError<{ md: string | null; manifest: unknown }>>
   }
+  voice: {
+    list(input: { projectPath: string }): Promise<
+      DcResultOrError<{
+        characters: string[]
+        samples: {
+          id: string
+          character: string
+          samplePath: string | null
+          durationSec: number | null
+          isLead: boolean
+          priority: number
+          notes: string | null
+        }[]
+      }>
+    >
+    add(input: {
+      projectPath: string
+      character: string
+      sourcePath: string
+      durationSec: number
+      isLead?: boolean
+      notes?: string
+    }): Promise<DcResultOrError<{ id: string; character: string; durationSec: number | null; isLead: boolean }>>
+    update(input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResultOrError<unknown>>
+    remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<{ removed: boolean }>>
+  }
   usage: {
     list(input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<
       DcResultOrError<

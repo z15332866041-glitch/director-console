@@ -15,7 +15,7 @@
 | 工作流文档 | 已建立（00–08 + 48 张工单排期 + Sprint 0 工单展开） |
 | 代码 | M4：038–044 完成（sidecar/质检/审批/批量），下一张 045 |
 | 决策 | 技术栈 Electron + React + TS + Python sidecar；图片 Agnes + OpenAI；视频 RunningHub(H3) + 字节 Seedance；语料 `D:\工作\短剧素材\智启泽州\素材` |
-| 当前工单 | `docs/07_任务工单/TICKET-049.md`（角色音色样本） |
+| 当前工单 | `docs/07_任务工单/TICKET-050.md`（参考音频分配器） |
 
 ## 启动（Windows 必须注意盘符）
 

@@ -47,6 +47,20 @@ const api = {
     generate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.generate, input),
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.get, input)
   },
+  voice: {
+    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.list, input),
+    add: (input: {
+      projectPath: string
+      character: string
+      sourcePath: string
+      durationSec: number
+      isLead?: boolean
+      notes?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.voice.add, input),
+    update: (input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.voice.update, input),
+    remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.remove, input)
+  },
   usage: {
     list: (input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.usage.list, input),

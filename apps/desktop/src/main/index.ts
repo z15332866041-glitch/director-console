@@ -12,6 +12,8 @@ import { registerSettingsChannels } from './ipc/settings'
 import { createLlmConfigService } from './services/llmConfigService'
 import { createUsageService } from './services/usageService'
 import { registerUsageChannels } from './ipc/usage'
+import { registerVoiceChannels } from './ipc/voice'
+import { createVoiceService } from './services/voiceService'
 import { registerReportChannels } from './ipc/report'
 import { registerExportChannels } from './ipc/export'
 import { createExportService } from './services/exportService'
@@ -117,6 +119,7 @@ if (!gotLock) {
       }
     })
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
+    registerVoiceChannels(createVoiceService({ getDb: (p) => projectService.getDb(p) }))
     registerUsageChannels(usageService)
     registerReportChannels(createReportService({ getDb: (p) => projectService.getDb(p) }))
     registerExportChannels(createExportService({ getDb: (p) => projectService.getDb(p) }))

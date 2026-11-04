@@ -9,6 +9,7 @@ export const ROUTES = [
   'approval',
   'report',
   'usage',
+  'voice',
   'settings'
 ] as const
 
@@ -34,5 +35,6 @@ export const ROUTE_LABELS: Record<RouteKey, string> = {
   approval: '审批',
   report: '报告',
   usage: '用量',
+  voice: '音色',
   settings: '设置'
 }

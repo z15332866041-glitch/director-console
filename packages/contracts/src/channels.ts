@@ -105,7 +105,10 @@ export const IPC = {
   },
   voice: {
     list: 'dc:voice:list',
-    upsert: 'dc:voice:upsert'
+    upsert: 'dc:voice:upsert',
+    add: 'dc:voice:add',
+    update: 'dc:voice:update',
+    remove: 'dc:voice:remove'
   },
   settings: {
     listKeys: 'dc:settings:listKeys',

@@ -1,0 +1,28 @@
+import { z } from 'zod'
+import { IPC } from '@dc/contracts'
+import { register } from './register'
+import type { VoiceService } from '../services/voiceService'
+
+const project = z.object({ projectPath: z.string().min(1) })
+
+export function registerVoiceChannels(svc: VoiceService): void {
+  register(IPC.voice.list, project, ({ projectPath }) => svc.list({ projectPath }))
+  register(
+    IPC.voice.add,
+    project.extend({
+      character: z.string().min(1),
+      sourcePath: z.string().min(1),
+      durationSec: z.number().min(2).max(15),
+      isLead: z.boolean().optional(),
+      priority: z.number().int().optional(),
+      notes: z.string().optional()
+    }),
+    (input) => svc.add(input)
+  )
+  register(
+    IPC.voice.update,
+    project.extend({ id: z.string().min(1), isLead: z.boolean().optional(), priority: z.number().int().optional(), notes: z.string().optional() }),
+    (input) => svc.update(input)
+  )
+  register(IPC.voice.remove, project.extend({ id: z.string().min(1) }), (input) => svc.remove(input))
+}
