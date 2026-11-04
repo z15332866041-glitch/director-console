@@ -15,10 +15,14 @@ describe('probeWorkflowSlots', () => {
           id: 33,
           type: 'MiniMaxH3ReferenceToVideo',
           inputs: [
-            { name: 'ref_images.ref_image_0', type: 'IMAGE' },
-            { name: 'ref_audios.ref_audio_0', type: 'AUDIO' },
-            { name: 'ref_audios.ref_audio_1', type: 'AUDIO' },
-            { name: 'prompt', type: 'STRING' }
+            { name: 'ref_images.ref_image_0', type: 'IMAGE', link: null },
+            { name: 'ref_audios.ref_audio_0', type: 'AUDIO', link: null },
+            { name: 'ref_audios.ref_audio_1', type: 'AUDIO', link: null },
+            { name: 'ref_video_audios.ref_video_audio_0', type: 'AUDIO', link: null },
+            { name: 'audio_vae', type: 'VAE', link: 15 },
+            { name: 'shift_audio', type: 'FLOAT', link: null },
+            { name: 'latent_image', type: 'LATENT', link: 25 },
+            { name: 'prompt', type: 'STRING', link: null }
           ],
           widgets_values: ['hello', 1280, 736, 124]
         }

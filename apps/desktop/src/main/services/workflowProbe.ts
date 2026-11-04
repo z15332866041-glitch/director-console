@@ -24,6 +24,7 @@ function mediaOf(classType: string, fieldName: string, value: string): WorkflowS
 interface UiInput {
   name?: string
   type?: string
+  link?: number | null
 }
 
 interface UiNode {
@@ -35,21 +36,22 @@ interface UiNode {
 }
 
 function probeUiFormat(nodes: UiNode[]): WorkflowSlot[] {
-  const hasAggregatedImages = nodes.some((n) => (n.inputs ?? []).some((i) => /^ref_images\./.test(i.name ?? '')))
   const slots: WorkflowSlot[] = []
   for (const node of nodes) {
     const classType = String(node.type ?? '')
     if (/MarkdownNote|Note$/i.test(classType)) continue
-    if (hasAggregatedImages && /loadimage/i.test(classType)) continue
     const widgets = node.widgets_values
     const firstString = Array.isArray(widgets) ? widgets.find((w) => typeof w === 'string') : undefined
     for (const input of node.inputs ?? []) {
       const name = input.name ?? ''
       const type = (input.type ?? '').toUpperCase()
+      if (input.link !== null && input.link !== undefined) continue
       let mediaType: WorkflowSlot['mediaType'] = 'other'
-      if (type === 'AUDIO' || /audio/i.test(name)) mediaType = 'audio'
-      else if (type === 'IMAGE' || /image/i.test(name)) mediaType = 'image'
-      else if (type === 'STRING' && /prompt|text/i.test(name)) mediaType = 'text'
+      if (type === 'AUDIO' && /^ref_audios\./.test(name)) mediaType = 'audio'
+      else if (type === 'AUDIO' && /loadaudio/i.test(classType) && name === 'audio') mediaType = 'audio'
+      else if (type === 'IMAGE' && /^ref_images\./.test(name)) mediaType = 'image'
+      else if (type === 'IMAGE' && /loadimage/i.test(classType) && name === 'image') mediaType = 'image'
+      else if (type === 'STRING' && (name === 'prompt' || name === 'text')) mediaType = 'text'
       if (mediaType === 'other') continue
       slots.push({
         nodeId: String(node.id ?? ''),
@@ -60,7 +62,8 @@ function probeUiFormat(nodes: UiNode[]): WorkflowSlot[] {
       })
     }
   }
-  return slots
+  const openRefImages = slots.filter((s) => s.mediaType === 'image' && /^ref_images\./.test(s.fieldName)).length
+  return openRefImages > 0 ? slots.filter((s) => !/^LoadImage$/i.test(s.classType)) : slots
 }
 
 export function probeWorkflowSlots(graphJson: string): WorkflowSlot[] {
