@@ -120,10 +120,8 @@ if (!gotLock) {
       }
     })
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
-    registerVoiceChannels(
-      createVoiceService({ getDb: (p) => projectService.getDb(p) }),
-      createAudioAssignService({ getDb: (p) => projectService.getDb(p) })
-    )
+    const audioAssignService = createAudioAssignService({ getDb: (p) => projectService.getDb(p) })
+    registerVoiceChannels(createVoiceService({ getDb: (p) => projectService.getDb(p) }), audioAssignService)
     registerUsageChannels(usageService)
     registerReportChannels(createReportService({ getDb: (p) => projectService.getDb(p) }))
     registerExportChannels(createExportService({ getDb: (p) => projectService.getDb(p) }))
@@ -228,7 +226,17 @@ if (!gotLock) {
     })
     registerPreflightChannels(createPreflightService({ getDb: (p) => projectService.getDb(p) }), auditService)
     const generationService = createGenerationService({ getDb: (p) => projectService.getDb(p) })
-    const batchService = createBatchService({ getDb: (p) => projectService.getDb(p), generation: generationService })
+    const batchService = createBatchService({
+      getDb: (p) => projectService.getDb(p),
+      generation: generationService,
+      audioRefs: (projectPath, segmentNo) => {
+        try {
+          return audioAssignService.allocateSegment({ projectPath, segmentNo }).clips.map((c) => c.path)
+        } catch {
+          return []
+        }
+      }
+    })
     recoveryHandler = (projectPath) => {
       activeProjectPath = projectPath
       const interrupted = generationService.recover({ projectPath })

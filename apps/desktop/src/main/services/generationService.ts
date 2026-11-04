@@ -28,13 +28,20 @@ export type GenerationExecutor = (task: {
   version: number
   prompt: string
   references: string[]
+  audioRefs?: string[]
 }) => Promise<
   | { ok: true; file: string; cost?: GenerationCost; elapsedMs?: number }
   | { ok: false; code: string; message: string; retryable?: boolean }
 >
 
 export interface GenerationService {
-  enqueue(input: { projectPath: string; segmentNo: number; profileId?: string; prompt: string }): GenerationTask
+  enqueue(input: {
+    projectPath: string
+    segmentNo: number
+    profileId?: string
+    prompt: string
+    audioRefs?: string[]
+  }): GenerationTask
   list(input: { projectPath: string }): GenerationTask[]
   cancel(input: { projectPath: string; id: string }): void
   retry(input: { projectPath: string; id: string }): void
@@ -76,7 +83,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
   }
 
   return {
-    enqueue({ projectPath, segmentNo, profileId, prompt }) {
+    enqueue({ projectPath, segmentNo, profileId, prompt, audioRefs }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
@@ -87,17 +94,26 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       }
       const version = (max.v ?? 0) + 1
       const request: Record<string, unknown> = { prompt, references: [] }
+      const requestedAudio = audioRefs?.length ?? 0
       if (profileId) {
         const p = db.prepare('SELECT capability FROM workflow_profile WHERE id = ?').get(profileId) as
           | { capability: string | null }
           | undefined
         if (!p) throw appError('validate', 'NOT_FOUND', '找不到工作流档案')
         const cap = p.capability ? (JSON.parse(p.capability) as { audioSlots?: number }) : {}
-        request['audio'] = {
-          requested: 0,
-          effective: 0,
-          degradedReason: (cap.audioSlots ?? 0) === 0 ? 'no_audio_slot' : null
+        const slots = cap.audioSlots ?? 0
+        if (requestedAudio > 0 && slots === 0) {
+          throw appError('validate', 'VALIDATION', '工作流档案没有音频槽位，无法注入参考音频；请换带音频节点的工作流')
         }
+        const effective = Math.min(requestedAudio, slots)
+        request['audio'] = {
+          requested: requestedAudio,
+          effective,
+          clips: (audioRefs ?? []).slice(0, effective),
+          degradedReason: requestedAudio > 0 && slots === 0 ? 'no_audio_slot' : effective < requestedAudio ? 'not_enough_audio_slots' : null
+        }
+      } else if (requestedAudio > 0) {
+        request['audio'] = { requested: requestedAudio, effective: 0, clips: [], degradedReason: 'no_workflow_profile' }
       }
       const id = randomUUID()
       db.prepare(
@@ -210,7 +226,8 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
             segmentNo: task.segmentNo,
             version: task.version,
             prompt: String(req['prompt'] ?? ''),
-            references: (req['references'] as string[] | undefined) ?? []
+            references: (req['references'] as string[] | undefined) ?? [],
+            audioRefs: ((req['audio'] as { clips?: string[] } | undefined)?.clips ?? [])
           })
           let attempt = 1
           while (!result.ok && result.retryable && attempt < attempts) {

@@ -35,6 +35,7 @@ export interface BatchService {
 export function createBatchService(deps: {
   getDb: (path: string) => DatabaseSync | null
   generation: GenerationService
+  audioRefs?: (projectPath: string, segmentNo: number) => string[]
 }): BatchService {
   function parse(row: Record<string, unknown>): BatchInfo {
     const range = row['range'] ? (JSON.parse(String(row['range'])) as BatchRange) : { from: 0, to: 0, taskIds: [] }
@@ -78,11 +79,13 @@ export function createBatchService(deps: {
           .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
           .get(seg.id) as { text: string } | undefined
         if (!rev?.text) throw appError('validate', 'VALIDATION', `第 ${seg.no} 段没有提示词，先渲染`)
+        const audio = deps.audioRefs?.(projectPath, seg.no) ?? []
         const task = deps.generation.enqueue({
           projectPath,
           segmentNo: seg.no,
           prompt: rev.text,
-          ...(profileId ? { profileId } : {})
+          ...(profileId ? { profileId } : {}),
+          ...(audio.length ? { audioRefs: audio } : {})
         })
         taskIds.push(task.id)
       }

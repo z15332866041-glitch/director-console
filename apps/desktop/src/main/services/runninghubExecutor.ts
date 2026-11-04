@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { NodeInfo, RunningHubClient } from '@dc/adapters'
 import type { GenerationExecutor } from './generationService'
@@ -36,7 +36,15 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     const slots = profile.mapping ? (JSON.parse(profile.mapping) as SlotRow[]) : []
     const textSlots = slots.filter((s) => s.mediaType === 'text')
     const imageSlots = slots.filter((s) => s.mediaType === 'image')
+    const audioSlots = slots.filter((s) => s.mediaType === 'audio')
     if (textSlots.length === 0) return { ok: false, code: 'VALIDATION', message: '档案没有文本槽位' }
+    const audioRefs = task.audioRefs ?? []
+    if (audioRefs.length > 0 && audioSlots.length === 0) {
+      return { ok: false, code: 'VALIDATION', message: '档案没有音频槽位，无法注入参考音频；请换带音频节点的工作流或关闭音色' }
+    }
+    if (audioRefs.length > audioSlots.length) {
+      return { ok: false, code: 'VALIDATION', message: `音频槽位不足：需要 ${audioRefs.length}，档案只有 ${audioSlots.length}` }
+    }
 
     const uploads: string[] = []
     for (const ref of task.references.slice(0, imageSlots.length)) {
@@ -54,6 +62,13 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       const name = uploads[i]
       if (name) nodeInfoList.push({ nodeId: s.nodeId, fieldName: s.fieldName, fieldValue: name })
     })
+    for (let i = 0; i < audioRefs.length; i++) {
+      const slot = audioSlots[i]!
+      const abs = isAbsolute(audioRefs[i]!) ? audioRefs[i]! : join(projectPath, audioRefs[i]!)
+      const up = await deps.client.upload(abs)
+      if (!up.ok) return { ok: false, code: up.error.code, message: up.error.message, retryable: up.error.retryable }
+      nodeInfoList.push({ nodeId: slot.nodeId, fieldName: slot.fieldName, fieldValue: up.data })
+    }
 
     const created = await deps.client.createTask({ workflowId: profile.workflow_id, nodeInfoList })
     if (!created.ok) return { ok: false, code: created.error.code, message: created.error.message, retryable: created.error.retryable }

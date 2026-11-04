@@ -28,6 +28,85 @@ function setup() {
   return { projects, project, profile, gen, task }
 }
 
+describe('runninghub executor audio', () => {
+  const audioGraph = JSON.stringify({
+    3: { class_type: 'CLIPTextEncode', inputs: { text: 'a' } },
+    7: { class_type: 'LoadAudio', inputs: { audio: 'x.wav' } }
+  })
+
+  function audioSetup(withAudioSlot: boolean) {
+    const root = mkdtempSync(join(tmpdir(), 'dc-rha-'))
+    const projects = createProjectService({ recentFile: join(root, 'recent.json') })
+    const project = projects.create({ name: '剧', path: join(root, 'proj') }).project
+    const db = projects.getDb(project.path)!
+    const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+    db.prepare(
+      "INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, content_sec, status, current_version) VALUES ('s1', ?, 1, 15, 362, 15.08, 14.08, 'pending', 0)"
+    ).run(pid)
+    const wf = createWorkflowService({ getDb: (p) => projects.getDb(p) })
+    const profile = wf.importProfile({
+      projectPath: project.path,
+      name: 'wf',
+      workflowId: 'w1',
+      graphJson: withAudioSlot ? audioGraph : graph
+    })
+    const gen = createGenerationService({ getDb: (p) => projects.getDb(p) })
+    const task = gen.enqueue({
+      projectPath: project.path,
+      segmentNo: 1,
+      prompt: 'p',
+      profileId: profile.id,
+      ...(withAudioSlot ? { audioRefs: ['资产/音色/a-10s.wav'] } : { audioRefs: ['资产/音色/a-10s.wav'] })
+    })
+    return { projects, project, profile, gen, task }
+  }
+
+  it('injects audio into audio slot', async () => {
+    const { projects, project, gen } = audioSetup(true)
+    let nodeInfo: { nodeId: string; fieldName: string; fieldValue: string }[] = []
+    const client = {
+      upload: async () => ({ ok: true as const, data: 'api/a.wav' }),
+      createTask: async (input: { nodeInfoList: typeof nodeInfo }) => {
+        nodeInfo = input.nodeInfoList
+        return { ok: true as const, data: 't1' }
+      },
+      queryTask: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const } }),
+      waitFor: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const, fileUrl: 'http://x/a.mp4' } })
+    }
+    const exec = createRunningHubExecutor(project.path, {
+      getDb: (p) => projects.getDb(p),
+      client,
+      download: async () => Buffer.from([1])
+    })
+    const r = await gen.runQueue({ projectPath: project.path, executor: exec })
+    expect(r.failed).toBe(0)
+    expect(nodeInfo.some((n) => n.nodeId === '7' && n.fieldValue === 'api/a.wav')).toBe(true)
+    projects.close({ path: project.path })
+  })
+
+  it('blocks enqueue when profile has no audio slot', () => {
+    const { projects, project, profile, gen } = audioSetup(true)
+    const wfNoAudio = createWorkflowService({ getDb: (p) => projects.getDb(p) })
+    const plain = wfNoAudio.importProfile({
+      projectPath: project.path,
+      name: 'plain',
+      workflowId: 'w2',
+      graphJson: graph
+    })
+    expect(() =>
+      gen.enqueue({
+        projectPath: project.path,
+        segmentNo: 1,
+        prompt: 'p',
+        profileId: plain.id,
+        audioRefs: ['资产/音色/a-10s.wav']
+      })
+    ).toThrowError(/音频槽位/)
+    expect(profile.id).toBeTruthy()
+    projects.close({ path: project.path })
+  })
+})
+
 describe('runninghub executor', () => {
   it('uploads refs, submits, downloads into assets', async () => {
     const { projects, project, gen, task } = setup()
