@@ -39,3 +39,17 @@ describe('matchDialogue', () => {
     expect(r.extra).toHaveLength(1)
   })
 })
+
+describe('normalizeChinese 真实语料数字形态', () => {
+  const pairs: [string, string][] = [
+    ['五年前我们三个人', '5年前我们3个人'],
+    ['二〇二一年七月', '2021年7月'],
+    ['两千一百平的场子', '2100平的场子'],
+    ['第十三家了', '第13家了'],
+    ['二十多家企业', '20多家企业'],
+    ['十年了', '10年了']
+  ]
+  it.each(pairs)('%s == %s', (cn, ar) => {
+    expect(normalizeChinese(cn)).toBe(normalizeChinese(ar))
+  })
+})
