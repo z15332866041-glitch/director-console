@@ -47,7 +47,7 @@ export interface DcApi {
   agent: {
     chat(input: { projectPath: string; message: string }): Promise<DcResultOrError<{ reply: string; proposal: { tool: string; args: Record<string, unknown>; reason: string } | null; plan: { tool: string; args: Record<string, unknown>; reason: string }[] | null }>>
     execute(input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResultOrError<{ summary: string }>>
-    runPlan(input: { projectPath: string; steps: { tool: string; args: Record<string, unknown>; reason?: string }[] }): Promise<DcResultOrError<{ results: { tool: string; ok: boolean; summary: string }[] }>>
+    runPlan(input: { projectPath: string; steps: { tool: string; args: Record<string, unknown>; reason?: string }[]; runId?: string }): Promise<DcResultOrError<{ runId: string; results: { index: number; total: number; tool: string; reason: string; ok: boolean; state: 'done' | 'failed' | 'skipped'; summary: string }[]; stopped: boolean; completed: boolean; summary: string }>>
     paidAuth(input: { projectPath: string }): Promise<DcResultOrError<{ mode: 'none' | 'once' | 'times' | 'always'; remaining: number }>>
     grantPaid(input: { projectPath: string; mode: 'once' | 'times' | 'always'; times?: number }): Promise<DcResultOrError<{ mode: 'none' | 'once' | 'times' | 'always'; remaining: number }>>
     history(input: { projectPath: string }): Promise<DcResultOrError<{ role: 'user' | 'assistant'; content: string; at: string }[]>>
