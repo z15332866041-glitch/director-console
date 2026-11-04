@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { decodeText, isSceneHeading, parseScenes, parseScript } from './scriptParser'
 
@@ -41,11 +43,6 @@ describe('script parser', () => {
     expect(r.structured.stats.chars).toBeGreaterThan(0)
   })
 })
-
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { parseScript } from './scriptParser'
 
 describe('parseScript format consistency', () => {
   const dir = join(__dirname, '__fixtures__')
