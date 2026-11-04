@@ -20,7 +20,7 @@ export function HomePage({ version }: { version: string }): React.JSX.Element {
         <dt>工单进度</dt>
         <dd>53 / 53 已开工（001–053）</dd>
         <dt>验收</dt>
-        <dd>13 通过 / 8 部分 / 0 未通过</dd>
+        <dd>16 通过 / 5 部分 / 0 未通过</dd>
         <dt>真实链路</dt>
         <dd>LLM、生图、视频、音频参考、ASR 均已真机跑通</dd>
       </dl>
