@@ -22,3 +22,7 @@ tests/corpus/
 .userdata/
 
 resources-models/
+
+# 本机 Electron 数据（含加密密钥）
+.userdata*/
+
