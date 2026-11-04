@@ -108,7 +108,7 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
         // 失败详情在 outputs 接口里（即使 code 非 0 也带 failedReason），直接读原始 body
         let fr: { exception_type?: string; exception_message?: string; traceback?: string } | undefined
         try {
-          const raw = await fetch(`${baseUrl}/task/openapi/outputs`, {
+          const raw = await fetch(`${base}/task/openapi/outputs`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ apiKey: opts.apiKey, taskId })
