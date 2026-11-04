@@ -1,12 +1,28 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Project, ShotDraft } from '@dc/contracts'
 import { Button, Input } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { confirmDialog, toast } from '../ui/feedback'
 import { VirtualList } from '../ui/Table'
+import { Drawer, Pager } from '../ui/wallUi'
+import { pageSlice } from '../ui/wall'
+import { Frame, trackStyle } from '../ui/visual'
+import { firstExistingRef, useSegmentRefs } from '../ui/segmentRefs'
+import {
+  bubbleFits,
+  colorVar,
+  round4,
+  rulerTicks,
+  segmentSeconds,
+  shotSizeLabel,
+  speakerTone,
+  statusLabel,
+  statusTone,
+  trackLayout
+} from './visualTimeline'
+import type { SegmentLike, ShotLike } from './visualTimeline'
 
 interface Row {
-  id: string
   segmentNo: number
   no: number
   durSec: number
@@ -18,6 +34,13 @@ interface Row {
   sound: string | null
 }
 
+interface GenTaskLike {
+  segmentNo: number
+  version: number
+  state: string
+  file: string | null
+}
+
 interface Result {
   segments: number
   shots: number
@@ -25,9 +48,39 @@ interface Result {
   notes: string[]
 }
 
+const PAGE_SIZES = [8, 12, 20]
+
+const STATUS_TAG: Record<string, string> = {
+  ok: 'tag-ok',
+  wait: 'tag-warn',
+  run: 'tag-run',
+  idle: 'tag',
+  bad: 'tag-danger'
+}
+
+/** 抽屉/表格改一个镜头时，只把改到的字段同步给 rows / segments，时间线才能实时变。 */
+function shotPatch(p: Partial<ShotDraft>): Partial<ShotLike> {
+  const out: Partial<ShotLike> = {}
+  if (p.size !== undefined) out.size = p.size
+  if (p.camera !== undefined) out.camera = p.camera
+  if (p.visual !== undefined) out.visual = p.visual
+  if (p.line !== undefined) out.line = p.line
+  if (p.speaker !== undefined) out.speaker = p.speaker
+  if (p.sound !== undefined) out.sound = p.sound
+  if (p.durSec !== undefined) out.durSec = p.durSec
+  return out
+}
+
 export function StoryboardPage({ project }: { project: Project | null }): React.JSX.Element {
+  const [segments, setSegments] = useState<SegmentLike[]>([])
   const [rows, setRows] = useState<Row[]>([])
   const [draft, setDraft] = useState<ShotDraft[]>([])
+  const [genFiles, setGenFiles] = useState<Record<number, string>>({})
+  const [charOrder, setCharOrder] = useState<Record<string, number>>({})
+  const [view, setView] = useState<'timeline' | 'table'>('timeline')
+  const [page, setPage] = useState(1)
+  const [size, setSize] = useState(12)
+  const [editIdx, setEditIdx] = useState<number | null>(null)
   const [result, setResult] = useState<Result | null>(null)
   const [from, setFrom] = useState('1')
   const [to, setTo] = useState('1')
@@ -37,12 +90,40 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
   const [locked, setLocked] = useState(false)
   const [version, setVersion] = useState(0)
 
+  const projectPath = project?.path ?? ''
+  const visibleSegments = useMemo(() => pageSlice(segments, page, size), [segments, page, size])
+  const refNos = useMemo(
+    () => visibleSegments.filter((s) => !genFiles[s.no]).map((s) => s.no),
+    [visibleSegments, genFiles]
+  )
+  const refsByNo = useSegmentRefs(projectPath, refNos)
+
   const load = async (): Promise<void> => {
-    if (!project) return
-    const r = await window.dc.storyboard.get({ projectPath: project.path })
-    if (!r.ok) return
-    const segs = (r.data as { segments: { no: number; status: string; version: number; shots: Row[] }[] }).segments
-    const flat = segs.flatMap((s) => s.shots)
+    if (!projectPath) return
+    const [sb, gen, sc] = await Promise.all([
+      window.dc.storyboard.get({ projectPath }),
+      window.dc.generation.list({ projectPath }),
+      window.dc.script.get({ projectPath })
+    ])
+    if (!sb.ok) {
+      toast.error(`${sb.error.code}: ${sb.error.message}`)
+      return
+    }
+    const segs = sb.data.segments as unknown as SegmentLike[]
+    const flat: Row[] = segs.flatMap((s) =>
+      s.shots.map((sh) => ({
+        segmentNo: s.no,
+        no: sh.no,
+        durSec: sh.durSec,
+        size: sh.size ?? null,
+        camera: sh.camera ?? null,
+        visual: sh.visual,
+        line: sh.line ?? null,
+        speaker: sh.speaker ?? null,
+        sound: sh.sound ?? null
+      }))
+    )
+    setSegments(segs)
     setLocked(segs.length > 0 && segs.every((s) => s.status === 'locked'))
     setVersion(segs.reduce((a, s) => Math.max(a, s.version), 0))
     setRows(flat)
@@ -58,11 +139,39 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
         durSec: s.durSec
       }))
     )
+    if (gen.ok) {
+      const files: Record<number, string> = {}
+      const latest: Record<number, number> = {}
+      for (const t of gen.data as unknown as GenTaskLike[]) {
+        if (t.state !== 'done' || !t.file) continue
+        if ((latest[t.segmentNo] ?? -1) > t.version) continue
+        latest[t.segmentNo] = t.version
+        files[t.segmentNo] = t.file
+      }
+      setGenFiles(files)
+    } else {
+      setGenFiles({})
+    }
+    // 说话人颜色跟剧本页角色顺序对齐，同一角色跨页面同色
+    if (sc.ok && sc.data) {
+      const doc = sc.data as {
+        structured?: { extraction?: { characters?: { name: string; aliases?: string[] }[] } } | null
+      }
+      const map: Record<string, number> = {}
+      ;(doc.structured?.extraction?.characters ?? []).forEach((c, i) => {
+        map[c.name] = i
+        for (const a of c.aliases ?? []) map[a] = i
+      })
+      setCharOrder(map)
+    } else {
+      setCharOrder({})
+    }
+    setEditIdx((cur) => (cur !== null && cur < flat.length ? cur : null))
   }
 
   useEffect(() => {
     void load()
-  }, [project?.path])
+  }, [projectPath])
 
   const run = async (mode: 'all' | 'batch'): Promise<void> => {
     if (!project) return
@@ -87,6 +196,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
     setBusy(false)
     if (r.ok) {
       toast.ok(`已保存：${r.data.segments} 段 / ${r.data.shots} 镜（自动重排）`)
+      setEditIdx(null)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -120,7 +230,53 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
     const next = draft.slice()
     next[i] = { ...next[i]!, ...p }
     setDraft(next)
+    const meta = rows[i]
+    if (!meta) return
+    const delta = shotPatch(p)
+    setRows(rows.map((r, j) => (j === i ? ({ ...r, ...delta } as Row) : r)))
+    setSegments(
+      segments.map((s) =>
+        s.no === meta.segmentNo
+          ? { ...s, shots: s.shots.map((sh) => (sh.no === meta.no ? { ...sh, ...delta } : sh)) }
+          : s
+      )
+    )
   }
+
+  const removeShot = (i: number): void => {
+    const next = draft.slice()
+    next.splice(i, 1)
+    setDraft(next)
+    const meta = rows[i]
+    const nextRows = rows.slice()
+    nextRows.splice(i, 1)
+    setRows(nextRows)
+    if (meta) {
+      setSegments(
+        segments.map((s) =>
+          s.no === meta.segmentNo ? { ...s, shots: s.shots.filter((sh) => sh.no !== meta.no) } : s
+        )
+      )
+    }
+    setEditIdx(null)
+  }
+
+  const addShot = (): void => {
+    setDraft([...draft, { sceneIndex: 1, visual: '新镜头', size: '中景', durSec: 3 }])
+    setRows([...rows, { segmentNo: 0, no: 0, durSec: 3, size: '中景', camera: null, visual: '新镜头', line: null, speaker: null, sound: null }])
+    setView('table')
+    toast.info('新镜头已加到列表末尾；保存后按 15s 自动重排分段')
+  }
+
+  const openShot = (segNo: number, shotNo: number): void => {
+    const idx = rows.findIndex((r) => r.segmentNo === segNo && r.no === shotNo)
+    if (idx >= 0) setEditIdx(idx)
+  }
+
+  const totalShots = draft.length
+  const totalSec = segments.reduce((a, s) => a + (Number(s.timing?.actualSec) || 0), 0)
+  const editRow = editIdx !== null ? rows[editIdx] : undefined
+  const editDraft = editIdx !== null ? draft[editIdx] : undefined
 
   if (!project) {
     return (
@@ -133,20 +289,50 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
 
   return (
     <section className="panel">
-      <h2>分镜</h2>
-      <p className="subtitle">
-        整镜装段（15s 容器、内容窗 −1s）；改时长或增删镜头后保存会自动重排。表格支持 1000+ 行虚拟滚动。
-      </p>
+      <div className="vis-top">
+        <div>
+          <h2>分镜</h2>
+          <p className="subtitle">
+            整镜装段（15s 容器、内容窗 −1s）；时间线按镜头时长铺轨道，点镜头可编辑。改时长或增删镜头后保存会自动重排，表格支持 1000+ 行虚拟滚动。
+          </p>
+        </div>
+        <div className="vis-actions">
+          <div className="vis-switch" role="tablist" aria-label="分镜视图">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'timeline'}
+              className={view === 'timeline' ? 'on' : ''}
+              onClick={() => setView('timeline')}
+            >
+              时间线
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'table'}
+              className={view === 'table' ? 'on' : ''}
+              onClick={() => setView('table')}
+            >
+              表格
+            </button>
+          </div>
+        </div>
+      </div>
 
-      <div className="row">
+      <div className="vis-toolbar">
         <Button type="button" onClick={() => void run('all')} disabled={busy || locked}>
           生成全片
         </Button>
-        <Input value={from} onChange={(e) => setFrom(e.target.value)} style={{ maxWidth: 80 }} />
+        <Input value={from} onChange={(e) => setFrom(e.target.value)} style={{ maxWidth: 76 }} aria-label="起始场" />
         <span className="muted">到</span>
-        <Input value={to} onChange={(e) => setTo(e.target.value)} style={{ maxWidth: 80 }} />
+        <Input value={to} onChange={(e) => setTo(e.target.value)} style={{ maxWidth: 76 }} aria-label="结束场" />
         <Button type="button" variant="ghost" onClick={() => void run('batch')} disabled={busy || locked}>
           生成本批
+        </Button>
+        <span className="vis-sep" />
+        <Button type="button" variant="ghost" onClick={addShot} disabled={locked}>
+          ＋ 镜头
         </Button>
         <Button type="button" onClick={() => void save()} disabled={busy || draft.length === 0 || locked}>
           保存修改
@@ -157,7 +343,10 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
         <Button type="button" onClick={() => void lock()} disabled={busy || draft.length === 0 || locked}>
           {locked ? `已锁版 v${version}` : '锁版'}
         </Button>
-        <span className="muted">{draft.length} 镜</span>
+        <span className="muted" style={{ marginLeft: 'auto' }}>
+          {segments.length} 段 / {totalShots} 镜
+          {totalSec > 0 ? ` / 成片 ${totalSec.toFixed(1)}s` : ''}
+        </span>
       </div>
 
       {result?.notes.length ? (
@@ -190,8 +379,103 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
         </div>
       ) : null}
 
-      {draft.length === 0 ? (
-        <EmptyState title="还没有分镜" hint="先完成剧本结构化抽取，再点“生成全片”。" />
+      {segments.length === 0 ? (
+        <EmptyState title="还没有分镜" hint="先完成剧本结构化抽取，再点“生成全片”；也可以先在表格里手动加镜头。" />
+      ) : view === 'timeline' ? (
+        <>
+          <div className="vis-tl">
+            {visibleSegments.map((seg) => {
+              const total = segmentSeconds(seg)
+              const blocks = trackLayout(seg.shots, total)
+              const ref = firstExistingRef(refsByNo[seg.no])
+              return (
+                <article key={seg.no} className={seg.status === 'locked' ? 'vis-tl-seg locked' : 'vis-tl-seg'}>
+                  <div className="vis-tl-head">
+                    <strong>第 {seg.no} 段</strong>
+                    <span className={`tag ${STATUS_TAG[statusTone(seg.status)] ?? 'tag'}`}>{statusLabel(seg.status)}</span>
+                    <span className="muted">
+                      {seg.shots.length} 镜 · v{seg.version}
+                      {seg.timing?.contentSec ? ` · 内容窗 ${Number(seg.timing.contentSec).toFixed(2)}s` : ''}
+                    </span>
+                    <span className="spacer" />
+                    <span className="muted">{round4(total)}s 容器</span>
+                  </div>
+                  <div className="vis-ruler" aria-hidden="true">
+                    {rulerTicks(total).map((t) => (
+                      <span key={t} style={{ left: `${(t / total) * 100}%` }}>
+                        {round4(t)}s
+                      </span>
+                    ))}
+                  </div>
+                  <div className="vis-track">
+                    {blocks.length === 0 ? (
+                      <div className="vis-track-empty">本段还没有镜头 — 用「＋ 镜头」或先生成一批</div>
+                    ) : (
+                      blocks.map((b) => {
+                        const idx = rows.findIndex((r) => r.segmentNo === seg.no && r.no === b.no)
+                        const tone = b.speaker ? (charOrder[b.speaker] ?? speakerTone(b.speaker)) : 0
+                        const toneColor = b.speaker ? colorVar(tone) : 'var(--muted)'
+                        const label = `${seg.no}-${b.no}`
+                        return (
+                          <button
+                            key={b.no}
+                            type="button"
+                            className={editIdx !== null && editIdx === idx ? 'vis-shot sel' : 'vis-shot'}
+                            style={trackStyle(b.leftPct, b.widthPct)}
+                            onClick={() => openShot(seg.no, b.no)}
+                            title={`第 ${seg.no} 段 · 镜头 ${b.no} · ${shotSizeLabel(b.size)} · ${b.durSec}s${b.line ? ` · ${b.speaker ?? ''}：${b.line}` : ''}`}
+                          >
+                            <Frame
+                              file={genFiles[seg.no] ?? null}
+                              src={ref?.path ?? null}
+                              alt={label}
+                              placeholder={shotSizeLabel(b.size)}
+                            />
+                            <span className="vis-shot-meta">
+                              <span className="s">{shotSizeLabel(b.size)}</span>
+                              <span className="t">{b.durSec}s</span>
+                            </span>
+                            {b.line ? (
+                              bubbleFits(b.widthPct) ? (
+                                <span className="vis-bubble">
+                                  <i className="vis-dot" style={{ background: toneColor }} />
+                                  {b.speaker ? <b style={{ color: toneColor, fontWeight: 600 }}>{b.speaker}</b> : null}
+                                  <span className="bc">{b.line}</span>
+                                </span>
+                              ) : (
+                                <span className="vis-bubble narrow" title={`${b.speaker ?? ''}：${b.line}`}>
+                                  <i className="vis-dot" style={{ background: toneColor }} />
+                                </span>
+                              )
+                            ) : b.speaker ? (
+                              <span className="vis-shot-meta" title={b.speaker}>
+                                <i className="vis-dot" style={{ background: toneColor }} />
+                                <span className="s" style={{ color: toneColor, fontWeight: 500 }}>
+                                  {b.speaker}
+                                </span>
+                              </span>
+                            ) : null}
+                          </button>
+                        )
+                      })
+                    )}
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+          <Pager
+            page={page}
+            total={segments.length}
+            size={size}
+            sizes={PAGE_SIZES}
+            onPage={setPage}
+            onSize={(s) => {
+              setSize(s)
+              setPage(1)
+            }}
+          />
+        </>
       ) : (
         <div className="board">
           <div className="board-head">
@@ -222,29 +506,76 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
                   value={s.durSec}
                   onChange={(e) => patch(i, { durSec: Number(e.target.value) })}
                 />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => {
-                    const next = draft.slice()
-                    next.splice(i, 1)
-                    setDraft(next)
-                  }}
-                >
+                <Button type="button" variant="ghost" onClick={() => removeShot(i)} disabled={locked}>
                   删
                 </Button>
               </div>
             )}
           />
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => setDraft([...draft, { sceneIndex: 1, visual: '新镜头', durSec: 3 }])}
-          >
-            + 镜头
-          </Button>
         </div>
       )}
+
+      <Drawer
+        open={editIdx !== null && !!editDraft}
+        title={editRow ? `第 ${editRow.segmentNo} 段 · 镜头 ${editRow.no}` : '镜头'}
+        badge={editDraft ? <span className="tag">{editDraft.durSec}s</span> : undefined}
+        onClose={() => setEditIdx(null)}
+        footer={
+          editIdx !== null ? (
+            <>
+              <Button type="button" variant="danger" onClick={() => removeShot(editIdx)} disabled={locked}>
+                删除镜头
+              </Button>
+              <span style={{ flex: 1 }} />
+              <Button type="button" onClick={() => setEditIdx(null)}>
+                关闭
+              </Button>
+            </>
+          ) : null
+        }
+      >
+        {editDraft && editIdx !== null ? (
+          <>
+            <p className="inline-note">改动先落在草稿，点顶部「保存修改」统一落库并按 15s 自动重排。</p>
+            <div className="vis-field">
+              <label htmlFor="vis-size">景别</label>
+              <Input id="vis-size" value={editDraft.size ?? ''} onChange={(e) => patch(editIdx, { size: e.target.value })} />
+              <label htmlFor="vis-camera">机位</label>
+              <Input id="vis-camera" value={editDraft.camera ?? ''} onChange={(e) => patch(editIdx, { camera: e.target.value })} />
+              <label htmlFor="vis-dur">时长(s)</label>
+              <Input
+                id="vis-dur"
+                type="number"
+                step="0.1"
+                value={editDraft.durSec}
+                onChange={(e) => patch(editIdx, { durSec: Number(e.target.value) })}
+              />
+              <label htmlFor="vis-speaker">说话人</label>
+              <Input id="vis-speaker" value={editDraft.speaker ?? ''} onChange={(e) => patch(editIdx, { speaker: e.target.value })} />
+            </div>
+            <div className="section-title">画面</div>
+            <textarea
+              className="prompt-editor"
+              rows={4}
+              value={editDraft.visual}
+              onChange={(e) => patch(editIdx, { visual: e.target.value })}
+            />
+            <div className="section-title">台词</div>
+            <textarea
+              className="prompt-editor"
+              rows={3}
+              value={editDraft.line ?? ''}
+              onChange={(e) => patch(editIdx, { line: e.target.value })}
+              placeholder="无台词留空"
+            />
+            <div className="section-title">音效</div>
+            <Input value={editDraft.sound ?? ''} onChange={(e) => patch(editIdx, { sound: e.target.value })} />
+            {rows[editIdx]?.segmentNo ? (
+              <p className="inline-note">该镜头的成片首帧来自第 {rows[editIdx]!.segmentNo} 段的生成视频；没有成片时显示参考图或景别占位。</p>
+            ) : null}
+          </>
+        ) : null}
+      </Drawer>
     </section>
   )
 }

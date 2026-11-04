@@ -45,7 +45,7 @@ export default function App(): React.JSX.Element {
 
   const body =
     route === 'home' ? (
-      <HomePage version={version} />
+      <HomePage version={version} project={project} />
     ) : route === 'project' ? (
       <ProjectPage
         onOpened={(p) => {

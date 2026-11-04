@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
+import { BarChart, Donut, Stat } from '../ui/charts'
+import type { DonutPart } from '../ui/charts'
+import { formatAmount } from '../ui/charts'
 
 interface Entry {
   id: string
@@ -16,27 +19,51 @@ interface Entry {
   refId: string | null
 }
 
+interface Summary {
+  totals: { kind: string; count: number; promptTokens: number; completionTokens: number; cost: number }[]
+  byProvider: { provider: string; count: number; cost: number }[]
+}
+
+const KIND_LABEL: Record<string, string> = { llm: 'LLM', image: '生图', video: '视频' }
+
+const PROVIDER_COLORS = ['var(--accent)', 'var(--ok)', 'var(--wait-fg)', 'var(--danger)', 'var(--muted)']
+
 export function UsagePage({ project }: { project: Project | null }): React.JSX.Element {
+  const projectPath = project?.path ?? ''
   const [entries, setEntries] = useState<Entry[]>([])
   const [kind, setKind] = useState<'' | 'llm' | 'image' | 'video'>('')
-  const [summary, setSummary] = useState<{
-    totals: { kind: string; count: number; promptTokens: number; completionTokens: number; cost: number }[]
-    byProvider: { provider: string; count: number; cost: number }[]
-  } | null>(null)
+  const [summary, setSummary] = useState<Summary | null>(null)
 
   const load = async (): Promise<void> => {
-    if (!project) return
+    if (!projectPath) return
     const [l, s] = await Promise.all([
-      window.dc.usage.list({ projectPath: project.path, ...(kind ? { kind } : {}) }),
-      window.dc.usage.summary({ projectPath: project.path })
+      window.dc.usage.list({ projectPath, ...(kind ? { kind } : {}) }),
+      window.dc.usage.summary({ projectPath })
     ])
-    if (l.ok) setEntries(l.data)
+    if (l.ok) setEntries(l.data as unknown as Entry[])
     if (s.ok) setSummary(s.data)
   }
 
   useEffect(() => {
     void load()
-  }, [project?.path, kind])
+  }, [projectPath, kind])
+
+  const totals = summary?.totals ?? []
+  const byProvider = summary?.byProvider ?? []
+  const totalCount = useMemo(() => totals.reduce((s, t) => s + t.count, 0), [totals])
+  const totalCost = useMemo(() => totals.reduce((s, t) => s + t.cost, 0), [totals])
+  const totalTokens = useMemo(
+    () => totals.reduce((s, t) => s + t.promptTokens + t.completionTokens, 0),
+    [totals]
+  )
+  const useCost = byProvider.length > 0 && byProvider.every((p) => p.cost > 0)
+  const providerParts: DonutPart[] = byProvider.map((p, i) => ({
+    label: p.provider,
+    value: useCost ? p.cost : p.count,
+    color: PROVIDER_COLORS[i % PROVIDER_COLORS.length] ?? 'var(--muted)'
+  }))
+  const kindBars = totals.map((t) => t.count)
+  const kindLabels = totals.map((t) => KIND_LABEL[t.kind] ?? t.kind)
 
   if (!project) {
     return (
@@ -52,17 +79,34 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
       <h2>用量台账</h2>
       <p className="subtitle">LLM token、生图、视频调用的可追溯记录；数据来自本机 usage_log。</p>
 
-      <div className="extract-grid">
-        {(summary?.totals ?? []).map((t) => (
-          <div key={t.kind} className="panel-inner">
-            <h3>{t.kind}</h3>
-            <p>次数 {t.count}</p>
-            <p>
-              token {t.promptTokens} / {t.completionTokens}
-            </p>
-            <p>成本 {t.cost}</p>
+      <div className="stat-grid">
+        <Stat label="调用次数" value={totalCount} sub={`${totals.length} 种类型`} />
+        <Stat label="Token 合计" value={totalTokens} sub="输入 + 输出" />
+        <Stat label="成本合计" value={formatAmount(totalCost)} sub={totalCost > 0 ? '按日志金额累计' : '日志里没有金额记录'} />
+        <Stat label="供应商" value={byProvider.length} sub={byProvider.map((p) => p.provider).slice(0, 3).join(' / ') || '—'} />
+      </div>
+
+      <div className="charts">
+        <div className="chart-card">
+          <div className="chart-head">
+            <span className="t">按类型调用次数</span>
+            <span className="m">共 {totalCount} 次</span>
           </div>
-        ))}
+          <BarChart values={kindBars} labels={kindLabels} unit="次" height={150} ariaLabel="按类型调用次数柱状图" />
+        </div>
+        <div className="chart-card">
+          <div className="chart-head">
+            <span className="t">按供应商{useCost ? '成本' : '调用次数'}</span>
+            <span className="m">{useCost ? formatAmount(totalCost) : `${totalCount} 次`}</span>
+          </div>
+          <Donut
+            parts={providerParts}
+            center={useCost ? formatAmount(totalCost) : String(totalCount)}
+            sub={useCost ? '总成本' : '总次数'}
+            size={150}
+            ariaLabel="按供应商环形图"
+          />
+        </div>
       </div>
 
       <div className="row">
@@ -75,39 +119,42 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
         <Button type="button" variant="ghost" onClick={() => void load()}>
           刷新
         </Button>
+        <span className="muted small">表格随类型筛选刷新；上面的图始终按全量汇总。</span>
       </div>
 
       {entries.length === 0 ? (
         <EmptyState title="还没有用量记录" hint="跑一次结构化抽取或生成后，这里会有记录。" />
       ) : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>类型</th>
-              <th>供应商</th>
-              <th>模型</th>
-              <th>输入/输出 token</th>
-              <th>成本</th>
-            </tr>
-          </thead>
-          <tbody>
-            {entries.map((e) => (
-              <tr key={e.id}>
-                <td className="muted">{e.at.slice(0, 19).replace('T', ' ')}</td>
-                <td>{e.kind}</td>
-                <td>{e.provider ?? '—'}</td>
-                <td>{e.model ?? '—'}</td>
-                <td>
-                  {e.promptTokens} / {e.completionTokens}
-                </td>
-                <td>
-                  {e.costAmount} {e.costUnit ?? ''}
-                </td>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>类型</th>
+                <th>供应商</th>
+                <th>模型</th>
+                <th>输入/输出 token</th>
+                <th>成本</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {entries.map((e) => (
+                <tr key={e.id}>
+                  <td className="muted">{e.at.slice(0, 19).replace('T', ' ')}</td>
+                  <td>{KIND_LABEL[e.kind] ?? e.kind}</td>
+                  <td>{e.provider ?? '—'}</td>
+                  <td>{e.model ?? '—'}</td>
+                  <td>
+                    {e.promptTokens} / {e.completionTokens}
+                  </td>
+                  <td>
+                    {e.costAmount} {e.costUnit ?? ''}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )

@@ -1,26 +1,64 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
+import { Chips, Pager } from '../ui/wallUi'
 import { mediaUrl } from '../ui/media'
+import { baseName, formatBytes } from '../ui/format'
+import { pageSlice } from '../ui/wall'
 import { toast } from '../ui/feedback'
+import {
+  ASSET_FILTERS,
+  assetSummary,
+  buildAssetCards,
+  collectUsage,
+  filterAssets,
+  kindLabel,
+  refText,
+  withAsset,
+  withoutAsset
+} from './assetsWall'
+import type { AssetCard, AssetFilter, AssetLike, AssetUsage, SegmentRefs } from './assetsWall'
 
-interface Asset {
-  id: string
-  kind: string
-  name: string
-  status: string
-  images: { path: string; sha256: string; bytes: number }[]
+interface Gap {
+  segmentNo: number
+  reason: string
+}
+
+const PAGE_SIZES = [12, 24, 48]
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = []
+  let next = 0
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    for (;;) {
+      const i = next++
+      const item = items[i]
+      if (item === undefined) return
+      out[i] = await fn(item)
+    }
+  })
+  await Promise.all(workers)
+  return out
 }
 
 export function AssetsPage({ project }: { project: Project | null }): React.JSX.Element {
-  const [assets, setAssets] = useState<Asset[]>([])
-  const [gaps, setGaps] = useState<{ segmentNo: number; reason: string }[]>([])
+  const projectPath = project?.path ?? ''
+  const [assets, setAssets] = useState<AssetLike[]>([])
+  const [gaps, setGaps] = useState<Gap[]>([])
+  const [usage, setUsage] = useState<AssetUsage | null>(null)
+  const [usageNote, setUsageNote] = useState('')
+  const [filter, setFilter] = useState<AssetFilter>('all')
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const [size, setSize] = useState(24)
+  const [openId, setOpenId] = useState<string | null>(null)
+
   const [kind, setKind] = useState('character')
   const [name, setName] = useState('')
-  const [segmentNo, setSegmentNo] = useState('1')
-  const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [segmentNo, setSegmentNo] = useState('1')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [prompt, setPrompt] = useState('')
   const [genSegment, setGenSegment] = useState('1')
   const [lastGen, setLastGen] = useState<{ path: string; references: number } | null>(null)
@@ -28,27 +66,63 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
   const [issues, setIssues] = useState<{ level: string; code: string; message: string }[] | null>(null)
 
   const load = async (): Promise<void> => {
-    if (!project) return
+    if (!projectPath) return
     const [a, g] = await Promise.all([
-      window.dc.asset.list({ projectPath: project.path }),
-      window.dc.asset.gap({ projectPath: project.path })
+      window.dc.asset.list({ projectPath }),
+      window.dc.asset.gap({ projectPath })
     ])
-    if (a.ok) setAssets(a.data)
+    if (a.ok) setAssets(a.data as unknown as AssetLike[])
     if (g.ok) setGaps(g.data)
+  }
+
+  /** 段引用数：asset.list 不带 cast，只能按段拉 manifest 再汇总（只读、限并发）。 */
+  const loadUsage = async (): Promise<void> => {
+    if (!projectPath) return
+    setUsageNote('统计引用中…')
+    const sb = await window.dc.storyboard.get({ projectPath })
+    if (!sb.ok) {
+      setUsageNote('读不到分镜，引用数暂缺')
+      return
+    }
+    const nos = (sb.data.segments as { no: number }[]).map((s) => s.no)
+    if (nos.length === 0) {
+      setUsage({ byAsset: {}, bySegment: {} })
+      setUsageNote('还没有分段')
+      return
+    }
+    const refs = await mapLimit(nos, 6, async (no) => {
+      const r = await window.dc.asset.manifest({ projectPath, segmentNo: no })
+      const list = r.ok ? (r.data.refs as unknown as { assetId?: string; name: string; exists: boolean }[]) : []
+      return { segmentNo: no, refs: list } satisfies SegmentRefs
+    })
+    setUsage(collectUsage(refs))
+    setUsageNote(`已统计 ${nos.length} 段`)
   }
 
   useEffect(() => {
     void load()
-  }, [project?.path])
+  }, [projectPath])
+
+  useEffect(() => {
+    if (!projectPath) return
+    setUsage(null)
+    void loadUsage()
+  }, [projectPath])
+
+  const cards = useMemo(() => buildAssetCards(assets, usage ?? { byAsset: {}, bySegment: {} }), [assets, usage])
+  const filtered = useMemo(() => filterAssets(cards, filter, query), [cards, filter, query])
+  const stats = useMemo(() => assetSummary(cards), [cards])
+  const visible = pageSlice(filtered, page, size)
+  const openCard = cards.find((c) => c.asset.id === openId)
 
   const add = async (): Promise<void> => {
-    if (!project) return
+    if (!projectPath) return
     if (!name.trim()) {
       toast.warn('先填资产名')
       return
     }
     setBusy(true)
-    const r = await window.dc.asset.upsert({ projectPath: project.path, kind, name: name.trim() })
+    const r = await window.dc.asset.upsert({ projectPath, kind, name: name.trim() })
     setBusy(false)
     if (r.ok) {
       toast.ok('已添加资产')
@@ -57,29 +131,86 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const bindAsset = async (assetId: string, toSegment: number): Promise<void> => {
+    if (!projectPath) return
+    if (!usage) {
+      toast.warn('引用统计还在读，稍等一秒再绑定（否则会覆盖该段已有参考图）')
+      return
+    }
+    const existing = usage.bySegment[toSegment] ?? []
+    const next = withAsset(existing, assetId)
+    setBusy(true)
+    const r = await window.dc.asset.bind({ projectPath, segmentNo: toSegment, assetIds: next })
+    setBusy(false)
+    if (r.ok) {
+      toast.ok(`已绑定到第 ${toSegment} 段（本段参考 ${next.length} 张）`)
+      void load()
+      void loadUsage()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const unbindAsset = async (assetId: string, fromSegment: number): Promise<void> => {
+    if (!projectPath) return
+    if (!usage) {
+      toast.warn('引用统计还在读，稍等一秒再解绑')
+      return
+    }
+    const existing = usage.bySegment[fromSegment] ?? []
+    const next = withoutAsset(existing, assetId)
+    setBusy(true)
+    const r = await window.dc.asset.bind({ projectPath, segmentNo: fromSegment, assetIds: next })
+    setBusy(false)
+    if (r.ok) {
+      toast.ok(`已从第 ${fromSegment} 段解绑（本段还剩 ${next.length} 张）`)
+      void load()
+      void loadUsage()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const bindMany = async (): Promise<void> => {
+    if (!projectPath) return
+    const no = Number(segmentNo)
+    if (!Number.isFinite(no) || no <= 0) {
+      toast.warn('先填正确的段号')
+      return
+    }
+    if (!usage || selectedIds.length === 0) return
+    let ids = usage.bySegment[no] ?? []
+    for (const id of selectedIds) ids = withAsset(ids, id)
+    setBusy(true)
+    const r = await window.dc.asset.bind({ projectPath, segmentNo: no, assetIds: ids })
+    setBusy(false)
+    if (r.ok) {
+      toast.ok(`第 ${no} 段现在有 ${ids.length} 张参考图`)
+      setSelectedIds([])
+      void load()
+      void loadUsage()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const showManifest = async (): Promise<void> => {
-    if (!project) return
-    const r = await window.dc.asset.manifest({ projectPath: project.path, segmentNo: Number(segmentNo) })
+    if (!projectPath) return
+    const r = await window.dc.asset.manifest({ projectPath, segmentNo: Number(segmentNo) })
     if (r.ok) setManifest(r.data)
     else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const checkConsistency = async (): Promise<void> => {
-    if (!project) return
-    const r = await window.dc.asset.consistency({ projectPath: project.path })
+    if (!projectPath) return
+    const r = await window.dc.asset.consistency({ projectPath })
     if (r.ok) setIssues(r.data.issues)
     else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const generate = async (): Promise<void> => {
-    if (!project) return
+    if (!projectPath) return
     if (!prompt.trim()) {
       toast.warn('先填生图提示词')
       return
     }
     setBusy(true)
     const r = await window.dc.asset.generate({
-      projectPath: project.path,
+      projectPath,
       prompt: prompt.trim(),
       segmentNo: Number(genSegment) || undefined
     })
@@ -87,21 +218,6 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     if (r.ok) {
       setLastGen({ path: r.data.path, references: r.data.references })
       toast.ok(`已生成：${r.data.path}（参考 ${r.data.references}）`)
-      void load()
-    } else toast.error(`${r.error.code}: ${r.error.message}`)
-  }
-
-  const bind = async (): Promise<void> => {
-    if (!project) return
-    setBusy(true)
-    const r = await window.dc.asset.bind({
-      projectPath: project.path,
-      segmentNo: Number(segmentNo),
-      assetIds: selected
-    })
-    setBusy(false)
-    if (r.ok) {
-      toast.ok(`已绑定第 ${segmentNo} 段 ${selected.length} 个参考`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -116,142 +232,338 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
   }
 
   return (
-    <section className="panel">
-      <h2>资产</h2>
-      <p className="subtitle">角色/场景/道具参考图；绑定到段后按上传顺序成为 @图片1、@图片2…</p>
+    <>
+      <section className="panel">
+        <h2>资产</h2>
+        <p className="subtitle">角色/场景/道具参考图；绑定到段后按上传顺序成为 @图片1、@图片2… 点卡片看大图。</p>
 
-      <div className="row">
-        <Select value={kind} onChange={(e) => setKind(e.target.value)}>
-          <option value="character">角色</option>
-          <option value="scene">场景</option>
-          <option value="prop">道具</option>
-        </Select>
-        <Input placeholder="资产名（与剧本一致）" value={name} onChange={(e) => setName(e.target.value)} />
-        <Button type="button" onClick={() => void add()} disabled={busy}>
-          选图并添加
-        </Button>
-      </div>
-
-      {assets.length === 0 ? (
-        <EmptyState title="还没有资产" hint="先添加角色/场景参考图，再绑定到分镜段。" />
-      ) : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th>类型</th>
-              <th>名称</th>
-              <th>状态</th>
-              <th>图</th>
-            </tr>
-          </thead>
-          <tbody>
-            {assets.map((a) => (
-              <tr key={a.id}>
-                <td>{a.kind}</td>
-                <td>{a.name}</td>
-                <td>{a.status}</td>
-                <td>
-                  <div className="thumb-row">
-                    {(a.images ?? []).slice(0, 6).map((img) => (
-                      <img key={img.sha256} className="thumb" src={mediaUrl(img.path)} alt={a.name} title={img.path} />
-                    ))}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      <h3 className="subtitle">绑定参考图</h3>
-      <div className="row">
-        <Input value={segmentNo} onChange={(e) => setSegmentNo(e.target.value)} style={{ maxWidth: 90 }} />
-        <Select
-          multiple
-          value={selected}
-          onChange={(e) => setSelected(Array.from(e.target.selectedOptions).map((o) => o.value))}
-          style={{ minWidth: 260, minHeight: 80 }}
-        >
-          {assets.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}（{a.kind}）
-            </option>
-          ))}
-        </Select>
-        <Button type="button" onClick={() => void bind()} disabled={busy || selected.length === 0}>
-          绑定到段
-        </Button>
-        <Button type="button" variant="ghost" onClick={() => void showManifest()}>
-          查看参考清单
-        </Button>
-        <Button type="button" variant="ghost" onClick={() => void checkConsistency()}>
-          一致性检查
-        </Button>
-      </div>
-
-      {manifest ? (
-        <div className="panel-inner">
-          <h3>第 {segmentNo} 段参考清单</h3>
-          <ul>
-            {manifest.refs.map((r) => (
-              <li key={r.order} className={r.exists ? '' : 'issue-warn'}>
-                @图片{r.order} — {r.name} {r.exists ? '' : '（缺图）'}
-              </li>
-            ))}
-          </ul>
-          {manifest.warnings.map((w) => (
-            <p key={w} className="issue-warn">
-              {w}
-            </p>
-          ))}
+        <div className="wall-head">
+          <Chips
+            value={filter}
+            options={ASSET_FILTERS}
+            onChange={(v) => {
+              setFilter(v)
+              setPage(1)
+            }}
+          />
+          <Input
+            placeholder="搜资产名"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setPage(1)
+            }}
+            style={{ width: 160, flex: 'none', minWidth: 120 }}
+          />
+          <span className="wall-summary">
+            共 {stats.total} 个资产 · 未使用 {stats.unused} · 当前筛选 {filtered.length}
+            {usageNote ? ` · ${usageNote}` : ''}
+          </span>
         </div>
-      ) : null}
 
-      {issues ? (
-        <div className="panel-inner">
-          <h3>资产一致性</h3>
-          {issues.length === 0 ? (
-            <p className="muted">角色/场景都有对应资产。</p>
-          ) : (
-            <ul className="issue-list">
-              {issues.map((i, k) => (
-                <li key={k} className={`issue-${i.level}`}>
-                  [{i.level}] {i.message}
+        <div className="row row-tight">
+          <Select value={kind} onChange={(e) => setKind(e.target.value)}>
+            <option value="character">角色</option>
+            <option value="scene">场景</option>
+            <option value="prop">道具</option>
+            <option value="generated">生成图</option>
+          </Select>
+          <Input placeholder="资产名（与剧本一致）" value={name} onChange={(e) => setName(e.target.value)} style={{ maxWidth: 320 }} />
+          <Button type="button" onClick={() => void add()} disabled={busy}>
+            添加资产
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => void checkConsistency()}>
+            一致性检查
+          </Button>
+          <span className="muted small">同名重复添加会给该资产再追加一张图。</span>
+        </div>
+
+        {assets.length === 0 ? (
+          <EmptyState title="还没有资产" hint="先添加角色/场景参考图，再绑定到分镜段。" />
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            title="当前筛选下没有资产"
+            hint="换个分组，或清空搜索。"
+            action={
+              <Button
+                type="button"
+                onClick={() => {
+                  setFilter('all')
+                  setQuery('')
+                }}
+              >
+                清除筛选
+              </Button>
+            }
+          />
+        ) : (
+          <>
+            <div className="asset-grid">
+              {visible.map((card) => (
+                <AssetTile key={card.asset.id} card={card} onOpen={() => setOpenId(card.asset.id)} />
+              ))}
+            </div>
+            <Pager
+              page={page}
+              total={filtered.length}
+              size={size}
+              sizes={PAGE_SIZES}
+              onPage={setPage}
+              onSize={(s) => {
+                setSize(s)
+                setPage(1)
+              }}
+            />
+          </>
+        )}
+      </section>
+
+      <details className="panel details-panel">
+        <summary>参考清单 / 生成参考图 / 缺图段（{gaps.length}）</summary>
+        <h3 className="subtitle">按段批量绑定（保留旧操作）</h3>
+        <div className="row">
+          <Input value={segmentNo} onChange={(e) => setSegmentNo(e.target.value)} style={{ maxWidth: 90 }} aria-label="段号" />
+          <Select
+            multiple
+            value={selectedIds}
+            onChange={(e) => setSelectedIds(Array.from(e.target.selectedOptions).map((o) => o.value))}
+            style={{ minWidth: 260, minHeight: 80 }}
+            aria-label="选择资产"
+          >
+            {assets.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}（{kindLabel(a.kind)}）
+              </option>
+            ))}
+          </Select>
+          <Button type="button" onClick={() => void bindMany()} disabled={busy || selectedIds.length === 0}>
+            绑定 {selectedIds.length ? selectedIds.length : ''} 个到该段
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => void showManifest()}>
+            查看参考清单
+          </Button>
+        </div>
+        <h3 className="subtitle">生成参考图</h3>
+        <div className="row">
+          <Input value={genSegment} onChange={(e) => setGenSegment(e.target.value)} style={{ maxWidth: 90 }} aria-label="生图段号" />
+          <Input placeholder="生图提示词（含 @图片1 等）" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+          <Button type="button" onClick={() => void generate()} disabled={busy}>
+            生成参考图
+          </Button>
+        </div>
+        {manifest ? (
+          <div className="panel-inner">
+            <h3>第 {segmentNo} 段参考清单</h3>
+            {manifest.refs.length === 0 ? <p className="muted">本段还没有绑定参考图。</p> : null}
+            <ul>
+              {manifest.refs.map((ref) => (
+                <li key={ref.order} className={ref.exists ? '' : 'issue-warn'}>
+                  @图片{ref.order} — {ref.name} {ref.exists ? '' : '（缺图）'}
                 </li>
               ))}
             </ul>
+            {manifest.warnings.map((w) => (
+              <p key={w} className="issue-warn">
+                {w}
+              </p>
+            ))}
+          </div>
+        ) : null}
+        {lastGen ? (
+          <p className="muted">
+            最近生成：{lastGen.path}（参考 {lastGen.references} 张）
+          </p>
+        ) : null}
+        {issues ? (
+          <div className="panel-inner">
+            <h3>资产一致性</h3>
+            {issues.length === 0 ? (
+              <p className="muted">角色/场景都有对应资产。</p>
+            ) : (
+              <ul className="issue-list">
+                {issues.map((issue, i) => (
+                  <li key={i} className={`issue-${issue.level}`}>
+                    [{issue.level}] {issue.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+        {gaps.length ? (
+          <div className="panel-inner">
+            <h3>缺参考图的段（{gaps.length}）</h3>
+            <ul className="issue-list">
+              {gaps.map((gap) => (
+                <li key={gap.segmentNo} className="issue-warn">
+                  第 {gap.segmentNo} 段：{gap.reason}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className="muted">所有段都已绑定参考图。</p>
+        )}
+      </details>
+
+      {openCard ? (
+        <AssetLightbox
+          card={openCard}
+          usage={usage}
+          busy={busy}
+          onClose={() => setOpenId(null)}
+          onBind={(toSegment) => void bindAsset(openCard.asset.id, toSegment)}
+          onUnbind={(fromSegment) => void unbindAsset(openCard.asset.id, fromSegment)}
+        />
+      ) : null}
+    </>
+  )
+}
+
+function AssetTile({ card, onOpen }: { card: AssetCard; onOpen: () => void }): React.JSX.Element {
+  const first = card.asset.images[0]
+  return (
+    <div
+      className={card.used ? 'asset-card' : 'asset-card unused'}
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onOpen()
+      }}
+      title={first?.path ?? '还没有图片'}
+    >
+      <div className="asset-thumb">
+        {first ? (
+          <img src={mediaUrl(first.path)} alt={card.asset.name} loading="lazy" />
+        ) : (
+          <span className="asset-ph" aria-hidden="true">
+            {card.asset.name.slice(0, 1)}
+          </span>
+        )}
+        {card.imageCount > 1 ? <span className="count">{card.imageCount}</span> : null}
+        <span className={`kind-tag k-${card.asset.kind}`}>{kindLabel(card.asset.kind)}</span>
+      </div>
+      <div className="asset-body">
+        <div className="asset-name" title={card.asset.name}>
+          {card.asset.name}
+        </div>
+        <div className="asset-meta">
+          <span className={card.used ? '' : 'is-unused'}>{refText(card.segments.length)}</span>
+          <span>{card.imageCount ? `${card.imageCount} 图` : '缺图'}</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AssetLightbox({
+  card,
+  usage,
+  busy,
+  onClose,
+  onBind,
+  onUnbind
+}: {
+  card: AssetCard
+  usage: AssetUsage | null
+  busy: boolean
+  onClose: () => void
+  onBind: (segmentNo: number) => void
+  onUnbind: (segmentNo: number) => void
+}): React.JSX.Element {
+  const [index, setIndex] = useState(0)
+  const [target, setTarget] = useState('1')
+  const images = card.asset.images
+  const current = images[Math.min(index, Math.max(0, images.length - 1))]
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return (
+    <div className="lightbox-overlay" role="presentation" onClick={onClose}>
+      <div
+        className="lightbox"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`资产 ${card.asset.name}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="lightbox-media">
+          {current ? (
+            <img src={mediaUrl(current.path)} alt={`${card.asset.name} 第 ${index + 1} 张`} />
+          ) : (
+            <div className="lightbox-empty">这张资产还没有图片</div>
           )}
         </div>
-      ) : null}
+        <div className="lightbox-side">
+          <div className="lightbox-head">
+            <strong>{card.asset.name}</strong>
+            <span className={`kind-tag k-${card.asset.kind}`}>{kindLabel(card.asset.kind)}</span>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="btn btn-ghost" onClick={onClose} title="Esc 关闭">
+              关闭
+            </button>
+          </div>
 
-      <h3 className="subtitle">生成参考图</h3>
-      <div className="row">
-        <Input value={genSegment} onChange={(e) => setGenSegment(e.target.value)} style={{ maxWidth: 90 }} />
-        <Input placeholder="生图提示词（含 @图片1 等）" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-        <Button type="button" onClick={() => void generate()} disabled={busy}>
-          生成
-        </Button>
-      </div>
-      {lastGen ? (
-        <p className="muted">
-          最近生成：{lastGen.path}（参考 {lastGen.references} 张）
-        </p>
-      ) : null}
+          <div className="lightbox-meta">
+            <span>{refText(card.segments.length)}</span>
+            {current ? <span className="muted">{formatBytes(current.bytes)}</span> : null}
+            {current ? <span className="muted ellipsis" title={current.path}>{baseName(current.path)}</span> : null}
+          </div>
 
-      {gaps.length ? (
-        <div className="panel-inner">
-          <h3>缺参考图的段（{gaps.length}）</h3>
-          <ul className="issue-list">
-            {gaps.map((g, i) => (
-              <li key={i} className="issue-warn">
-                第 {g.segmentNo} 段：{g.reason}
-              </li>
-            ))}
-          </ul>
+          {images.length > 1 ? (
+            <div className="lightbox-strip">
+              {images.map((img, i) => (
+                <button
+                  key={img.path}
+                  type="button"
+                  className={i === index ? 'lightbox-dot on' : 'lightbox-dot'}
+                  onClick={() => setIndex(i)}
+                  title={img.path}
+                >
+                  <img src={mediaUrl(img.path)} alt={`${card.asset.name} 缩略图 ${i + 1}`} loading="lazy" />
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <div>
+            <div className="section-title">绑定到段</div>
+            <div className="row row-tight">
+              <Input value={target} onChange={(e) => setTarget(e.target.value)} style={{ maxWidth: 80 }} aria-label="段号" />
+              <Button type="button" onClick={() => onBind(Number(target) || 1)} disabled={busy}>
+                绑定
+              </Button>
+              <span className="inline-note">追加到该段已有参考图之后（最多 9 张）</span>
+            </div>
+          </div>
+
+          <div>
+            <div className="section-title">引用它的段（{card.segments.length}）</div>
+            {card.segments.length === 0 ? (
+              <p className="inline-note">还没有段引用这张资产；绑定后这里会出现解绑入口。</p>
+            ) : (
+              <ul className="seg-refs">
+                {card.segments.map((no) => (
+                  <li key={no}>
+                    <span>第 {no} 段</span>
+                    <span className="muted">本段共 {usage?.bySegment[no]?.length ?? 0} 张参考</span>
+                    <Button type="button" variant="ghost" disabled={busy} onClick={() => onUnbind(no)}>
+                      解绑
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
-      ) : (
-        <p className="muted">所有段都已绑定参考图。</p>
-      )}
-    </section>
+      </div>
+    </div>
   )
 }

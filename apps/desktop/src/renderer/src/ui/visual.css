@@ -1,0 +1,911 @@
+/* ==========================================================================
+   页面级视觉（t6）：分镜时间线 / 提示词卡片 / 剧本对照
+   只新增局部类和 8 色调色板，不改 styles.css 的全局 tokens。
+   所有颜色都来自 tokens 或本文件的 --vis-c* 变量，深浅色自动跟随。
+   ========================================================================== */
+
+:root {
+  --vis-c1: #0a59f7;
+  --vis-c2: #007a54;
+  --vis-c3: #b45309;
+  --vis-c4: #b3247f;
+  --vis-c5: #6b4cf6;
+  --vis-c6: #0f766e;
+  --vis-c7: #c2410c;
+  --vis-c8: #475569;
+}
+
+:root[data-theme='dark'] {
+  --vis-c1: #6aa8ff;
+  --vis-c2: #4ade80;
+  --vis-c3: #fbbf24;
+  --vis-c4: #f472b6;
+  --vis-c5: #a78bfa;
+  --vis-c6: #2dd4bf;
+  --vis-c7: #fb923c;
+  --vis-c8: #94a3b8;
+}
+
+/* ---------- 页头 / 统计卡 / 切换 ---------- */
+.vis-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.vis-top h2 {
+  margin: 0 0 4px;
+}
+
+.vis-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vis-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 4px;
+}
+
+.vis-stat {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  min-width: 0;
+}
+
+.vis-stat b {
+  display: block;
+  font-size: 22px;
+  line-height: 1.25;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.vis-stat span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.vis-stat i {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vis-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--panel-2);
+}
+
+.vis-switch button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.vis-switch button.on {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.tag-run {
+  color: var(--run-fg);
+  background: var(--run-bg);
+  border-color: transparent;
+}
+
+.vis-field {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px 10px;
+  align-items: center;
+  margin: 6px 0 12px;
+}
+
+.vis-field label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.vis-field .input {
+  min-width: 0;
+}
+
+.vis-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+
+.vis-toolbar .input {
+  min-width: 150px;
+}
+
+.vis-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+/* ---------- 分镜时间线 ---------- */
+.vis-tl {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.vis-tl-seg {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px 12px;
+}
+
+.vis-tl-seg.locked {
+  border-style: dashed;
+}
+
+.vis-tl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.vis-tl-head strong {
+  font-size: 13px;
+}
+
+.vis-tl-head .spacer {
+  flex: 1;
+}
+
+.vis-ruler {
+  position: relative;
+  height: 14px;
+  margin: 0 4px 2px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.vis-ruler span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.vis-ruler span:first-child {
+  transform: none;
+}
+
+.vis-ruler span:last-child {
+  transform: translateX(-100%);
+}
+
+.vis-track {
+  position: relative;
+  height: 104px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.vis-shot {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: calc(var(--vis-l, 0) * 1% + 2px);
+  width: calc(var(--vis-w, 10) * 1% - 4px);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  min-width: 12px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.vis-shot:hover {
+  border-color: var(--accent-line);
+}
+
+.vis-shot:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+.vis-shot.sel {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.vis-thumb {
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: 54px;
+  background: var(--panel-2);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.vis-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vis-thumb .ph {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.vis-shot-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.vis-shot-meta .s {
+  color: var(--text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vis-shot-meta .t {
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.vis-bubble {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  max-width: calc(100% - 8px);
+  min-width: 0;
+  margin: 0 4px 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  font-size: 10.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.vis-bubble .bc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.vis-bubble.narrow {
+  width: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  margin: 0 0 4px 6px;
+}
+
+.vis-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+  background: var(--muted);
+}
+
+.vis-track-empty {
+  position: absolute;
+  inset: 4px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ---------- 提示词卡片 ---------- */
+.vis-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.vis-pcard {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vis-phead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vis-phead strong {
+  font-size: 13px;
+}
+
+.vis-phead .spacer {
+  flex: 1;
+}
+
+.vis-vchips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vis-vchip {
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.vis-vchip:hover {
+  border-color: var(--accent-line);
+}
+
+.vis-vchip.on {
+  border-color: var(--accent-line);
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.vis-vchip.off {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.vis-bar {
+  position: relative;
+  height: 26px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.vis-bar-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--vis-l, 0) * 1% + 1px);
+  width: calc(var(--vis-w, 10) * 1% - 2px);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 10px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.vis-bar-seg.empty {
+  left: 1px;
+  right: 1px;
+  width: auto;
+  background: var(--panel-2);
+  color: var(--muted);
+  border-radius: 6px;
+}
+
+.vis-scale {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 10px;
+  margin-top: -4px;
+}
+
+.vis-pbody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 192px;
+  gap: 12px;
+  align-items: start;
+}
+
+.vis-ptext {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.vis-ptext pre {
+  margin: 0;
+  padding: 9px 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12.5px/1.65 'Consolas', 'Microsoft YaHei', monospace;
+  color: var(--text);
+  max-height: 300px;
+  overflow: auto;
+}
+
+.vis-ptext textarea.prompt-editor {
+  display: block;
+  width: 100%;
+  min-height: 180px;
+  max-height: 320px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 9px 11px;
+}
+
+.vis-prefs {
+  min-width: 0;
+}
+
+.vis-prefs .section-title {
+  margin-bottom: 6px;
+}
+
+.vis-refs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.vis-ref {
+  aspect-ratio: 1;
+  border-radius: 6px;
+  border: 1px dashed var(--line);
+  background: var(--panel);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.vis-ref.has {
+  border-style: solid;
+}
+
+.vis-ref img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vis-ref.none {
+  background: var(--panel-2);
+}
+
+.vis-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vis-foot .input {
+  min-width: 180px;
+}
+
+/* ---------- 差异高亮 ---------- */
+.vis-diff {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: auto;
+  max-height: 320px;
+  background: var(--panel);
+  font: 12px/1.65 'Consolas', 'Microsoft YaHei', monospace;
+}
+
+.vis-diff .drow {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 6px;
+  padding: 1px 8px;
+  margin: 0;
+}
+
+.vis-diff .ln {
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.vis-diff .tx {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.vis-diff .of {
+  display: block;
+  text-decoration: line-through;
+  opacity: 0.72;
+}
+
+.vis-diff .add {
+  background: var(--ok-bg);
+}
+
+.vis-diff .add .tx {
+  color: var(--ok-fg);
+}
+
+.vis-diff .del {
+  background: var(--bad-bg);
+}
+
+.vis-diff .del .tx {
+  color: var(--bad-fg);
+}
+
+.vis-diff .mod {
+  background: var(--wait-bg);
+}
+
+.vis-diff .mod .tx {
+  color: var(--wait-fg);
+}
+
+.vis-diff-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.vis-diff-legend b {
+  font-weight: 500;
+  padding: 0 6px;
+  border-radius: 4px;
+}
+
+.vis-diff-legend .add {
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+}
+
+.vis-diff-legend .del {
+  background: var(--bad-bg);
+  color: var(--bad-fg);
+}
+
+.vis-diff-legend .mod {
+  background: var(--wait-bg);
+  color: var(--wait-fg);
+}
+
+/* ---------- 剧本对照 ---------- */
+.vis-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 12px;
+  align-items: start;
+}
+
+.vis-orig,
+.vis-panel {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.vis-orig-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.vis-orig-head .spacer {
+  flex: 1;
+}
+
+.vis-orig-body {
+  max-height: 560px;
+  overflow: auto;
+  padding: 8px 14px 12px;
+}
+
+.vis-scene-title {
+  color: var(--accent);
+  font-size: 12px;
+  margin: 10px 0 4px;
+}
+
+.vis-orig p {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  line-height: 1.9;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.vis-hl {
+  border-radius: 3px;
+  padding: 0 1px;
+  font-weight: 500;
+}
+
+.vis-hl.focus {
+  background: var(--accent-weak);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+
+.vis-extract {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vis-panel {
+  padding: 10px 12px;
+}
+
+.vis-panel h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vis-charcards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vis-charcard {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vis-charcard:hover {
+  border-color: var(--accent-line);
+}
+
+.vis-charcard.on {
+  border-color: var(--accent-line);
+  background: var(--accent-weak);
+}
+
+.vis-charcard .av {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11px;
+  flex: none;
+}
+
+.vis-charcard .nm {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.vis-charcard .al {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+}
+
+.vis-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vis-scene-tag {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 4px 9px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.vis-scene-tag .m {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.vis-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 340px;
+  overflow: auto;
+}
+
+.vis-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 12.5px;
+}
+
+.vis-line .sp {
+  font-weight: 600;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.vis-line .tx {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.vis-line .kd {
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.vis-empty {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 8px 2px;
+}
+
+.vis-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+  margin: 4px 0 0;
+}
+
+.vis-edit {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  padding: 10px 14px;
+}
+
+.vis-edit summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 2px 0;
+}
+
+.vis-edit summary:hover {
+  color: var(--text);
+}
+
+.vis-edit .panel-inner {
+  background: var(--panel);
+}
+
+.vis-details {
+  margin-top: 12px;
+}
+
+@media (max-width: 1080px) {
+  .vis-pbody {
+    grid-template-columns: minmax(0, 1fr) 178px;
+  }
+}
+
+@media (max-width: 980px) {
+  .vis-pbody {
+    grid-template-columns: 1fr;
+  }
+
+  .vis-split {
+    grid-template-columns: 1fr;
+  }
+}

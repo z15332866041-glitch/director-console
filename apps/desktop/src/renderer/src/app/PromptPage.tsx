@@ -1,8 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
+import { Pager } from '../ui/wallUi'
+import { pageSlice } from '../ui/wall'
+import { RefGrid, trackStyle } from '../ui/visual'
+import { useSegmentRefs } from '../ui/segmentRefs'
+import { lineDiff, previousRev, diffStats } from './promptDiff'
+import type { DiffRow } from './promptDiff'
+import { knownRevs, recallRev, rememberRev } from './promptRevs'
+import { colorVar, rulerTicks, segmentSeconds, speakerTone, trackLayout } from './visualTimeline'
+import type { SegmentLike, TrackBlock } from './visualTimeline'
 
 interface Style {
   id: string
@@ -19,33 +28,155 @@ interface Segment {
   edited: boolean
 }
 
+interface Track {
+  total: number
+  blocks: TrackBlock[]
+}
+
+interface DiffState {
+  fromRev: number
+  toRev: number
+  rows: DiffRow[]
+}
+
+const PAGE_SIZES = [6, 9, 12]
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    /* 退回 execCommand */
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
+}
+
 export function PromptPage({ project }: { project: Project | null }): React.JSX.Element {
   const [styles, setStyles] = useState<Style[]>([])
   const [styleId, setStyleId] = useState('minimax-h3')
   const [segments, setSegments] = useState<Segment[]>([])
+  const [tracks, setTracks] = useState<Record<number, Track>>({})
+  const [charOrder, setCharOrder] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState(false)
-  const [diff, setDiff] = useState<{ no: number; fromRev: number; toRev: number; lines: { type: string; text: string }[] } | null>(null)
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const [size, setSize] = useState(6)
+  const [selectedRev, setSelectedRev] = useState<Record<number, number>>({})
+  const [diffOn, setDiffOn] = useState<Record<number, boolean>>({})
+  const [diffs, setDiffs] = useState<Record<number, DiffState>>({})
+  const [editing, setEditing] = useState<Record<number, boolean>>({})
   const [instr, setInstr] = useState<Record<number, string>>({})
   const [issues, setIssues] = useState<{ level: string; code: string; message: string }[] | null>(null)
+  const inFlight = useRef<Set<number>>(new Set())
+
+  const projectPath = project?.path ?? ''
+  const filtered = useMemo(() => {
+    const q = query.trim()
+    if (!q) return segments
+    return segments.filter((s) => String(s.no).includes(q))
+  }, [segments, query])
+  const visible = useMemo(() => pageSlice(filtered, page, size), [filtered, page, size])
+  const refsByNo = useSegmentRefs(
+    projectPath,
+    visible.map((s) => s.no)
+  )
 
   const load = async (): Promise<void> => {
-    if (!project) return
-    const r = await window.dc.prompt.list({ projectPath: project.path })
-    if (r.ok) setSegments(r.data)
+    if (!projectPath) return
+    const [pr, sb, sc] = await Promise.all([
+      window.dc.prompt.list({ projectPath }),
+      window.dc.storyboard.get({ projectPath }),
+      window.dc.script.get({ projectPath })
+    ])
+    if (!pr.ok) {
+      toast.error(`${pr.error.code}: ${pr.error.message}`)
+      return
+    }
+    const segs = pr.data as unknown as Segment[]
+    setSegments(segs)
+    setDiffs({})
+    inFlight.current.clear()
+    for (const s of segs) if (s.rev >= 1) rememberRev(projectPath, s.no, s.rev, s.text)
+    const map: Record<number, Track> = {}
+    if (sb.ok) {
+      for (const seg of sb.data.segments as unknown as SegmentLike[]) {
+        const total = segmentSeconds(seg)
+        map[seg.no] = { total, blocks: trackLayout(seg.shots, total) }
+      }
+    }
+    setTracks(map)
+    // 说话人颜色跟剧本页角色顺序对齐，同一角色跳页不变色
+    if (sc.ok && sc.data) {
+      const doc = sc.data as {
+        structured?: { extraction?: { characters?: { name: string; aliases?: string[] }[] } } | null
+      }
+      const order: Record<string, number> = {}
+      ;(doc.structured?.extraction?.characters ?? []).forEach((c, i) => {
+        order[c.name] = i
+        for (const a of c.aliases ?? []) order[a] = i
+      })
+      setCharOrder(order)
+    } else {
+      setCharOrder({})
+    }
   }
 
   useEffect(() => {
     void window.dc.prompt.styles().then((r) => {
       if (r.ok) {
         setStyles(r.data)
-        if (r.data[0]) setStyleId(r.data[0].id)
+        if (r.data[0]) setStyleId((cur) => (cur && r.data.some((s) => s.id === cur) ? cur : r.data[0]!.id))
       }
     })
   }, [])
 
   useEffect(() => {
     void load()
-  }, [project?.path])
+  }, [projectPath])
+
+  useEffect(() => {
+    setPage(1)
+  }, [query])
+
+  // 只给当前页里 rev≥2 的段补一次「上一版正文」：服务端 diff 反推旧版，写进本地版本缓存。
+  useEffect(() => {
+    if (!projectPath || visible.length === 0) return
+    let alive = true
+    for (const seg of visible) {
+      if (seg.rev < 2 || diffs[seg.no] || inFlight.current.has(seg.no)) continue
+      inFlight.current.add(seg.no)
+      void window.dc.prompt.diff({ projectPath, no: seg.no }).then((r) => {
+        inFlight.current.delete(seg.no)
+        if (!r.ok) return
+        const { fromRev, toRev, lines } = r.data
+        const before = lines
+          .filter((l) => l.type !== 'add')
+          .map((l) => l.text)
+          .join('\n')
+        rememberRev(projectPath, seg.no, fromRev, before)
+        if (!alive) return
+        setDiffs((prev) => ({
+          ...prev,
+          [seg.no]: { fromRev, toRev, rows: lines.map((l) => ({ kind: l.type, text: l.text })) }
+        }))
+      })
+    }
+    return () => {
+      alive = false
+    }
+  }, [projectPath, visible, diffs])
 
   const render = async (): Promise<void> => {
     if (!project) return
@@ -53,7 +184,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     const r = await window.dc.prompt.render({ projectPath: project.path, styleId })
     setBusy(false)
     if (r.ok) {
-      toast.ok(`已渲染 ${r.data.segments.length} 段（会覆盖手改，生成新 rev）`)
+      toast.ok(`已渲染 ${r.data.segments.length} 段（会覆盖手改，旧版本保留在 rev 历史）`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -64,6 +195,14 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     const r = await window.dc.prompt.save({ projectPath: project.path, no: seg.no, text: seg.text })
     setBusy(false)
     if (r.ok) {
+      rememberRev(project.path, seg.no, r.data.rev, r.data.text)
+      setEditing((prev) => ({ ...prev, [seg.no]: false }))
+      setSelectedRev((prev) => ({ ...prev, [seg.no]: r.data.rev }))
+      setDiffs((prev) => {
+        const next = { ...prev }
+        delete next[seg.no]
+        return next
+      })
       toast.ok(`第 ${seg.no} 段已保存 rev${r.data.rev}`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
@@ -81,15 +220,8 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     const r = await window.dc.prompt.consistency({ projectPath: project.path })
     if (r.ok) {
       setIssues(r.data.issues)
-      toast.ok(`一致性检查：${r.data.errors} error / ${r.data.warnings} warn`)
+      toast.ok(`一致性检查：${r.data.errors} error / ${r.data.warnings} warning`)
     } else toast.error(`${r.error.code}: ${r.error.message}`)
-  }
-
-  const showDiff = async (no: number): Promise<void> => {
-    if (!project) return
-    const r = await window.dc.prompt.diff({ projectPath: project.path, no })
-    if (r.ok) setDiff({ no, ...r.data })
-    else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const rewrite = async (no: number): Promise<void> => {
@@ -103,6 +235,13 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     const r = await window.dc.prompt.chatEdit({ projectPath: project.path, no, instruction })
     setBusy(false)
     if (r.ok) {
+      rememberRev(project.path, no, r.data.rev, r.data.text)
+      setSelectedRev((prev) => ({ ...prev, [no]: r.data.rev }))
+      setDiffs((prev) => {
+        const next = { ...prev }
+        delete next[no]
+        return next
+      })
       toast.ok(`第 ${no} 段已改写 rev${r.data.rev}`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
@@ -110,6 +249,39 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
   const patch = (no: number, text: string): void => {
     setSegments(segments.map((s) => (s.no === no ? { ...s, text } : s)))
+  }
+
+  const versionsOf = (seg: Segment): { rev: number; known: boolean }[] => {
+    if (seg.rev < 1) return []
+    const known = new Set(knownRevs(projectPath, seg.no))
+    known.add(seg.rev)
+    const out: { rev: number; known: boolean }[] = []
+    for (let r = 1; r <= seg.rev; r++) out.push({ rev: r, known: known.has(r) })
+    return out.slice(-9)
+  }
+
+  const selectedOf = (seg: Segment): number => {
+    const cur = selectedRev[seg.no] ?? seg.rev
+    return cur >= 1 && cur <= seg.rev ? cur : seg.rev
+  }
+
+  const textOf = (seg: Segment, rev: number): string | null =>
+    rev === seg.rev ? seg.text : recallRev(projectPath, seg.no, rev)
+
+  const diffOf = (seg: Segment): { prev: number; cur: number; rows: DiffRow[] } | null => {
+    const cur = selectedOf(seg)
+    if (cur < 1) return null
+    const revs = versionsOf(seg)
+      .filter((v) => v.known)
+      .map((v) => v.rev)
+    const prev = previousRev(revs, cur)
+    if (prev === null) return null
+    const before = textOf(seg, prev)
+    const after = textOf(seg, cur)
+    if (before !== null && after !== null) return { prev, cur, rows: lineDiff(before, after) }
+    const cached = diffs[seg.no]
+    if (cached && cached.fromRev === prev && cached.toRev === cur) return { prev, cur, rows: cached.rows }
+    return null
   }
 
   if (!project) {
@@ -123,29 +295,48 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
   return (
     <section className="panel">
-      <h2>提示词</h2>
-      <p className="subtitle">
-        按当前分镜渲染四套模板之一；可逐段手改并保存（写回 `提示词/段-XXX.md`，每次保存/渲染新增 rev）。
-      </p>
+      <div className="vis-top">
+        <div>
+          <h2>提示词</h2>
+          <p className="subtitle">
+            每段一张卡：顶部 15s 时间条按镜头分段着色，右侧 9 格参考图。版本可切换并高亮差异（绿=新增、红=删除、黄=修改）。
+          </p>
+        </div>
+        <div className="vis-actions">
+          <Select value={styleId} onChange={(e) => setStyleId(e.target.value)} aria-label="提示词模板">
+            {styles.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.displayName}（{s.version}）
+              </option>
+            ))}
+          </Select>
+          <Button type="button" onClick={() => void render()} disabled={busy}>
+            {busy ? '处理中…' : '重新渲染全部段'}
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => void consistency()} disabled={busy}>
+            一致性检查
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => void exportDraft()} disabled={busy}>
+            导出草稿
+          </Button>
+        </div>
+      </div>
 
-      <div className="row">
-        <Select value={styleId} onChange={(e) => setStyleId(e.target.value)}>
-          {styles.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.displayName}（{s.version}）
-            </option>
-          ))}
-        </Select>
-        <Button type="button" onClick={() => void render()} disabled={busy}>
-          {busy ? '处理中…' : '重新渲染全部段'}
-        </Button>
-        <Button type="button" variant="ghost" onClick={() => void consistency()} disabled={busy}>
-          一致性检查
-        </Button>
-        <Button type="button" variant="ghost" onClick={() => void exportDraft()} disabled={busy}>
-          导出草稿
-        </Button>
-        <span className="muted">重渲染会覆盖手改，但旧版本保留在 rev 历史</span>
+      <div className="vis-toolbar">
+        <input
+          className="input"
+          style={{ maxWidth: 200 }}
+          placeholder="按段号筛选，如 12"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="按段号筛选"
+        />
+        <span className="muted">
+          共 {segments.length} 段 · 手改 {segments.filter((s) => s.edited).length} 段 · 当前页 {visible.length} 段
+        </span>
+        <span className="muted" style={{ marginLeft: 'auto' }}>
+          重渲染会覆盖手改，旧版本保留在 rev 历史
+        </span>
       </div>
 
       {issues ? (
@@ -167,54 +358,214 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
       {segments.length === 0 ? (
         <EmptyState title="还没有提示词" hint="先在分镜页生成分镜，再点“重新渲染全部段”。" />
+      ) : filtered.length === 0 ? (
+        <EmptyState title={`没有匹配「${query}」的段落`} hint="清空筛选可看到全部段落。" />
       ) : (
-        segments.map((s) => (
-          <div key={s.no} className="prompt-block">
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', margin: '0 0 6px' }}>
-              <strong>
-                第 {s.no} 段 · rev{s.rev} {s.edited ? '· 手改' : '· 模板'}
-              </strong>
-              <span className="row" style={{ margin: 0, gap: 6 }}>
-                <Button type="button" variant="ghost" onClick={() => void showDiff(s.no)} disabled={busy}>
-                  对比上一版
-                </Button>
-                <Button type="button" variant="ghost" onClick={() => void save(s)} disabled={busy}>
-                  保存本段
-                </Button>
-              </span>
-            </div>
-            <div className="row" style={{ margin: '0 0 6px' }}>
-              <input
-                className="input"
-                placeholder="改写指令（如：更克制、缩短到 3 行）"
-                value={instr[s.no] ?? ''}
-                onChange={(e) => setInstr({ ...instr, [s.no]: e.target.value })}
-              />
-              <Button type="button" onClick={() => void rewrite(s.no)} disabled={busy}>
-                AI 改写
-              </Button>
-            </div>
-            {diff?.no === s.no ? (
-              <div className="diff">
-                <p className="muted">
-                  rev{diff.fromRev} → rev{diff.toRev}
-                </p>
-                {diff.lines.map((l, i) => (
-                  <div key={i} className={`diff-${l.type}`}>
-                    {l.type === 'add' ? '+ ' : l.type === 'del' ? '- ' : '  '}
-                    {l.text}
+        <>
+          <div className="vis-cards">
+            {visible.map((s) => {
+              const track = tracks[s.no]
+              const total = track?.total || 15
+              const rev = selectedOf(s)
+              const vers = versionsOf(s)
+              const curText = textOf(s, rev) ?? ''
+              const isCurrent = rev === s.rev
+              const refs = refsByNo[s.no] ?? []
+              const shownRefs = refs.filter((r) => r.exists)
+              const cmp = diffOn[s.no] ? diffOf(s) : null
+              const cmpStats = cmp ? diffStats(cmp.rows) : null
+              const unreviewed = s.rev < 1
+              return (
+                <article key={s.no} className="vis-pcard">
+                  <div className="vis-phead">
+                    <strong>第 {s.no} 段</strong>
+                    <span className={unreviewed ? 'tag' : isCurrent ? 'tag tag-ok' : 'tag'}>
+                      {unreviewed ? '未渲染' : isCurrent ? `当前 V${s.rev}` : `旧版 V${rev}`}
+                    </span>
+                    {s.edited ? <span className="tag tag-warn">手改</span> : <span className="tag">模板</span>}
+                    {s.styleId ? <span className="muted small">{s.styleId}</span> : null}
+                    <span className="spacer" />
+                    <span className="vis-vchips" role="group" aria-label={`第 ${s.no} 段版本`}>
+                      {vers.map((v) => (
+                        <button
+                          key={v.rev}
+                          type="button"
+                          className={['vis-vchip', rev === v.rev ? 'on' : '', v.known ? '' : 'off'].filter(Boolean).join(' ')}
+                          title={v.known ? `查看 V${v.rev}` : '正文未缓存（提示词 IPC 只回传最近两版）'}
+                          onClick={() => {
+                            if (!v.known) {
+                              toast.info(`V${v.rev} 正文不在本地缓存：提示词 IPC 只回传最近两版`)
+                              return
+                            }
+                            setSelectedRev((prev) => ({ ...prev, [s.no]: v.rev }))
+                          }}
+                        >
+                          V{v.rev}
+                        </button>
+                      ))}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={!curText}
+                      onClick={() => {
+                        void copyText(isCurrent ? s.text : curText).then((ok) =>
+                          ok ? toast.ok(`已复制第 ${s.no} 段 V${rev}`) : toast.error('复制失败')
+                        )
+                      }}
+                    >
+                      复制
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={!diffOf(s)}
+                      onClick={() => setDiffOn((prev) => ({ ...prev, [s.no]: !prev[s.no] }))}
+                    >
+                      {cmp ? '收起对比' : '对比上一版'}
+                    </Button>
                   </div>
-                ))}
-              </div>
-            ) : null}
-            <textarea
-              className="prompt-editor"
-              value={s.text}
-              onChange={(e) => patch(s.no, e.target.value)}
-              rows={10}
-            />
+
+                  <div className="vis-bar" aria-hidden="true" title={`第 ${s.no} 段 15s 时间条`}>
+                    {track && track.blocks.length > 0 ? (
+                      track.blocks.map((b) => {
+                        const tone = b.speaker ? (charOrder[b.speaker] ?? speakerTone(b.speaker)) : null
+                        return (
+                          <span
+                            key={b.no}
+                            className="vis-bar-seg"
+                            style={{
+                              ...trackStyle(b.leftPct, b.widthPct),
+                              background: tone === null ? 'var(--muted)' : colorVar(tone)
+                            }}
+                            title={`镜头 ${b.no} · ${b.size || '未填景别'} · ${b.durSec}s${b.line ? ` · ${b.speaker ?? ''}：${b.line}` : ''}`}
+                          >
+                            {b.widthPct >= 12 ? `镜${b.no}` : ''}
+                          </span>
+                        )
+                      })
+                    ) : (
+                      <span className="vis-bar-seg empty">本段没有分镜，先生成分镜再渲染提示词</span>
+                    )}
+                  </div>
+                  <div className="vis-scale">
+                    {rulerTicks(total).map((t) => (
+                      <span key={t}>{Number.isInteger(t) ? t : t.toFixed(1)}s</span>
+                    ))}
+                  </div>
+
+                  <div className="vis-pbody">
+                    <div className="vis-ptext">
+                      {cmp ? (
+                        <div className="vis-diff">
+                          <div className="vis-diff-legend" style={{ padding: '6px 8px' }}>
+                            <span>
+                              V{cmp.prev} → V{cmp.cur}
+                            </span>
+                            <b className="add">新增 {cmpStats?.add ?? 0}</b>
+                            <b className="del">删除 {cmpStats?.del ?? 0}</b>
+                            <b className="mod">修改 {cmpStats?.mod ?? 0}</b>
+                          </div>
+                          {cmp.rows.map((r, i) => (
+                            <div key={i} className={`drow ${r.kind === 'same' ? '' : r.kind}`}>
+                              <span className="ln">
+                                {r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : r.kind === 'mod' ? '~' : ''}
+                              </span>
+                              <span className="tx">
+                                {r.kind === 'mod' ? (
+                                  <>
+                                    <span className="of">{r.oldText}</span>
+                                    <span>{r.text}</span>
+                                  </>
+                                ) : (
+                                  r.text
+                                )}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : editing[s.no] && isCurrent ? (
+                        <textarea
+                          className="prompt-editor"
+                          value={s.text}
+                          onChange={(e) => patch(s.no, e.target.value)}
+                          rows={10}
+                        />
+                      ) : curText ? (
+                        <pre>{curText}</pre>
+                      ) : (
+                        <p className="vis-empty" style={{ padding: '12px' }}>
+                          {unreviewed
+                            ? '还没有提示词 — 点右上角「重新渲染全部段」生成第一版。'
+                            : '该版本正文不在本地缓存；点「对比上一版」可看最近两版差异。'}
+                        </p>
+                      )}
+                    </div>
+
+                    <aside className="vis-prefs">
+                      <div className="section-title">
+                        参考图 {Math.min(shownRefs.length, 9)}/9
+                      </div>
+                      <RefGrid refs={refs} />
+                      <p className="vis-note">
+                        {refs.length === 0
+                          ? '本段未绑定参考图，先到「资产」页绑定人设/场景图。'
+                          : refs.length > 9
+                            ? `已绑定 ${refs.length} 张，网格只显示前 9 张（生成时超出会被忽略）。`
+                            : shownRefs.length < refs.length
+                              ? `已绑定 ${refs.length} 张，其中 ${refs.length - shownRefs.length} 张文件缺失。`
+                              : '绑定在资产页维护；加载失败会自动退回占位。'}
+                      </p>
+                    </aside>
+                  </div>
+
+                  <div className="vis-foot">
+                    {isCurrent ? (
+                      <>
+                        <Button type="button" variant="ghost" onClick={() => setEditing((prev) => ({ ...prev, [s.no]: !prev[s.no] }))}>
+                          {editing[s.no] ? '完成编辑' : '编辑正文'}
+                        </Button>
+                        <Button type="button" onClick={() => void save(s)} disabled={busy || !s.text.trim()}>
+                          保存本段
+                        </Button>
+                        <input
+                          className="input"
+                          placeholder="改写指令（如：更克制、缩短到 3 行）"
+                          value={instr[s.no] ?? ''}
+                          onChange={(e) => setInstr({ ...instr, [s.no]: e.target.value })}
+                        />
+                        <Button type="button" variant="ghost" onClick={() => void rewrite(s.no)} disabled={busy}>
+                          AI 改写
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="muted">正在看 V{rev} 旧版（只读）</span>
+                        <Button type="button" variant="ghost" onClick={() => setSelectedRev((prev) => ({ ...prev, [s.no]: s.rev }))}>
+                          回到当前版
+                        </Button>
+                      </>
+                    )}
+                    <span style={{ marginLeft: 'auto' }} className="muted small">
+                      {s.rev >= 2 ? `已保留 ${knownRevs(projectPath, s.no).length} 个版本正文` : '该段只有一版'}
+                    </span>
+                  </div>
+                </article>
+              )
+            })}
           </div>
-        ))
+          <Pager
+            page={page}
+            total={filtered.length}
+            size={size}
+            sizes={PAGE_SIZES}
+            onPage={setPage}
+            onSize={(s) => {
+              setSize(s)
+              setPage(1)
+            }}
+          />
+        </>
       )}
     </section>
   )

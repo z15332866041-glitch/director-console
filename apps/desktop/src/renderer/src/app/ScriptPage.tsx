@@ -1,10 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Project, ScriptExtraction, ScriptStructured } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
+import { Stat } from '../ui/visual'
+import {
+  characterColor,
+  characterInitial,
+  dialogueKindLabel,
+  highlightText,
+  nameIndex
+} from './scriptHighlight'
 
 type Draft = ScriptExtraction
+
+interface SceneLike {
+  index: number
+  title: string
+  text: string
+}
 
 export function ScriptPage({ project }: { project: Project | null }): React.JSX.Element {
   const [data, setData] = useState<ScriptStructured | null>(null)
@@ -14,25 +28,52 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   const [busy, setBusy] = useState(false)
   const [transcript, setTranscript] = useState('')
   const [mediaPath, setMediaPath] = useState('')
+  const [focus, setFocus] = useState<number | null>(null)
+  const [segmentCount, setSegmentCount] = useState<number | null>(null)
   const [recon, setRecon] = useState<{
     coverage: number
     missing: { speaker: string; text: string }[]
     mismatched: { speaker: string; text: string; candidate: string }[]
   } | null>(null)
 
+  const projectPath = project?.path ?? ''
+  const extraction = draft ?? data?.extraction ?? null
+  const scenes = useMemo<SceneLike[]>(() => {
+    if (!data) return []
+    if (data.scenes.length > 0) {
+      return data.scenes.map((s) => ({ index: s.index, title: s.title, text: s.text }))
+    }
+    return [{ index: 0, title: '全文', text: data.raw }]
+  }, [data])
+  const names = useMemo(() => nameIndex(extraction?.characters ?? []), [extraction])
+  const nameColor = (speaker: string): string => {
+    const hit = names.find((n) => n.label === speaker.trim())
+    return hit ? characterColor(hit.index) : 'var(--muted)'
+  }
+  const aliasCount = (extraction?.characters ?? []).reduce((a, c) => a + c.aliases.length, 0)
+  const dialogueKinds = useMemo(() => {
+    const out = { dialogue: 0, vo: 0, action: 0 }
+    for (const l of extraction?.dialogue ?? []) out[l.kind] += 1
+    return out
+  }, [extraction])
+
   const load = async (): Promise<void> => {
-    if (!project) return
-    const r = await window.dc.script.get({ projectPath: project.path })
+    if (!projectPath) return
+    const [r, sb] = await Promise.all([
+      window.dc.script.get({ projectPath }),
+      window.dc.storyboard.get({ projectPath })
+    ])
     if (r.ok && r.data) {
       const doc = r.data as { structured: ScriptStructured | null }
       setData(doc.structured)
       setDraft(doc.structured?.extraction ?? null)
     }
+    setSegmentCount(sb.ok ? (sb.data.segments as unknown[]).length : null)
   }
 
   useEffect(() => {
     void load()
-  }, [project?.path])
+  }, [projectPath])
 
   const importScript = async (): Promise<void> => {
     if (!project) return
@@ -43,6 +84,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
       setData(r.data.structured)
       setDraft(r.data.structured.extraction ?? null)
       setEncoding(r.data.encoding)
+      setFocus(null)
       toast.ok(`已导入：${r.data.structured.stats.scenes} 场 / ${r.data.structured.stats.chars} 字（${r.data.encoding}）`)
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -55,6 +97,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     if (r.ok) {
       setDraft(r.data)
       setChecked({})
+      setFocus(null)
       toast.ok(`抽取完成：角色 ${r.data.characters.length} / 场景 ${r.data.scenes.length} / 台词 ${r.data.dialogue.length}`)
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -99,7 +142,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   }
 
   const skip = (): void => {
-    toast.info('已跳过校验（不影响后续；013 接入分镜时会再提示）')
+    toast.info('已跳过校验（不影响后续；接入分镜时会再提示）')
     window.location.hash = '#/storyboard'
   }
 
@@ -121,20 +164,24 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
 
   return (
     <section className="panel">
-      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
+      <div className="vis-top">
         <div>
           <h2>剧本</h2>
           <p className="subtitle">
             {project.name} · 支持 txt / md / docx / pdf（编码自动识别；扫描件提示先 OCR）
             {encoding ? ` · 上次编码 ${encoding}` : ''}
+            {draft?.docType ? ` · 文档类型 ${draft.docType}` : ''}
           </p>
         </div>
-        <div className="row" style={{ margin: 0 }}>
+        <div className="vis-actions">
           <Button type="button" onClick={() => void importScript()} disabled={busy}>
             {busy ? '处理中…' : '导入剧本'}
           </Button>
           <Button type="button" onClick={() => void extract()} disabled={busy || !data}>
             结构化抽取
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => void save()} disabled={busy || !draft}>
+            保存修改
           </Button>
         </div>
       </div>
@@ -143,257 +190,473 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
         <EmptyState title="还没有剧本" hint="导入 txt / md / docx / pdf，系统会识别编码、切分场景并落库。" />
       ) : (
         <>
-          <dl className="meta">
-            <dt>场景数</dt>
-            <dd>{data.stats.scenes}</dd>
-            <dt>字数</dt>
-            <dd>{data.stats.chars}</dd>
-            <dt>文档类型</dt>
-            <dd>{draft?.docType ?? '未抽取'}</dd>
-          </dl>
+          <div className="vis-stats">
+            <Stat
+              label="段数"
+              value={segmentCount === null ? '—' : segmentCount}
+              hint={segmentCount === null ? '分镜数据不可用' : segmentCount === 0 ? '尚未生成分镜' : '分镜段（15s 容器）'}
+            />
+            <Stat
+              label="角色数"
+              value={extraction?.characters.length ?? 0}
+              hint={extraction ? `别名 ${aliasCount} 个` : '还没有抽取结果'}
+            />
+            <Stat
+              label="台词条数"
+              value={extraction?.dialogue.length ?? 0}
+              hint={extraction ? `对白 ${dialogueKinds.dialogue} · 画外 ${dialogueKinds.vo} · 动作 ${dialogueKinds.action}` : '还没有抽取结果'}
+            />
+          </div>
 
-          {draft ? (
-            <>
-              <div className="panel-inner">
-                <h3>角色（{draft.characters.length}）</h3>
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>姓名</th>
-                      <th>别名（逗号分隔）</th>
-                      <th>外形</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draft.characters.map((c, i) => (
-                      <tr key={i}>
-                        <td>
-                          <Input
-                            value={c.name}
-                            onChange={(e) => patch((d) => { d.characters[i]!.name = e.target.value })}
-                          />
-                        </td>
-                        <td>
-                          <Input
-                            value={c.aliases.join(',')}
-                            onChange={(e) =>
-                              patch((d) => {
-                                d.characters[i]!.aliases = e.target.value.split(',').map((s) => s.trim()).filter(Boolean)
-                              })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <Input
-                            value={c.appearance ?? ''}
-                            onChange={(e) => patch((d) => { d.characters[i]!.appearance = e.target.value })}
-                          />
-                        </td>
-                        <td>
-                          <Button type="button" variant="ghost" onClick={() => patch((d) => { d.characters.splice(i, 1) })}>
-                            删
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => patch((d) => { d.characters.push({ name: '新角色', aliases: [] }) })}
-                >
-                  + 角色
-                </Button>
+          <div className="vis-split">
+            <article className="vis-orig">
+              <div className="vis-orig-head">
+                <strong style={{ color: 'var(--text)' }}>原文</strong>
+                <span>
+                  {data.stats.scenes} 场 · {data.stats.chars} 字
+                </span>
+                <span className="spacer" />
+                <span>{extraction ? '点右侧角色聚焦高亮' : '抽取后角色名同色高亮'}</span>
               </div>
-
-              <div className="panel-inner">
-                <h3>场景（{draft.scenes.length}）</h3>
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>名称</th>
-                      <th>年代</th>
-                      <th>光线</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draft.scenes.map((s, i) => (
-                      <tr key={i}>
-                        <td>
-                          <Input value={s.name} onChange={(e) => patch((d) => { d.scenes[i]!.name = e.target.value })} />
-                        </td>
-                        <td>
-                          <Input value={s.era ?? ''} onChange={(e) => patch((d) => { d.scenes[i]!.era = e.target.value })} />
-                        </td>
-                        <td>
-                          <Input value={s.light ?? ''} onChange={(e) => patch((d) => { d.scenes[i]!.light = e.target.value })} />
-                        </td>
-                        <td>
-                          <Button type="button" variant="ghost" onClick={() => patch((d) => { d.scenes.splice(i, 1) })}>
-                            删
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <Button type="button" variant="ghost" onClick={() => patch((d) => { d.scenes.push({ name: '新场景' }) })}>
-                  + 场景
-                </Button>
-              </div>
-
-              <div className="panel-inner">
-                <h3>台词（{draft.dialogue.length}）</h3>
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>场</th>
-                      <th>说话人</th>
-                      <th>台词</th>
-                      <th>类型</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draft.dialogue.map((l, i) => (
-                      <tr key={l.id}>
-                        <td style={{ width: 70 }}>
-                          <Input
-                            type="number"
-                            value={l.sceneIndex}
-                            onChange={(e) => patch((d) => { d.dialogue[i]!.sceneIndex = Number(e.target.value) })}
-                          />
-                        </td>
-                        <td>
-                          <Input value={l.speaker} onChange={(e) => patch((d) => { d.dialogue[i]!.speaker = e.target.value })} />
-                        </td>
-                        <td>
-                          <Input value={l.text} onChange={(e) => patch((d) => { d.dialogue[i]!.text = e.target.value })} />
-                        </td>
-                        <td>
-                          <Select
-                            value={l.kind}
-                            onChange={(e) =>
-                              patch((d) => {
-                                d.dialogue[i]!.kind = e.target.value as 'dialogue' | 'vo' | 'action'
-                              })
-                            }
+              <div className="vis-orig-body">
+                {scenes.map((s) => (
+                  <section key={`${s.index}-${s.title}`}>
+                    <div className="vis-scene-title">{s.title || `第 ${s.index} 场`}</div>
+                    <p>
+                      {highlightText(s.text, names).map((p, i) =>
+                        p.index === null || (focus !== null && p.index !== focus) ? (
+                          <span key={i}>{p.text}</span>
+                        ) : (
+                          <mark
+                            key={i}
+                            className={focus === p.index ? 'vis-hl focus' : 'vis-hl'}
+                            style={{
+                              color: characterColor(p.index),
+                              background: `color-mix(in srgb, ${characterColor(p.index)} 16%, transparent)`
+                            }}
+                            title={names.find((n) => n.index === p.index)?.label ?? ''}
                           >
-                            <option value="dialogue">对白</option>
-                            <option value="vo">画外</option>
-                            <option value="action">动作</option>
-                          </Select>
-                        </td>
-                        <td>
-                          <Button type="button" variant="ghost" onClick={() => patch((d) => { d.dialogue.splice(i, 1) })}>
-                            删
-                          </Button>
-                        </td>
+                            {p.text}
+                          </mark>
+                        )
+                      )}
+                    </p>
+                  </section>
+                ))}
+              </div>
+            </article>
+
+            <div className="vis-extract">
+              {!extraction ? (
+                <section className="vis-panel">
+                  <EmptyState title="还没有抽取结果" hint="点右上角「结构化抽取」，这里会按角色 / 场景 / 台词分类展示。" />
+                </section>
+              ) : (
+                <>
+                  <section className="vis-panel">
+                    <h3>
+                      角色 <span>{extraction.characters.length}</span>
+                      {focus !== null ? (
+                        <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '0 6px' }} onClick={() => setFocus(null)}>
+                          清除聚焦
+                        </button>
+                      ) : null}
+                    </h3>
+                    {extraction.characters.length === 0 ? (
+                      <p className="vis-empty">没有识别到角色，可在下面「编辑抽取结果」里手动补。</p>
+                    ) : (
+                      <div className="vis-charcards">
+                        {extraction.characters.map((c, i) => (
+                          <button
+                            key={`${c.name}-${i}`}
+                            type="button"
+                            className={focus === i ? 'vis-charcard on' : 'vis-charcard'}
+                            onClick={() => setFocus(focus === i ? null : i)}
+                            title={[c.name, ...c.aliases].filter(Boolean).join(' / ')}
+                          >
+                            <span className="av" style={{ background: characterColor(i) }}>
+                              {characterInitial(c.name)}
+                            </span>
+                            <span className="nm" style={{ color: characterColor(i) }}>
+                              {c.name}
+                            </span>
+                            {c.aliases.length ? <span className="al">{c.aliases.join('、')}</span> : null}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <p className="vis-note">同一角色在原文与台词里同色；点角色可只看它的出现位置。</p>
+                  </section>
+
+                  <section className="vis-panel">
+                    <h3>
+                      场景 <span>{extraction.scenes.length}</span>
+                    </h3>
+                    {extraction.scenes.length === 0 ? (
+                      <p className="vis-empty">没有识别到场景。</p>
+                    ) : (
+                      <div className="vis-tags">
+                        {extraction.scenes.map((s, i) => (
+                          <span key={`${s.name}-${i}`} className="vis-scene-tag">
+                            <strong>{s.name}</strong>
+                            {s.era ? <span className="m">{s.era}</span> : null}
+                            {s.light ? <span className="m">{s.light}</span> : null}
+                            {s.mood ? <span className="m">{s.mood}</span> : null}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="vis-panel">
+                    <h3>
+                      台词 <span>{extraction.dialogue.length}</span>
+                    </h3>
+                    {extraction.dialogue.length === 0 ? (
+                      <p className="vis-empty">没有识别到台词。</p>
+                    ) : (
+                      <div className="vis-lines">
+                        {extraction.dialogue.map((l) => (
+                          <div key={l.id} className="vis-line">
+                            <span className="sp" style={{ color: nameColor(l.speaker) }}>
+                              {l.speaker}
+                            </span>
+                            <span className="tx">{l.text || <span className="muted">（空）</span>}</span>
+                            <span className="kd">{dialogueKindLabel(l.kind)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
+            </div>
+          </div>
+
+          <details className="vis-edit">
+            <summary>编辑抽取结果（角色 / 场景 / 台词 / 建议校验 / 台词对账）</summary>
+
+            {draft ? (
+              <>
+                <div className="panel-inner">
+                  <h3>角色（{draft.characters.length}）</h3>
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>姓名</th>
+                        <th>别名（逗号分隔）</th>
+                        <th>外形</th>
+                        <th />
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() =>
-                    patch((d) => {
-                      d.dialogue.push({
-                        id: `manual-${d.dialogue.length + 1}`,
-                        sceneIndex: 1,
-                        speaker: '未知',
-                        text: '',
-                        kind: 'dialogue'
+                    </thead>
+                    <tbody>
+                      {draft.characters.map((c, i) => (
+                        <tr key={i}>
+                          <td>
+                            <Input
+                              value={c.name}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.characters[i]!.name = e.target.value
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              value={c.aliases.join(',')}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.characters[i]!.aliases = e.target.value
+                                    .split(',')
+                                    .map((s) => s.trim())
+                                    .filter(Boolean)
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              value={c.appearance ?? ''}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.characters[i]!.appearance = e.target.value
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              onClick={() =>
+                                patch((d) => {
+                                  d.characters.splice(i, 1)
+                                })
+                              }
+                            >
+                              删
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() =>
+                      patch((d) => {
+                        d.characters.push({ name: '新角色', aliases: [] })
                       })
-                    })
-                  }
-                >
-                  + 台词
-                </Button>
-              </div>
-
-              <div className="panel-inner">
-                <h3>建议校验（可跳过，不阻塞）</h3>
-                <ul className="check-list">
-                  {draft.suggestions.map((sug) => (
-                    <li key={sug}>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={checked[sug] ?? false}
-                          onChange={(e) => setChecked({ ...checked, [sug]: e.target.checked })}
-                        />
-                        {sug}
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="panel-inner">
-                <h3>台词对账（粘贴 ASR 转写，每行一句）</h3>
-                <textarea
-                  className="prompt-editor"
-                  rows={6}
-                  value={transcript}
-                  onChange={(e) => setTranscript(e.target.value)}
-                  placeholder="走\n等一下"
-                />
-                <div className="row">
-                  <Input
-                    placeholder="音频/视频绝对路径（用本机 ASR 转写）"
-                    value={mediaPath}
-                    onChange={(e) => setMediaPath(e.target.value)}
-                    style={{ minWidth: 320 }}
-                  />
-                  <Button type="button" variant="ghost" onClick={() => void transcribe()} disabled={busy || !mediaPath.trim()}>
-                    ASR 转写
-                  </Button>
-                  <Button type="button" onClick={() => void reconcile()} disabled={busy}>
-                    对账
+                    }
+                  >
+                    + 角色
                   </Button>
                 </div>
-                {recon ? (
-                  <div>
-                    <p className="muted">覆盖 {Math.round(recon.coverage * 100)}%</p>
-                    {recon.missing.length ? (
-                      <p className="issue-warn">缺 {recon.missing.length} 条：{recon.missing.map((m) => m.text).slice(0, 5).join('、')}</p>
-                    ) : null}
-                    {recon.mismatched.length ? (
-                      <p className="issue-warn">
-                        疑 {recon.mismatched.length} 条：
-                        {recon.mismatched.map((m) => `${m.text}≈${m.candidate}`).slice(0, 3).join('；')}
-                      </p>
-                    ) : null}
+
+                <div className="panel-inner">
+                  <h3>场景（{draft.scenes.length}）</h3>
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>名称</th>
+                        <th>年代</th>
+                        <th>光线</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {draft.scenes.map((s, i) => (
+                        <tr key={i}>
+                          <td>
+                            <Input
+                              value={s.name}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.scenes[i]!.name = e.target.value
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              value={s.era ?? ''}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.scenes[i]!.era = e.target.value
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              value={s.light ?? ''}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.scenes[i]!.light = e.target.value
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              onClick={() =>
+                                patch((d) => {
+                                  d.scenes.splice(i, 1)
+                                })
+                              }
+                            >
+                              删
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() =>
+                      patch((d) => {
+                        d.scenes.push({ name: '新场景' })
+                      })
+                    }
+                  >
+                    + 场景
+                  </Button>
+                </div>
+
+                <div className="panel-inner">
+                  <h3>台词（{draft.dialogue.length}）</h3>
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>场</th>
+                        <th>说话人</th>
+                        <th>台词</th>
+                        <th>类型</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {draft.dialogue.map((l, i) => (
+                        <tr key={l.id}>
+                          <td style={{ width: 70 }}>
+                            <Input
+                              type="number"
+                              value={l.sceneIndex}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.dialogue[i]!.sceneIndex = Number(e.target.value)
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              value={l.speaker}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.dialogue[i]!.speaker = e.target.value
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              value={l.text}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.dialogue[i]!.text = e.target.value
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Select
+                              value={l.kind}
+                              onChange={(e) =>
+                                patch((d) => {
+                                  d.dialogue[i]!.kind = e.target.value as 'dialogue' | 'vo' | 'action'
+                                })
+                              }
+                            >
+                              <option value="dialogue">对白</option>
+                              <option value="vo">画外</option>
+                              <option value="action">动作</option>
+                            </Select>
+                          </td>
+                          <td>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              onClick={() =>
+                                patch((d) => {
+                                  d.dialogue.splice(i, 1)
+                                })
+                              }
+                            >
+                              删
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() =>
+                      patch((d) => {
+                        d.dialogue.push({
+                          id: `manual-${d.dialogue.length + 1}`,
+                          sceneIndex: 1,
+                          speaker: '未知',
+                          text: '',
+                          kind: 'dialogue'
+                        })
+                      })
+                    }
+                  >
+                    + 台词
+                  </Button>
+                </div>
+
+                <div className="panel-inner">
+                  <h3>建议校验（可跳过，不阻塞）</h3>
+                  <ul className="check-list">
+                    {draft.suggestions.map((sug) => (
+                      <li key={sug}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={checked[sug] ?? false}
+                            onChange={(e) => setChecked({ ...checked, [sug]: e.target.checked })}
+                          />
+                          {sug}
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="panel-inner">
+                  <h3>台词对账（粘贴 ASR 转写，每行一句）</h3>
+                  <textarea
+                    className="prompt-editor"
+                    rows={5}
+                    value={transcript}
+                    onChange={(e) => setTranscript(e.target.value)}
+                    placeholder="走\n等一下"
+                  />
+                  <div className="row">
+                    <Input
+                      placeholder="音频/视频绝对路径（用本机 ASR 转写）"
+                      value={mediaPath}
+                      onChange={(e) => setMediaPath(e.target.value)}
+                      style={{ minWidth: 320 }}
+                    />
+                    <Button type="button" variant="ghost" onClick={() => void transcribe()} disabled={busy || !mediaPath.trim()}>
+                      ASR 转写
+                    </Button>
+                    <Button type="button" onClick={() => void reconcile()} disabled={busy}>
+                      对账
+                    </Button>
                   </div>
-                ) : null}
-              </div>
+                  {recon ? (
+                    <div>
+                      <p className="muted">覆盖 {Math.round(recon.coverage * 100)}%</p>
+                      {recon.missing.length ? (
+                        <p className="issue-warn">
+                          缺 {recon.missing.length} 条：{recon.missing.map((m) => m.text).slice(0, 5).join('、')}
+                        </p>
+                      ) : null}
+                      {recon.mismatched.length ? (
+                        <p className="issue-warn">
+                          疑 {recon.mismatched.length} 条：
+                          {recon.mismatched.map((m) => `${m.text}≈${m.candidate}`).slice(0, 3).join('；')}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
 
-              <div className="row" style={{ marginTop: 16 }}>
-                <Button type="button" onClick={() => void save()} disabled={busy}>
-                  保存修改
-                </Button>
-                <Button type="button" variant="ghost" onClick={skip}>
-                  跳过校验，继续
-                </Button>
-              </div>
-            </>
-          ) : null}
-
-          <div className="scene-list">
-            {data.scenes.map((s) => (
-              <article key={s.index} className="scene">
-                <header>
-                  <strong>{s.title}</strong>
-                  <span className="muted">#{s.index}</span>
-                </header>
-                <p>{s.text.slice(0, 220)}{s.text.length > 220 ? '…' : ''}</p>
-              </article>
-            ))}
-          </div>
+                <div className="row" style={{ marginTop: 12 }}>
+                  <Button type="button" onClick={() => void save()} disabled={busy}>
+                    保存修改
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={skip}>
+                    跳过校验，继续
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p className="vis-empty">还没有抽取结果；先点右上角「结构化抽取」。</p>
+            )}
+          </details>
         </>
       )}
     </section>

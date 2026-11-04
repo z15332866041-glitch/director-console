@@ -72,7 +72,7 @@ export function Layout({
   onNavigate: (key: RouteKey) => void
 }): React.JSX.Element {
   const needsProject = !['home', 'project', 'settings'].includes(route)
-  const wide = route === 'generate' || route === 'characters'
+  const wide = ['generate', 'characters', 'assets', 'approval', 'report', 'voice', 'usage', 'home'].includes(route)
   const [theme, setTheme] = useState<Theme>(() =>
     document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light'
   )
