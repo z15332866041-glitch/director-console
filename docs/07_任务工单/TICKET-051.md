@@ -28,7 +28,8 @@
 - [x] 批量自动带分配结果
 - [x] 2 个执行器测试 + 入队阻断测试；check/build/smoke 通过
 - [x] 真机验证：9 图 + prompt 提交成功（任务 2117811707312295937，237s / 174 coins / mp4）
-- [!] 音频注入被拒：`ref_audios.ref_audio_0` 不是可写字段（803 NODE_INFO_MISMATCH），需在工作流里加 LoadAudio 节点并连线
+- [x] 音频注入真机成功：音频版工作流（LoadAudio→ref_audios）任务 2117818428185333762，225s/165 coins/2.72MB
+- [!] 用户原 9 图工作流缺 LoadAudio，需导入改造版 `h3-1pass-9img-audio.json` 后在 RunningHub 保存
 
 ## 4. 实现记录
 
