@@ -7,7 +7,7 @@ describe('probeWorkflowSlots', () => {
     expect(slots[0]).toMatchObject({ nodeId: '3', mediaType: 'text' })
   })
 
-  it('infers H3 audio slots in API format', () => {
+  it('does not invent audio slots from H3 ref inputs', () => {
     const graph = JSON.stringify({
       33: {
         class_type: 'MiniMaxH3ReferenceToVideo',
@@ -22,7 +22,7 @@ describe('probeWorkflowSlots', () => {
       }
     })
     const slots = probeWorkflowSlots(graph)
-    expect(slots.filter((s) => s.mediaType === 'audio')).toHaveLength(3)
+    expect(slots.filter((s) => s.mediaType === 'audio')).toHaveLength(0)
     expect(slots.some((s) => s.mediaType === 'image' && s.fieldName === 'ref_image_size')).toBe(false)
   })
 
@@ -48,7 +48,7 @@ describe('probeWorkflowSlots', () => {
       ]
     })
     const slots = probeWorkflowSlots(graph)
-    expect(slotSummary(slots)).toEqual({ text: 1, image: 1, audio: 2 })
-    expect(slots.find((s) => s.mediaType === 'audio')?.fieldName).toBe('ref_audios.ref_audio_0')
+    expect(slotSummary(slots)).toEqual({ text: 1, image: 1, audio: 0 })
+    expect(slots.find((s) => s.mediaType === 'image')?.fieldName).toBe('image')
   })
 })

@@ -48,10 +48,8 @@ function probeUiFormat(nodes: UiNode[]): WorkflowSlot[] {
       const type = (input.type ?? '').toUpperCase()
       if (input.link !== null && input.link !== undefined) continue
       let mediaType: WorkflowSlot['mediaType'] = 'other'
-      if (type === 'AUDIO' && /^ref_audios\./.test(name)) mediaType = 'audio'
-      else if (type === 'AUDIO' && /loadaudio/i.test(classType) && name === 'audio') mediaType = 'audio'
-      else if (type === 'IMAGE' && /^ref_images\./.test(name)) mediaType = 'image'
-      else if (type === 'IMAGE' && /loadimage/i.test(classType) && name === 'image') mediaType = 'image'
+      if (/loadaudio/i.test(classType) && name === 'audio') mediaType = 'audio'
+      else if (/loadimage/i.test(classType) && name === 'image') mediaType = 'image'
       else if (type === 'STRING' && (name === 'prompt' || name === 'text')) mediaType = 'text'
       if (mediaType === 'other') continue
       slots.push({
@@ -63,8 +61,7 @@ function probeUiFormat(nodes: UiNode[]): WorkflowSlot[] {
       })
     }
   }
-  const openRefImages = slots.filter((s) => s.mediaType === 'image' && /^ref_images\./.test(s.fieldName)).length
-  return openRefImages > 0 ? slots.filter((s) => !/^LoadImage$/i.test(s.classType)) : slots
+  return slots
 }
 
 export function probeWorkflowSlots(graphJson: string): WorkflowSlot[] {
@@ -82,21 +79,11 @@ export function probeWorkflowSlots(graphJson: string): WorkflowSlot[] {
   for (const [nodeId, node] of Object.entries(graph)) {
     const classType = node.class_type ?? ''
     const inputs = node.inputs ?? {}
-    const hasRefImages = Object.keys(inputs).some((k) => /^ref_images\./.test(k))
     for (const [fieldName, value] of Object.entries(inputs)) {
       if (typeof value !== 'string') continue
       const mediaType = mediaOf(classType, fieldName, value)
       if (mediaType === 'other') continue
       slots.push({ nodeId, classType, fieldName, mediaType, currentValue: value })
-    }
-    // H3 的 ref_audios 是可选输入：未连接时 API JSON 里不会出现，按节点能力补齐
-    if (hasRefImages && /MiniMaxH3ReferenceToVideo/i.test(classType)) {
-      for (let i = 0; i < 3; i++) {
-        const fieldName = `ref_audios.ref_audio_${i}`
-        if (!slots.some((s) => s.nodeId === nodeId && s.fieldName === fieldName)) {
-          slots.push({ nodeId, classType, fieldName, mediaType: 'audio' })
-        }
-      }
     }
   }
   return slots
