@@ -76,3 +76,61 @@ describe('agentService', () => {
     projects.close({ path: project.path })
   })
 })
+
+describe('agentService 付费授权', () => {
+  it('blocks paid tool without authorization', async () => {
+    const { projects, project } = setup()
+    const svc = createAgentService({
+      getDb: (p) => projects.getDb(p),
+      script: {} as never,
+      storyboard: {} as never,
+      prompt: {} as never,
+      image: { async generate() { return { path: '资产/generated/x.png' } } }
+    })
+    await expect(
+      svc.execute({ projectPath: project.path, tool: 'generate_image', args: { prompt: '一只猫' } })
+    ).rejects.toThrowError(/授权/)
+    projects.close({ path: project.path })
+  })
+
+  it('runs paid tool after single authorization and consumes it', async () => {
+    const { projects, project } = setup()
+    let calls = 0
+    const svc = createAgentService({
+      getDb: (p) => projects.getDb(p),
+      script: {} as never,
+      storyboard: {} as never,
+      prompt: {} as never,
+      image: {
+        async generate() {
+          calls++
+          return { path: '资产/generated/x.png' }
+        }
+      }
+    })
+    expect(svc.paidAuth({ projectPath: project.path }).mode).toBe('none')
+    svc.grantPaid({ projectPath: project.path, mode: 'once' })
+    const r = await svc.execute({ projectPath: project.path, tool: 'generate_image', args: { prompt: '一只猫' } })
+    expect(r.summary).toContain('已生成图片')
+    expect(calls).toBe(1)
+    expect(svc.paidAuth({ projectPath: project.path }).mode).toBe('none')
+    projects.close({ path: project.path })
+  })
+
+  it('counts down multi authorization', async () => {
+    const { projects, project } = setup()
+    const svc = createAgentService({
+      getDb: (p) => projects.getDb(p),
+      script: {} as never,
+      storyboard: {} as never,
+      prompt: {} as never,
+      image: { async generate() { return { path: 'a.png' } } }
+    })
+    svc.grantPaid({ projectPath: project.path, mode: 'times', times: 2 })
+    await svc.execute({ projectPath: project.path, tool: 'generate_image', args: { prompt: 'a' } })
+    expect(svc.paidAuth({ projectPath: project.path })).toEqual({ mode: 'times', remaining: 1 })
+    await svc.execute({ projectPath: project.path, tool: 'generate_image', args: { prompt: 'b' } })
+    expect(svc.paidAuth({ projectPath: project.path }).mode).toBe('none')
+    projects.close({ path: project.path })
+  })
+})

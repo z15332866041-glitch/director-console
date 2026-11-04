@@ -51,6 +51,11 @@ const api = {
     chat: (input: { projectPath: string; message: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.chat, input),
     execute: (input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResult<unknown>> =>
       invoke(IPC.agent.execute, input),
+    runPlan: (input: { projectPath: string; steps: { tool: string; args: Record<string, unknown>; reason?: string }[] }): Promise<DcResult<unknown>> =>
+      invoke(IPC.agent.runPlan, input),
+    paidAuth: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.paidAuth, input),
+    grantPaid: (input: { projectPath: string; mode: 'once' | 'times' | 'always'; times?: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.agent.grantPaid, input),
     history: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.history, input)
   },
   diagnostics: {

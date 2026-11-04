@@ -264,16 +264,6 @@ if (!gotLock) {
     registerStoryboardChannels(storyboardService, getLlm)
 
     registerPromptChannels(promptService, getLlm)
-    registerAgentChannels(
-      createAgentService({
-        getDb: (p) => projectService.getDb(p),
-        script: scriptService,
-        storyboard: storyboardService,
-        prompt: promptService,
-        llmFor: () => getLlm()
-      }),
-      () => getLlm()
-    )
     const getImageProvider = (): ReturnType<typeof createOpenAiImage> => {
       const key = secretService.get('agnes') ?? secretService.get('openai')
       if (!key) throw appError('auth', 'AUTH', '未配置生图 Key：请到设置页填写 Agnes 或 OpenAI')
@@ -430,44 +420,57 @@ if (!gotLock) {
         payload: { interrupted: interrupted.interrupted, finishedBatches: reconciled.finished }
       })
     }
-    registerGenerationChannels(
-      generationService,
-      (projectPath) =>
-        createRunningHubExecutor(projectPath, {
-          getDb: (p) => projectService.getDb(p),
-          client: getRunningHub(),
-          silencePath: [join(process.resourcesPath, 'templates', 'silence-2s.wav'), join(app.getAppPath(), '..', '..', 'templates', 'silence-2s.wav')].find(
-            (c) => existsSync(c)
-          ),
-          onUsage: (info) => {
-            usageService.record({
-              projectPath: info.projectPath,
-              kind: 'video',
-              provider: 'runninghub',
-              refId: info.taskId,
-              meta: { segmentNo: info.segmentNo, elapsedMs: info.elapsedMs }
-            })
-          }
-        }),
-      auditService
-    )
-    registerBatchChannels(batchService)
-    registerCostChannels(createCostService({ getDb: (p) => projectService.getDb(p) }))
-    registerAssetChannels(
-      assetService,
-      createImageService({
+    const executorFor = (projectPath: string): ReturnType<typeof createRunningHubExecutor> =>
+      createRunningHubExecutor(projectPath, {
         getDb: (p) => projectService.getDb(p),
+        client: getRunningHub(),
+        silencePath: [join(process.resourcesPath, 'templates', 'silence-2s.wav'), join(app.getAppPath(), '..', '..', 'templates', 'silence-2s.wav')].find(
+          (c) => existsSync(c)
+        ),
         onUsage: (info) => {
           usageService.record({
             projectPath: info.projectPath,
-            kind: 'image',
-            provider: info.provider,
-            refId: info.assetId,
-            meta: { references: info.references }
+            kind: 'video',
+            provider: 'runninghub',
+            refId: info.taskId,
+            meta: { segmentNo: info.segmentNo, elapsedMs: info.elapsedMs }
           })
         }
+      })
+    registerGenerationChannels(generationService, executorFor, auditService)
+    registerBatchChannels(batchService)
+    registerCostChannels(createCostService({ getDb: (p) => projectService.getDb(p) }))
+    const imageService = createImageService({
+      getDb: (p) => projectService.getDb(p),
+      onUsage: (info) => {
+        usageService.record({
+          projectPath: info.projectPath,
+          kind: 'image',
+          provider: info.provider,
+          refId: info.assetId,
+          meta: { references: info.references }
+        })
+      }
+    })
+    registerAssetChannels(assetService, imageService, getImageProvider)
+
+    registerAgentChannels(
+      createAgentService({
+        getDb: (p) => projectService.getDb(p),
+        script: scriptService,
+        storyboard: storyboardService,
+        prompt: promptService,
+        llmFor: () => getLlm(),
+        image: {
+          generate: (input) => imageService.generate({ ...input, provider: getImageProvider() })
+        },
+        videoRun: async (projectPath, args) => {
+          batchService.create({ projectPath, segmentFrom: args.segmentFrom, segmentTo: args.segmentTo })
+          const r = await generationService.runQueue({ projectPath, executor: executorFor(projectPath) })
+          return { processed: r.processed, failed: r.failed }
+        }
       }),
-      getImageProvider
+      () => getLlm()
     )
 
     createWindow()

@@ -98,6 +98,9 @@ export const IPC = {
   agent: {
     chat: 'dc:agent:chat',
     execute: 'dc:agent:execute',
+    runPlan: 'dc:agent:runPlan',
+    paidAuth: 'dc:agent:paidAuth',
+    grantPaid: 'dc:agent:grantPaid',
     history: 'dc:agent:history'
   },
   diagnostics: {

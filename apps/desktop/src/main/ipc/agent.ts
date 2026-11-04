@@ -15,5 +15,23 @@ export function registerAgentChannels(svc: AgentService, getLlm: () => LlmLike):
     z.object({ projectPath: z.string().min(1), tool: z.string().min(1), args: z.record(z.string(), z.unknown()) }),
     (input) => svc.execute({ projectPath: input.projectPath, tool: input.tool, args: input.args })
   )
+  register(
+    IPC.agent.runPlan,
+    z.object({
+      projectPath: z.string().min(1),
+      steps: z.array(z.object({ tool: z.string().min(1), args: z.record(z.string(), z.unknown()), reason: z.string().optional() })).min(1)
+    }),
+    (input) => svc.runPlan({ projectPath: input.projectPath, steps: input.steps.map((s) => ({ tool: s.tool, args: s.args, reason: s.reason ?? '' })) })
+  )
+  register(IPC.agent.paidAuth, z.object({ projectPath: z.string().min(1) }), (input) => svc.paidAuth(input))
+  register(
+    IPC.agent.grantPaid,
+    z.object({
+      projectPath: z.string().min(1),
+      mode: z.enum(['once', 'times', 'always']),
+      times: z.number().int().positive().max(99).optional()
+    }),
+    (input) => svc.grantPaid(input)
+  )
   register(IPC.agent.history, z.object({ projectPath: z.string().min(1) }), (input) => svc.history(input))
 }
