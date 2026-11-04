@@ -44,6 +44,15 @@ describe('audioAssignService', () => {
     projects.close({ path: project.path })
   })
 
+  it('applies seedance 2.5 limits', () => {
+    const { projects, project, assign } = setup()
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1, target: 'seedance-2.5' })
+    expect(r.limits.maxClips).toBe(10)
+    expect(r.limits.maxTotalSec).toBe(30)
+    expect(r.valid).toBe(true)
+    projects.close({ path: project.path })
+  })
+
   it('writes allocation file for all segments', () => {
     const { projects, project, assign } = setup()
     const all = assign.allocateAll({ projectPath: project.path })

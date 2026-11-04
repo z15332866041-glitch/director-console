@@ -2,18 +2,22 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
-import { allocateAudioRefs } from '@dc/core'
-import type { AudioAllocation, VoiceSample } from '@dc/core'
+import { AUDIO_LIMITS, allocateAudioRefs, validateAudioPlan } from '@dc/core'
+import type { AudioAllocation, AudioTarget, VoiceSample } from '@dc/core'
 import { commitAll } from './workspaceService'
 
 export interface SegmentAllocation extends AudioAllocation {
   segmentNo: number
   speakers: string[]
+  target: AudioTarget
+  limits: { maxClips: number; maxTotalSec: number; allowAudioOnly: boolean }
+  valid: boolean
+  problem: string
 }
 
 export interface AudioAssignService {
-  allocateSegment(input: { projectPath: string; segmentNo: number }): SegmentAllocation
-  allocateAll(input: { projectPath: string }): SegmentAllocation[]
+  allocateSegment(input: { projectPath: string; segmentNo: number; target?: AudioTarget }): SegmentAllocation
+  allocateAll(input: { projectPath: string; target?: AudioTarget }): SegmentAllocation[]
 }
 
 function samplesOf(db: DatabaseSync): VoiceSample[] {
@@ -36,28 +40,46 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
     return db
   }
 
-  function allocate(projectPath: string, segmentNo: number): SegmentAllocation {
+  function allocate(projectPath: string, segmentNo: number, target: AudioTarget = 'h3'): SegmentAllocation {
     const db = dbOf(projectPath)
     const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(segmentNo) as { id: string } | undefined
     if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
     const shots = db.prepare('SELECT speaker FROM shot WHERE segment_id = ? ORDER BY no').all(seg.id) as { speaker: string | null }[]
     const speakers = [...new Set(shots.map((s) => (s.speaker ?? '').trim()).filter((s) => s && s !== '未知'))]
-    const allocation = allocateAudioRefs(speakers, samplesOf(db))
-    return { segmentNo, speakers, ...allocation }
+    const limits = AUDIO_LIMITS[target]
+    const allocation = allocateAudioRefs(speakers, samplesOf(db), {
+      maxClips: limits.maxClips,
+      maxTotalSec: limits.maxTotalSec,
+      perClipMax: limits.perClipMax
+    })
+    const check = validateAudioPlan(target, {
+      clipCount: allocation.clips.length,
+      totalSec: allocation.totalSec,
+      hasVisualRef: true
+    })
+    return {
+      segmentNo,
+      speakers,
+      ...allocation,
+      target,
+      limits: { maxClips: limits.maxClips, maxTotalSec: limits.maxTotalSec, allowAudioOnly: limits.allowAudioOnly },
+      valid: check.ok,
+      problem: check.message
+    }
   }
 
   return {
-    allocateSegment({ projectPath, segmentNo }) {
-      return allocate(projectPath, segmentNo)
+    allocateSegment({ projectPath, segmentNo, target }) {
+      return allocate(projectPath, segmentNo, target ?? 'h3')
     },
 
-    allocateAll({ projectPath }) {
+    allocateAll({ projectPath, target }) {
       const db = dbOf(projectPath)
       const segs = db.prepare('SELECT no FROM segment ORDER BY no').all() as { no: number }[]
-      const all = segs.map((s) => allocate(projectPath, s.no))
+      const all = segs.map((s) => allocate(projectPath, s.no, target ?? 'h3'))
       mkdirSync(join(projectPath, '剧本'), { recursive: true })
       writeFileSync(join(projectPath, '剧本', '音频分配.json'), JSON.stringify(all, null, 2), 'utf-8')
-      commitAll(projectPath, `[⑩音色] 音频分配: ${all.length} 段`)
+      commitAll(projectPath, `[⑩音色] 音频分配(${target ?? 'h3'}): ${all.length} 段`)
       return all
     }
   }

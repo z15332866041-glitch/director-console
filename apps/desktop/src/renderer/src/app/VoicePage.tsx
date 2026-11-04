@@ -22,8 +22,18 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
   const [duration, setDuration] = useState(10)
   const [isLead, setIsLead] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [target, setTarget] = useState<'h3' | 'seedance-2.0' | 'seedance-2.5'>('h3')
   const [alloc, setAlloc] = useState<
-    { segmentNo: number; speakers: string[]; clips: { character: string; durationSec: number }[]; totalSec: number; missing: string[] }[]
+    {
+      segmentNo: number
+      speakers: string[]
+      clips: { character: string; durationSec: number }[]
+      totalSec: number
+      missing: string[]
+      target: string
+      valid: boolean
+      problem: string
+    }[]
   >([])
 
   const load = async (): Promise<void> => {
@@ -43,7 +53,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
   const allocate = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
-    const r = await window.dc.voice.allocateAll({ projectPath: project.path })
+    const r = await window.dc.voice.allocateAll({ projectPath: project.path, target })
     setBusy(false)
     if (r.ok) {
       setAlloc(r.data)
@@ -120,6 +130,11 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
       </div>
 
       <div className="row">
+        <Select value={target} onChange={(e) => setTarget(e.target.value as 'h3' | 'seedance-2.0' | 'seedance-2.5')}>
+          <option value="h3">H3（≤3 条 / 15s）</option>
+          <option value="seedance-2.0">Seedance 2.0（≤3 条 / 15s，不能仅音频）</option>
+          <option value="seedance-2.5">Seedance 2.5（≤10 条 / 30s）</option>
+        </Select>
         <Button type="button" variant="ghost" onClick={() => void allocate()} disabled={busy}>
           计算本片音频分配
         </Button>
@@ -135,6 +150,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
               <th>分配</th>
               <th>合计</th>
               <th>缺口</th>
+              <th>校验</th>
             </tr>
           </thead>
           <tbody>
@@ -145,6 +161,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
                 <td>{a.clips.map((c) => `${c.character} ${c.durationSec}s`).join(' + ') || '—'}</td>
                 <td>{a.totalSec}s</td>
                 <td className={a.missing.length ? 'issue-warn' : 'muted'}>{a.missing.join('、') || '无'}</td>
+                <td className={a.valid ? 'muted' : 'issue-warn'}>{a.valid ? '通过' : a.problem}</td>
               </tr>
             ))}
           </tbody>

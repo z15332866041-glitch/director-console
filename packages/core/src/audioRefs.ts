@@ -1,3 +1,35 @@
+export type AudioTarget = 'h3' | 'seedance-2.0' | 'seedance-2.5'
+
+export interface AudioLimits {
+  maxClips: number
+  maxTotalSec: number
+  perClipMax: number
+  allowAudioOnly: boolean
+}
+
+export const AUDIO_LIMITS: Record<AudioTarget, AudioLimits> = {
+  h3: { maxClips: 3, maxTotalSec: 15, perClipMax: 15, allowAudioOnly: true },
+  'seedance-2.0': { maxClips: 3, maxTotalSec: 15, perClipMax: 15, allowAudioOnly: false },
+  'seedance-2.5': { maxClips: 10, maxTotalSec: 30, perClipMax: 30, allowAudioOnly: true }
+}
+
+export function validateAudioPlan(
+  target: AudioTarget,
+  plan: { clipCount: number; totalSec: number; hasVisualRef: boolean }
+): { ok: boolean; message: string } {
+  const limits = AUDIO_LIMITS[target]
+  if (plan.clipCount > limits.maxClips) {
+    return { ok: false, message: `${target} 最多 ${limits.maxClips} 条参考音频，当前 ${plan.clipCount} 条` }
+  }
+  if (plan.totalSec > limits.maxTotalSec) {
+    return { ok: false, message: `${target} 参考音频合计 ≤${limits.maxTotalSec}s，当前 ${plan.totalSec}s` }
+  }
+  if (!limits.allowAudioOnly && !plan.hasVisualRef) {
+    return { ok: false, message: `${target} 不能只用音频，必须同时带参考图或参考视频` }
+  }
+  return { ok: true, message: '' }
+}
+
 export interface VoiceSample {
   character: string
   path: string
