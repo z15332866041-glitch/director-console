@@ -6,7 +6,7 @@ import { appError, ScriptExtractionSchema, ScriptStructuredSchema } from '@dc/co
 import type { LlmRequest, Result, ScriptDoc, ScriptExtraction, ScriptStructured } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 import { parseScript, parseText } from './scriptParser'
-import { buildExtractionRequest, parseExtraction } from './scriptStructure'
+import { buildExtractionRequest, parseDialogueFallback, parseExtraction } from './scriptStructure'
 import { extOf, extractDocxText, extractPdfText } from './scriptExtract'
 
 export interface LlmLike {
@@ -85,14 +85,25 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       const request = buildExtractionRequest(structured)
       const result = await llm.completeJson(request, parseExtraction)
       if (!result.ok) throw result.error
-      const merged: ScriptStructured = { ...structured, extraction: result.data }
+      const extraction = result.data
+      if (extraction.dialogue.length === 0) {
+        const fallback = parseDialogueFallback(structured)
+        if (fallback.length > 0) {
+          extraction.dialogue = fallback as typeof extraction.dialogue
+          extraction.suggestions = [
+            ...extraction.suggestions,
+            `LLM 未返回台词，已用程序兜底抽取 ${fallback.length} 条，请核对说话人与断句`
+          ]
+        }
+      }
+      const merged: ScriptStructured = { ...structured, extraction }
       db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), row.id)
       writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')
       commitAll(
         projectPath,
-        `[②剧本] 结构化: ${result.data.docType}，角色 ${result.data.characters.length} / 场景 ${result.data.scenes.length} / 台词 ${result.data.dialogue.length}`
+        `[②剧本] 结构化: ${extraction.docType}，角色 ${extraction.characters.length} / 场景 ${extraction.scenes.length} / 台词 ${extraction.dialogue.length}`
       )
-      return result.data
+      return extraction
     },
 
     saveExtraction({ projectPath, extraction }) {
