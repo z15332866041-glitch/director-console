@@ -25,6 +25,11 @@ export function registerScriptChannels(
     if (r.canceled || !filePath) throw appError('validate', 'VALIDATION', '未选择文件')
     return svc.importScript({ projectPath, sourcePath: filePath })
   })
+  register(
+    IPC.script.importPath,
+    z.object({ projectPath: z.string().min(1), sourcePath: z.string().min(1) }),
+    ({ projectPath, sourcePath }) => svc.importScript({ projectPath, sourcePath })
+  )
   register(IPC.script.get, projectSchema, ({ projectPath }) => svc.get({ projectPath }))
   register(
     IPC.script.reconcile,

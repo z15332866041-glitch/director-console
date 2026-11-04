@@ -101,6 +101,10 @@ export function parseScript(buf: Buffer): { structured: ScriptStructured; encodi
     const structured = parseText(extractDocxText(buf))
     return { structured, encoding: 'utf-8' }
   }
+  if (buf.length > 4 && buf.readUInt32LE(0) === 0x04034b50) {
+    const structured = parseText(extractDocxText(buf))
+    return { structured, encoding: 'utf-8' }
+  }
   const decoded = decodeText(buf)
   return { structured: parseText(decoded.text), encoding: decoded.encoding }
 }
