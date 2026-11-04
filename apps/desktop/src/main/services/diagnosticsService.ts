@@ -8,10 +8,27 @@ export interface DiagItem {
   name: string
   ok: boolean
   detail: string
+  hint?: string
+}
+
+export interface DiagPaths {
+  ocr: string[]
+  face: string[]
+  asrModel: string[]
+  ffmpeg: string[]
+  python: string[]
 }
 
 export interface DiagnosticsService {
   run(input: { projectPath?: string }): Promise<{ items: DiagItem[]; okCount: number; failCount: number }>
+}
+
+function firstExisting(list: string[]): string | null {
+  for (const p of list) {
+    if (p === 'python' || p === 'ffmpeg') return p
+    if (p && existsSync(p)) return p
+  }
+  return null
 }
 
 export function createDiagnosticsService(deps: {
@@ -19,32 +36,56 @@ export function createDiagnosticsService(deps: {
   pingSidecar: () => Promise<{ ok: boolean; version?: string; message?: string }>
   listKeys: () => SecretInfo[]
   templatesDir: () => string
+  paths: () => DiagPaths
 }): DiagnosticsService {
   return {
     async run({ projectPath }) {
       const items: DiagItem[] = []
-      const add = (name: string, ok: boolean, detail: string): void => {
-        items.push({ name, ok, detail })
+      const add = (name: string, ok: boolean, detail: string, hint?: string): void => {
+        items.push({ name, ok, detail, ...(hint ? { hint } : {}) })
       }
 
-      add('Electron', true, `${process.versions['electron'] ?? '—'} / Node ${process.versions.node} / Chromium ${process.versions.chrome ?? '—'}`)
+      add(
+        'Electron',
+        true,
+        `${process.versions['electron'] ?? '—'} / Node ${process.versions.node} / Chromium ${process.versions.chrome ?? '—'}`
+      )
 
       try {
         const out = execFileSync('git', ['--version'], { encoding: 'utf-8' }).trim()
         add('Git', true, out)
       } catch (e) {
-        add('Git', false, `不可用：${e instanceof Error ? e.message : String(e)}`)
+        add('Git', false, `不可用：${e instanceof Error ? e.message : String(e)}`, '安装 Git 并确认在 PATH 中')
       }
 
       const ping = await deps.pingSidecar()
-      add('Python sidecar', ping.ok, ping.ok ? `pong ${ping.version ?? ''}` : (ping.message ?? '无响应'))
+      add('Python sidecar', ping.ok, ping.ok ? `pong ${ping.version ?? ''}` : (ping.message ?? '无响应'), '重装应用或查看安装目录下 sidecar')
 
       const tpl = deps.templatesDir()
       add('模板目录', existsSync(join(tpl, 'styles')), tpl)
 
-      const keys = deps.listKeys()
-      const present = keys.map((k) => k.provider)
-      add('供应商密钥', present.length > 0, present.length ? present.join(' / ') : '一个都没填')
+      // 密钥：逐个检查，缺什么直接说
+      const keys = deps.listKeys().map((k) => k.provider) as string[]
+      const need: { id: string; label: string; hint: string }[] = [
+        { id: 'openai', label: 'LLM / VLM', hint: '设置页填 OpenAI 兼容 Key（opencode go / 智谱 / 通义等）' },
+        { id: 'runninghub', label: 'RunningHub', hint: '设置页填 RunningHub API Key，用于视频生成' },
+        { id: 'agnes', label: 'Agnes', hint: '设置页填 Agnes Key，用于生图' }
+      ]
+      for (const n of need) {
+        add(`密钥 · ${n.label}`, keys.includes(n.id), keys.includes(n.id) ? '已保存' : '未配置', n.hint)
+      }
+
+      const paths = deps.paths()
+      const ocr = firstExisting(paths.ocr)
+      add('OCR 模型', Boolean(ocr), ocr ?? '未找到 det.onnx/rec.onnx', '随安装包分发；也可用 DC_OCR_MODEL 指定目录')
+      const face = firstExisting(paths.face)
+      add('人脸模型', Boolean(face), face ?? '未找到 yunet.onnx/w600k_r50.onnx', '随安装包分发；也可用 DC_FACE_MODEL 指定目录')
+      const asrModel = firstExisting(paths.asrModel)
+      add('ASR 模型', Boolean(asrModel), asrModel ?? '未找到 SenseVoice', '把 SenseVoice 放到纯 ASCII 路径，并用 DC_ASR_MODEL 指定')
+      const python = firstExisting(paths.python)
+      add('ASR Python', Boolean(python), python ?? '未找到带 funasr 的 Python', '设置 DC_ASR_PYTHON 指向可用 Python')
+      const ffmpeg = firstExisting(paths.ffmpeg)
+      add('ffmpeg', Boolean(ffmpeg), ffmpeg ?? '未找到', '设置 DC_FFMPEG，或把 ffmpeg 放进 PATH')
 
       if (projectPath) {
         const db = deps.getDb(projectPath)
@@ -52,12 +93,12 @@ export function createDiagnosticsService(deps: {
           const v = db.prepare('PRAGMA user_version').get() as { user_version: number }
           add('项目数据库', true, `user_version=${v.user_version}`)
         } else {
-          add('项目数据库', false, '未能打开 app.db')
+          add('项目数据库', false, '未能打开 app.db', '重新打开项目')
         }
         try {
           const fs = statfsSync(projectPath)
           const freeGb = (Number(fs.bavail) * Number(fs.bsize)) / 1024 ** 3
-          add('磁盘剩余', freeGb > 2, `${freeGb.toFixed(1)} GB`)
+          add('磁盘剩余', freeGb > 2, `${freeGb.toFixed(1)} GB`, freeGb > 2 ? undefined : '清理磁盘，至少留 2GB')
         } catch (e) {
           add('磁盘剩余', false, String(e))
         }

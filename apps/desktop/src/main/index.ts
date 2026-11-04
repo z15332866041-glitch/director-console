@@ -163,7 +163,28 @@ if (!gotLock) {
         templatesDir: () => {
           const candidates = [join(process.resourcesPath, 'templates'), join(app.getAppPath(), '..', '..', 'templates')]
           return candidates.find((c) => existsSync(c)) ?? candidates[1]!
-        }
+        },
+        paths: () => ({
+          ocr: [
+            process.env['DC_OCR_MODEL'] ?? '',
+            join(process.resourcesPath, 'models', 'ocr'),
+            join(app.getAppPath(), '..', '..', '..', '.tmp', 'models', 'ocr'),
+            'D:\\work\\.tmp\\models\\ocr'
+          ],
+          face: [
+            process.env['DC_FACE_MODEL'] ?? '',
+            join(process.resourcesPath, 'models', 'face'),
+            join(app.getAppPath(), '..', '..', '..', '.tmp', 'models', 'face', 'buffalo_l'),
+            'D:\\work\\.tmp\\models\\face\\buffalo_l'
+          ],
+          asrModel: [
+            process.env['DC_ASR_MODEL'] ?? '',
+            join(process.env['LOCALAPPDATA'] ?? '', 'director-console', 'models', 'sensevoice'),
+            'D:\\work\\.tmp\\models\\sensevoice'
+          ],
+          ffmpeg: [process.env['DC_FFMPEG'] ?? '', join(process.resourcesPath, 'ffmpeg', 'ffmpeg.exe'), 'ffmpeg'],
+          python: [process.env['DC_ASR_PYTHON'] ?? '', 'D:\\dev\\asr-runtime\\runtime\\python.exe', 'python']
+        })
       })
     )
     const audioAssignService = createAudioAssignService({ getDb: (p) => projectService.getDb(p) })

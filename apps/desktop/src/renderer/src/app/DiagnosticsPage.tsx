@@ -7,6 +7,7 @@ interface Item {
   name: string
   ok: boolean
   detail: string
+  hint?: string
 }
 
 export function DiagnosticsPage({ project }: { project: Project | null }): React.JSX.Element {
@@ -46,6 +47,7 @@ export function DiagnosticsPage({ project }: { project: Project | null }): React
               <th>项</th>
               <th>状态</th>
               <th>详情</th>
+              <th>怎么办</th>
             </tr>
           </thead>
           <tbody>
@@ -54,6 +56,7 @@ export function DiagnosticsPage({ project }: { project: Project | null }): React
                 <td>{i.name}</td>
                 <td className={i.ok ? 'muted' : 'issue-warn'}>{i.ok ? '通过' : '失败'}</td>
                 <td className="muted">{i.detail}</td>
+                <td className="muted">{i.hint ?? ''}</td>
               </tr>
             ))}
           </tbody>
