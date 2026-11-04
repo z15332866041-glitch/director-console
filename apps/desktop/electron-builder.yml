@@ -1,0 +1,22 @@
+appId: cn.directorconsole.app
+productName: DirectorConsole
+directories:
+  output: ../../release
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: ../../templates
+    to: templates
+  - from: ../../engine/sidecar
+    to: sidecar
+    filter:
+      - "**/*"
+      - "!__pycache__/**"
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+  artifactName: director-console-${version}-${arch}.${ext}

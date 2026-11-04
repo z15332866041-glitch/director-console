@@ -7,7 +7,9 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "package:dir": "electron-builder --win dir",
+    "package:portable": "electron-builder --win portable"
   },
   "dependencies": {
     "@dc/adapters": "workspace:*",
@@ -23,11 +25,14 @@
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^5.0.0",
     "electron": "^38.0.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^4.0.0",
     "pdf-lib": "^1.17.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "vite": "^7.0.0",
     "vitest": "^3.2.0"
-  }
+  },
+  "description": "导演台：AI 短剧本地生产操作系统",
+  "author": "Director Console"
 }

@@ -209,7 +209,12 @@ if (!gotLock) {
     )
     registerEngineChannels(() => {
       if (!sidecar) {
-        const script = join(app.getAppPath(), '..', '..', 'engine', 'sidecar', 'main.py')
+        const candidates = [
+          join(process.resourcesPath, 'sidecar', 'main.py'),
+          join(app.getAppPath(), '..', '..', 'engine', 'sidecar', 'main.py'),
+          join(app.getAppPath(), '..', '..', '..', 'engine', 'sidecar', 'main.py')
+        ]
+        const script = candidates.find((c) => existsSync(c)) ?? candidates[0]!
         sidecar = createSidecar({ scriptPath: script })
       }
       return sidecar

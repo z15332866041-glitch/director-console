@@ -14,7 +14,9 @@
     "test": "pnpm -r test",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "env:check": "pwsh -File scripts/env-check.ps1",
-    "start": "node scripts/dev.mjs"
+    "start": "node scripts/dev.mjs",
+    "package:dir": "pnpm --filter @dc/desktop build && pnpm --filter @dc/desktop package:dir",
+    "package:portable": "pnpm --filter @dc/desktop build && pnpm --filter @dc/desktop package:portable"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",
