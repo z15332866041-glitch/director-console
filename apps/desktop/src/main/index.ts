@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, protocol, safeStorage } from 'electron'
 import { appError } from '@dc/contracts'
 import { existsSync , readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, isAbsolute, extname } from 'node:path'
 import { initLogger, log } from './log/logger'
 import { registerAppChannels } from './ipc/register'
 import { registerProjectChannels } from './ipc/project'
@@ -277,11 +277,55 @@ if (!gotLock) {
           'D:\\work\\.tmp\\models\\face\\buffalo_l'
         ]
       }),
-      () => async () => {
-        if (!secretService.get('openai')) {
-          throw appError('auth', 'AUTH', '未配置 VLM Key（LLM 供应商未定）')
+      () => async ({ images }: { images: string[] }) => {
+        const cfg = llmConfigService.get()
+        const key = secretService.get(cfg.provider)
+        if (!key) throw appError('auth', 'AUTH', `未配置 ${cfg.provider} Key：请到设置页填写后再做 VLM 抽检`)
+        const parts: { type: string; text?: string; image_url?: { url: string } }[] = [
+          {
+            type: 'text',
+            text:
+              '第 1 张是角色参考图，其余是待检画面。请判断每张待检画面与参考角色是否存在特征冲突（发型、脸型、五官、年龄、服装、配饰）。' +
+              '只输出 JSON 数组，元素为 {"image": "文件名", "verdict": "pass"|"suspect", "reason": "简述"}，不要输出其他文字。'
+          }
+        ]
+        for (const img of images) {
+          const abs = isAbsolute(img) ? img : join(activeProjectPath || '', img)
+          const ext = extname(abs).toLowerCase()
+          const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+          parts.push({ type: 'image_url', image_url: { url: `data:${mime};base64,${readFileSync(abs).toString('base64')}` } })
         }
-        throw appError('run', 'PROVIDER_ERROR', 'VLM 图像理解通道待供应商确认后接入')
+        const resp = await fetch(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${key}`,
+            ...(cfg.headers ?? {}),
+            'x-opencode-session': cfg.baseUrl.includes('opencode.ai') ? randomUUID() : undefined
+          } as Record<string, string>,
+          body: JSON.stringify({
+            model: cfg.model,
+            messages: [{ role: 'user', content: parts }],
+            max_tokens: 2000,
+            temperature: 0.1
+          })
+        })
+        if (!resp.ok) {
+          throw appError('run', 'PROVIDER_ERROR', `VLM 请求失败（${resp.status}）：${(await resp.text()).slice(0, 200)}`)
+        }
+        const body = (await resp.json()) as { choices?: { message?: { content?: string } }[] }
+        const content = body.choices?.[0]?.message?.content ?? ''
+        const m = content.match(/\[[\s\S]*\]/)
+        if (!m) throw appError('run', 'PROVIDER_ERROR', `VLM 返回无法解析：${content.slice(0, 200)}`)
+        const arr = JSON.parse(m[0]) as { image?: string; verdict?: string; reason?: string }[]
+        return {
+          ok: true as const,
+          data: arr.map((x, i) => ({
+            image: x.image ?? images[i + 1] ?? `image-${i}`,
+            verdict: x.verdict === 'suspect' ? ('suspect' as const) : ('pass' as const),
+            reason: x.reason ?? ''
+          }))
+        }
       }
     )
     registerEngineChannels(() => {
