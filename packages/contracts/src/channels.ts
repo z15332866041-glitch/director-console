@@ -96,7 +96,8 @@ export const IPC = {
     get: 'dc:report:get'
   },
   diagnostics: {
-    run: 'dc:diagnostics:run'
+    run: 'dc:diagnostics:run',
+    export: 'dc:diagnostics:export'
   },
   usage: {
     list: 'dc:usage:list',

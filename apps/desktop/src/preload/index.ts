@@ -48,7 +48,8 @@ const api = {
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.get, input)
   },
   diagnostics: {
-    run: (input: { projectPath?: string }): Promise<DcResult<unknown>> => invoke(IPC.diagnostics.run, input)
+    run: (input: { projectPath?: string }): Promise<DcResult<unknown>> => invoke(IPC.diagnostics.run, input),
+    export: (input: { projectPath?: string }): Promise<DcResult<unknown>> => invoke(IPC.diagnostics.export, input)
   },
   voice: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.list, input),

@@ -39,6 +39,7 @@ export interface DcApi {
     get(input: { projectPath: string }): Promise<DcResultOrError<{ md: string | null; manifest: unknown }>>
   }
   diagnostics: {
+    export(input: { projectPath?: string }): Promise<DcResultOrError<{ file: string }>>
     run(input: { projectPath?: string }): Promise<
       DcResultOrError<{ items: { name: string; ok: boolean; detail: string }[]; okCount: number; failCount: number }>
     >

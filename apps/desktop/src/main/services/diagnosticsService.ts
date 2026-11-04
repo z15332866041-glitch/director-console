@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, statfsSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SecretInfo } from '@dc/contracts'
@@ -21,6 +21,7 @@ export interface DiagPaths {
 
 export interface DiagnosticsService {
   run(input: { projectPath?: string }): Promise<{ items: DiagItem[]; okCount: number; failCount: number }>
+  exportBundle(input: { projectPath?: string }): Promise<{ file: string }>
 }
 
 function firstExisting(list: string[]): string | null {
@@ -37,7 +38,12 @@ export function createDiagnosticsService(deps: {
   listKeys: () => SecretInfo[]
   templatesDir: () => string
   paths: () => DiagPaths
+  logsDir?: () => string
+  llmConfig?: () => unknown
 }): DiagnosticsService {
+  const redact = (text: string): string =>
+    text.replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***').replace(/(Bearer\s+)[A-Za-z0-9._-]{8,}/gi, '$1***')
+
   return {
     async run({ projectPath }) {
       const items: DiagItem[] = []
@@ -108,6 +114,42 @@ export function createDiagnosticsService(deps: {
 
       const failCount = items.filter((i) => !i.ok).length
       return { items, okCount: items.length - failCount, failCount }
+    },
+
+    async exportBundle({ projectPath }) {
+      const run = await this.run({ ...(projectPath ? { projectPath } : {}) })
+      let logTail = ''
+      try {
+        const dir = deps.logsDir?.()
+        if (dir) {
+          const p = join(dir, 'app.log')
+          if (existsSync(p)) {
+            const raw = readFileSync(p, 'utf-8')
+            logTail = raw.split(/\r?\n/).slice(-300).join('\n')
+          }
+        }
+      } catch {
+        logTail = ''
+      }
+      const payload = {
+        at: new Date().toISOString(),
+        versions: {
+          electron: process.versions['electron'],
+          node: process.versions.node,
+          chrome: process.versions.chrome,
+          app: process.env['npm_package_version'] ?? '0.1.0'
+        },
+        paths: deps.paths(),
+        items: run.items,
+        llm: deps.llmConfig?.() ?? null,
+        logTail: redact(logTail)
+      }
+      const dir = projectPath ? join(projectPath, '诊断') : deps.logsDir?.() ?? deps.templatesDir()
+      mkdirSync(dir, { recursive: true })
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const file = join(dir, `诊断-${stamp}.json`)
+      writeFileSync(file, redact(JSON.stringify(payload, null, 2)), 'utf-8')
+      return { file }
     }
   }
 }

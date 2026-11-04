@@ -147,6 +147,7 @@ if (!gotLock) {
       }
     })
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
+    const llmConfigHolder: { get: (() => unknown) | null } = { get: null }
     registerDiagnosticsChannels(
       createDiagnosticsService({
         getDb: (p) => projectService.getDb(p),
@@ -164,6 +165,8 @@ if (!gotLock) {
           const candidates = [join(process.resourcesPath, 'templates'), join(app.getAppPath(), '..', '..', 'templates')]
           return candidates.find((c) => existsSync(c)) ?? candidates[1]!
         },
+        logsDir: () => app.getPath('logs'),
+        llmConfig: () => llmConfigHolder.get?.() ?? null,
         paths: () => ({
           ocr: [
             process.env['DC_OCR_MODEL'] ?? '',
@@ -205,6 +208,7 @@ if (!gotLock) {
         decrypt: (cipher) => safeStorage.decryptString(Buffer.from(cipher, 'base64'))
       }
     })
+    llmConfigHolder.get = () => llmConfigService.get()
     registerSettingsChannels(secretService, llmConfigService)
 
     const llmSessionId = randomUUID()
