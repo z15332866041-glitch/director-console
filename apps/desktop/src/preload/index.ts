@@ -40,6 +40,9 @@ const api = {
       invoke(IPC.approval.submit, input),
     batchPass: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.approval.batchPass, input)
   },
+  export: {
+    deliverables: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.export.deliverables, input)
+  },
   report: {
     generate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.generate, input),
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.get, input)

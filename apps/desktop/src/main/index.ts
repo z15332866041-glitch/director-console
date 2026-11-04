@@ -13,6 +13,8 @@ import { createLlmConfigService } from './services/llmConfigService'
 import { createUsageService } from './services/usageService'
 import { registerUsageChannels } from './ipc/usage'
 import { registerReportChannels } from './ipc/report'
+import { registerExportChannels } from './ipc/export'
+import { createExportService } from './services/exportService'
 import { createReportService } from './services/reportService'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
@@ -117,6 +119,7 @@ if (!gotLock) {
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
     registerUsageChannels(usageService)
     registerReportChannels(createReportService({ getDb: (p) => projectService.getDb(p) }))
+    registerExportChannels(createExportService({ getDb: (p) => projectService.getDb(p) }))
     let activeProjectPath = ''
     const llmConfigService = createLlmConfigService({
       filePath: join(app.getPath('userData'), 'llm-config.json'),

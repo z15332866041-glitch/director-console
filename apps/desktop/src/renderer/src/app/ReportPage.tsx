@@ -18,6 +18,15 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
     void load()
   }, [project?.path])
 
+  const exportDeliverables = async (): Promise<void> => {
+    if (!project) return
+    setBusy(true)
+    const r = await window.dc.export.deliverables({ projectPath: project.path })
+    setBusy(false)
+    if (r.ok) toast.ok(`已导出 ${r.data.files.length} 个文件到 交付/`)
+    else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const generate = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
@@ -45,6 +54,9 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
       <div className="row">
         <Button type="button" onClick={() => void generate()} disabled={busy}>
           {busy ? '生成中…' : '生成报告'}
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => void exportDeliverables()} disabled={busy}>
+          导出交付物
         </Button>
       </div>
       {md ? <pre className="report-pre">{md}</pre> : <EmptyState title="还没有报告" hint="点“生成报告”汇总当前项目。" />}
