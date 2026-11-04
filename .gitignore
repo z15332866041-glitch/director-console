@@ -26,3 +26,10 @@ resources-models/
 # 本机 Electron 数据（含加密密钥）
 .userdata*/
 
+
+# 由 github-upload.ps1 自动添加的兜底忽略
+keys/
+*token*.txt
+*.key
+*.pem
+_smoke/
