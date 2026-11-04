@@ -61,6 +61,15 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const exportAudio = async (): Promise<void> => {
+    if (!project) return
+    setBusy(true)
+    const r = await window.dc.voice.exportAudio({ projectPath: project.path, target })
+    setBusy(false)
+    if (r.ok) toast.ok(`已导出 ${r.data.clips} 条配音轨 / ${r.data.segments} 段`)
+    else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const add = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
@@ -137,6 +146,9 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
         </Select>
         <Button type="button" variant="ghost" onClick={() => void allocate()} disabled={busy}>
           计算本片音频分配
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => void exportAudio()} disabled={busy}>
+          导出配音轨与试听清单
         </Button>
         <span className="muted">规则：≤3 条 / 合计 ≤15s；主角 10s、配角 5s、单人 10s</span>
       </div>

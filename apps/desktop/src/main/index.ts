@@ -15,6 +15,7 @@ import { registerUsageChannels } from './ipc/usage'
 import { registerVoiceChannels } from './ipc/voice'
 import { createVoiceService } from './services/voiceService'
 import { createAudioAssignService } from './services/audioAssignService'
+import { createAudioExportService } from './services/audioExportService'
 import { registerReportChannels } from './ipc/report'
 import { registerExportChannels } from './ipc/export'
 import { createExportService } from './services/exportService'
@@ -121,7 +122,11 @@ if (!gotLock) {
     })
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
     const audioAssignService = createAudioAssignService({ getDb: (p) => projectService.getDb(p) })
-    registerVoiceChannels(createVoiceService({ getDb: (p) => projectService.getDb(p) }), audioAssignService)
+    registerVoiceChannels(
+      createVoiceService({ getDb: (p) => projectService.getDb(p) }),
+      audioAssignService,
+      createAudioExportService({ getDb: (p) => projectService.getDb(p) })
+    )
     registerUsageChannels(usageService)
     registerReportChannels(createReportService({ getDb: (p) => projectService.getDb(p) }))
     registerExportChannels(createExportService({ getDb: (p) => projectService.getDb(p) }))

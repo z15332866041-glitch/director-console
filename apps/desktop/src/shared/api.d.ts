@@ -76,6 +76,9 @@ export interface DcApi {
         problem: string
       }>
     >
+    exportAudio(input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<
+      DcResultOrError<{ files: string[]; segments: number; clips: number; missingFiles: string[] }>
+    >
     allocateAll(input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<
       DcResultOrError<
         {

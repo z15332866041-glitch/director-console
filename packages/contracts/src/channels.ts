@@ -110,7 +110,8 @@ export const IPC = {
     update: 'dc:voice:update',
     remove: 'dc:voice:remove',
     allocate: 'dc:voice:allocate',
-    allocateAll: 'dc:voice:allocateAll'
+    allocateAll: 'dc:voice:allocateAll',
+    exportAudio: 'dc:voice:exportAudio'
   },
   settings: {
     listKeys: 'dc:settings:listKeys',

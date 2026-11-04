@@ -63,7 +63,9 @@ const api = {
     allocate: (input: { projectPath: string; segmentNo: number; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.allocate, input),
     allocateAll: (input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<DcResult<unknown>> =>
-      invoke(IPC.voice.allocateAll, input)
+      invoke(IPC.voice.allocateAll, input),
+    exportAudio: (input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<DcResult<unknown>> =>
+      invoke(IPC.voice.exportAudio, input)
   },
   usage: {
     list: (input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<DcResult<unknown>> =>
