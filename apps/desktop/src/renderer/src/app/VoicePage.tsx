@@ -3,6 +3,7 @@ import type { Project } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
+import { AUDIO_RULES } from '../ui/roleRules'
 
 interface Sample {
   id: string
@@ -114,7 +115,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
   return (
     <section className="panel">
       <h2>角色音色样本</h2>
-      <p className="subtitle">每条 2–15s；主角建议 10s，配角 5s；H3 一次最多 3 条、合计 ≤15s。</p>
+      <p className="subtitle">每条 2–15s；H3 一次最多 3 条、合计 ≤15s。{AUDIO_RULES.join('')}</p>
 
       <div className="row">
         <Select value={character} onChange={(e) => setCharacter(e.target.value)}>
@@ -150,7 +151,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
         <Button type="button" variant="ghost" onClick={() => void exportAudio()} disabled={busy}>
           导出配音轨与试听清单
         </Button>
-        <span className="muted">规则：≤3 条 / 合计 ≤15s；主角 10s、配角 5s、单人 10s</span>
+        <span className="muted">规则：H3 ≤3 条 / 合计 ≤15s；主角 10s、配角 5s、单人 10s；三人及以上同框只保主角 10s</span>
       </div>
 
       {alloc.length ? (
@@ -181,7 +182,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
       ) : null}
 
       {samples.length === 0 ? (
-        <EmptyState title="还没有音色样本" hint="按角色绑定 5s 或 10s 的自我介绍音频。" />
+        <EmptyState title="还没有音色样本" hint="按角色绑定：主角 10s、配角 5s；NPC 只在单人镜头才会用到音频。" />
       ) : (
         <table className="table">
           <thead>

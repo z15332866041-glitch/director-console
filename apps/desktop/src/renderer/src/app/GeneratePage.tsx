@@ -2,8 +2,36 @@ import { useEffect, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button, Input } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
-import { mediaUrl } from '../ui/media'
+import { VideoPreview } from '../ui/VideoPreview'
+import { describeError, failureReason } from '../ui/errors'
 import { toast } from '../ui/feedback'
+
+interface GenTask {
+  id: string
+  segmentNo: number
+  version: number
+  state: string
+  provider: string
+  errorCode: string | null
+  /** 平台原始报错：主进程写在 generation.error_message 上 */
+  errorMessage?: string | null
+  file: string | null
+}
+
+const STATE_LABEL: Record<string, string> = {
+  queued: '排队中',
+  running: '生成中',
+  done: '已完成',
+  failed: '失败',
+  cancelled: '已取消'
+}
+
+function stateTone(state: string): string {
+  if (state === 'done') return 'tag-ok'
+  if (state === 'failed' || state === 'cancelled') return 'tag-danger'
+  if (state === 'running' || state === 'queued') return 'tag-warn'
+  return ''
+}
 
 interface Profile {
   id: string
@@ -21,9 +49,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [graphJson, setGraphJson] = useState('')
   const [graphFile, setGraphFile] = useState('')
   const [busy, setBusy] = useState(false)
-  const [tasks, setTasks] = useState<
-    { id: string; segmentNo: number; version: number; state: string; errorCode: string | null; file: string | null }[]
-  >([])
+  const [tasks, setTasks] = useState<GenTask[]>([])
   const [segNo, setSegNo] = useState('1')
   const [from, setFrom] = useState('1')
   const [to, setTo] = useState('1')
@@ -63,7 +89,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       window.dc.generation.list({ projectPath: project.path })
     ])
     if (r.ok) setProfiles(r.data)
-    if (t.ok) setTasks(t.data)
+    // generation.list 实际返回带 errorMessage 的任务行，共享声明里只列了 errorCode
+    if (t.ok) setTasks(t.data as unknown as GenTask[])
     const b = await window.dc.batch.list({ projectPath: project.path })
     if (b.ok) setBatches(b.data)
     const a = await window.dc.audit.list({ projectPath: project.path, limit: 50 })
@@ -278,6 +305,10 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     )
   }
 
+  const doneTasks = tasks.filter((t) => t.state === 'done' && t.file)
+  const failedTasks = tasks.filter((t) => t.state === 'failed' || t.state === 'cancelled')
+  const pendingCount = tasks.length - doneTasks.length - failedTasks.length
+
   return (
     <section className="panel">
       <h2>工作流档案</h2>
@@ -317,23 +348,75 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       </div>
 
       <h3 className="subtitle">成片预览</h3>
-      {tasks.filter((t) => t.state === 'done' && t.file).length === 0 ? (
-        <p className="muted">还没有生成成功的成片。</p>
+      {tasks.length === 0 ? (
+        <EmptyState
+          title="还没有生成任务"
+          hint="先导入一个工作流档案，再到下方「生成队列」按段加入队列；跑完后成片会出现在这里。"
+        />
+      ) : doneTasks.length === 0 ? (
+        <EmptyState
+          title="暂无成功成片"
+          hint={`当前 ${tasks.length} 个任务：失败 ${failedTasks.length} 个，排队或生成中 ${pendingCount} 个；失败原因见下方「失败任务」。`}
+        />
       ) : (
-        <div className="video-grid">
-          {tasks
-            .filter((t) => t.state === 'done' && t.file)
-            .slice(0, 12)
-            .map((t) => (
+        <>
+          <div className="video-grid">
+            {doneTasks.slice(0, 12).map((t) => (
               <div key={t.id} className="video-card">
-                <video src={mediaUrl(t.file!)} controls preload="metadata" />
+                <VideoPreview file={t.file} />
                 <div className="meta">
-                  <span>段 {t.segmentNo} · v{t.version}</span>
-                  <span>{t.state}</span>
+                  <span>
+                    段 {t.segmentNo} · v{t.version}
+                  </span>
+                  <span className={`tag ${stateTone(t.state)}`.trim()}>{STATE_LABEL[t.state] ?? t.state}</span>
+                </div>
+                <div className="row row-tight">
+                  <Button type="button" variant="ghost" onClick={() => void openFile(t.file!)}>
+                    打开文件
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={() => void rerun(t.id)}>
+                    再出一版
+                  </Button>
                 </div>
               </div>
             ))}
-        </div>
+          </div>
+          {doneTasks.length > 12 ? <p className="hint">只显示前 12 条成片，完整列表见下方「生成队列」。</p> : null}
+        </>
+      )}
+
+      <h3 className="subtitle">失败任务</h3>
+      {tasks.length === 0 ? (
+        <p className="muted">还没有任务；出片失败后，真实原因会列在这里。</p>
+      ) : failedTasks.length === 0 ? (
+        <p className="muted">没有失败任务。</p>
+      ) : (
+        <ul className="issue-list">
+          {failedTasks.map((t) => {
+            const e = describeError(t.errorCode, t.errorMessage)
+            return (
+              <li key={t.id} className={`issue-${e.tone}`}>
+                <strong>
+                  段 {t.segmentNo} · v{t.version}
+                </strong>
+                <span className="muted">
+                  {' '}
+                  — {e.label}（{e.code}）
+                </span>
+                <div>{failureReason(t.errorCode, t.errorMessage)}</div>
+                <div className="muted small">{e.hint}</div>
+                <div className="row row-tight">
+                  <Button type="button" variant="ghost" onClick={() => void retry(t.id)}>
+                    重试
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={() => void rerun(t.id)}>
+                    重跑新版本
+                  </Button>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
       )}
 
       <h3 className="subtitle">字幕/文字检测（OCR 结果 JSON）</h3>
@@ -521,7 +604,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         <span className="muted">需要设置页填 RunningHub Key；无 Key 会明确报错。</span>
       </div>
       {tasks.length === 0 ? (
-        <p className="muted">队列为空。</p>
+        <p className="muted">队列为空：按段加入队列后会出现在这里。</p>
       ) : (
         <table className="table">
           <thead>
@@ -539,8 +622,12 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               <tr key={t.id}>
                 <td>{t.segmentNo}</td>
                 <td>v{t.version}</td>
-                <td>{t.state}</td>
-                <td className="muted">{t.errorCode ?? '—'}</td>
+                <td>
+                  <span className={`tag ${stateTone(t.state)}`.trim()}>{STATE_LABEL[t.state] ?? t.state}</span>
+                </td>
+                <td className="muted" title={t.errorMessage ?? ''}>
+                  {t.errorCode ? `${t.errorCode} · ${describeError(t.errorCode).label}` : '—'}
+                </td>
                 <td className="muted">{t.file ?? '—'}</td>
                 <td>
                   {t.state === 'queued' || t.state === 'running' ? (

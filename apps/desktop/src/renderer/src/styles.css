@@ -589,9 +589,10 @@ body {
 .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 12px; }
 .video-card { border: 1px solid var(--border); border-radius: 10px; padding: 8px; background: #0f1317; }
 .video-card video { width: 100%; border-radius: 6px; background: #000; }
-.video-card .meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.video-card .meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin: 8px 0 0; padding: 0; background: transparent; }
 
-.approval-video { width: 220px; border-radius: 8px; background: #000; border: 1px solid var(--border); }
+.approval-video { width: 240px; }
+.approval-video video { max-height: 210px; }
 
 .nav-section { margin-bottom: 2px; }
 .nav-parent { display: flex; align-items: center; gap: 6px; width: 100%; background: transparent; border: 0; color: var(--muted); font: inherit; font-size: 12.5px; padding: 8px 12px 6px; cursor: pointer; text-align: left; }
@@ -615,3 +616,21 @@ body {
 .chat-bubble { padding: 9px 12px; border-radius: 10px; max-width: 78%; white-space: pre-wrap; font-size: 13px; line-height: 1.6; }
 .chat-bubble.user { align-self: flex-end; background: rgba(90, 169, 255, 0.18); border: 1px solid rgba(90, 169, 255, 0.4); }
 .chat-bubble.assistant { align-self: flex-start; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); }
+
+/* ---------- 角色库参考图 / 成片预览 ---------- */
+.ref-thumbs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.thumb-sm { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: #0b0e11; }
+.small { font-size: 12px; }
+.row-tight { margin: 6px 0 0; gap: 6px; }
+.video-thumb { display: flex; flex-direction: column; gap: 4px; }
+.video-thumb video { width: 100%; display: block; max-height: 220px; object-fit: contain; border-radius: 6px; background: #000; }
+.video-thumb-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.video-duration { 
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }

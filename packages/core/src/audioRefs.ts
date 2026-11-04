@@ -67,8 +67,10 @@ export function allocateAudioRefs(
   const perClipMax = opts.perClipMax ?? 15
   const all = [...new Set(speakers.filter((s) => s && s !== '未知'))]
   const impOf = (c: string): 'lead' | 'support' | 'npc' | undefined => opts.importance?.[c]
-  // 多人群像里 NPC 默认不占音频预算；单人镜头仍分配
-  const unique = all.length > 1 ? all.filter((c) => impOf(c) !== 'npc') : all
+  // 三人及以上同框：无论是否有 NPC，都只保主角 10s（用户规则：宁可不给配角，也不让全员 5s 崩音色）
+  const crowded = all.length >= 3
+  // 两人镜头里 NPC 默认不占音频预算；单人镜头仍分配
+  const unique = all.length > 1 && !crowded ? all.filter((c) => impOf(c) !== 'npc') : all
   const clips: VoiceSample[] = []
   const missing: string[] = []
   const truncatedCharacters: string[] = []
@@ -82,7 +84,7 @@ export function allocateAudioRefs(
   // 三人及以上同框：音频预算不够每人 10s 时，只保主角，避免"人人 5s、人人崩"
   const leadChar =
     unique.find((c) => impOf(c) === 'lead') ?? unique.find((c) => byChar(c).some((s) => s.isLead)) ?? unique[0]
-  if (unique.length >= 3 && maxTotalSec < unique.length * 10 && leadChar) {
+  if (crowded && leadChar) {
     const cand = byChar(leadChar)
     const preferred = cand.find((s) => s.durationSec >= 10 && s.durationSec <= perClipMax) ?? cand.find((s) => s.durationSec <= perClipMax) ?? cand[0]!
     const duration = Math.min(preferred.durationSec, perClipMax, maxTotalSec)

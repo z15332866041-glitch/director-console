@@ -72,15 +72,15 @@ describe('三人及以上同框', () => {
     expect(r.note).toContain('只保主角')
   })
 
-  it('Seedance 2.5 预算够时仍可全员 10s', () => {
+  it('Seedance 2.5 三人同框也只保主角（用户规则优先于预算）', () => {
     const all = [
       { character: '甲', path: 'a', durationSec: 10, isLead: true },
       { character: '乙', path: 'b', durationSec: 10 },
       { character: '丙', path: 'c', durationSec: 10 }
     ]
     const r = allocateAudioRefs(['甲', '乙', '丙'], all, { maxClips: 10, maxTotalSec: 30, perClipMax: 30 })
-    expect(r.clips).toHaveLength(3)
-    expect(r.totalSec).toBe(30)
+    expect(r.clips).toHaveLength(1)
+    expect(r.totalSec).toBe(10)
   })
 })
 
@@ -97,8 +97,9 @@ describe('角色重要度', () => {
       perClipMax: 15,
       importance: { 甲: 'lead', 乙: 'support', 丙: 'npc' }
     })
-    expect(r.clips.map((c) => c.character)).toEqual(['甲', '乙'])
-    expect(r.totalSec).toBe(15)
+    // 三人同框：只保主角，即使另有配角样本也不分配
+    expect(r.clips.map((c) => c.character)).toEqual(['甲'])
+    expect(r.totalSec).toBe(10)
   })
 
   it('单人镜头即使 NPC 也分配音频', () => {

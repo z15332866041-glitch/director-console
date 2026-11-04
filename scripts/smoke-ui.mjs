@@ -8,13 +8,14 @@ const electron = join(appDir, 'node_modules', 'electron', 'dist', 'electron.exe'
 const userData = join(root, '.userdata-smoke')
 const port = 9333
 
-const ROUTES = ['home', 'project', 'script', 'storyboard', 'prompt', 'assets', 'generate', 'approval', 'report', 'settings']
+const ROUTES = ['home', 'project', 'script', 'storyboard', 'prompt', 'characters', 'assets', 'generate', 'approval', 'report', 'settings']
 const EXPECT = {
   home: '导演台',
   project: '项目',
   script: '剧本',
   storyboard: '分镜',
   prompt: '提示词',
+  characters: '角色库',
   assets: '资产',
   generate: '生成',
   approval: '审批',
