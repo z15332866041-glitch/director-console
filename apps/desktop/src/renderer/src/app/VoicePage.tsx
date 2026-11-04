@@ -193,7 +193,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
       <section className="panel">
         <h2>角色音色</h2>
         <p className="subtitle">
-          样本 2–15s，只有 ≥10s 才算有效（&lt;10s 标红无效）；H3 一次最多 3 条、合计 ≤15s。{AUDIO_RULES.join('')}
+          样本统一 10s；&lt;10s 视为无效（标红），不参与分配；H3 一次最多 3 条、合计 ≤15s。{AUDIO_RULES.join('')}
         </p>
 
         <div className="wall-head">

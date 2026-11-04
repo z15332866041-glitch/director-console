@@ -422,7 +422,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
               {voicePanel ? (
                 <div className="row">
                   <Input
-                    placeholder="音频绝对路径（wav/mp3，10–15s）"
+                    placeholder="音频绝对路径（wav/mp3，建议 10s）"
                     value={voicePath}
                     onChange={(e) => setVoicePath(e.target.value)}
                     style={{ minWidth: 180 }}
