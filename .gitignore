@@ -20,3 +20,5 @@ tests/corpus/
 
 # Electron dev user data
 .userdata/
+
+resources-models/
