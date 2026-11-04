@@ -84,11 +84,12 @@ export const LLM_PRESETS: LlmPreset[] = [
   },
   {
     id: 'opencode-go',
-    label: 'opencode go 订阅',
+    label: 'opencode go 订阅（OpenAI 家族）',
     provider: 'openai',
-    baseUrl: '',
-    models: ['deepseek-v4.1-flash'],
-    notes: 'baseUrl 与额外请求头按订阅文档填；模型名如 deepseek-v4.1-flash'
+    baseUrl: 'https://opencode.ai/inference/openai/v1',
+    models: ['deepseek-v4.1-flash', 'kimi-k3', 'glm-5.3', 'minimax-m3'],
+    notes:
+      '官方鉴权就是 Authorization: Bearer，不需要额外头。仅 OpenAI Chat 家族模型可用；GPT 模型走 Responses、Claude/Qwen 走 Anthropic 协议，当前适配器不支持。免费模型在 OpenCode 客户端外会 403，需付费/Go 模型。'
   },
   {
     id: 'custom',

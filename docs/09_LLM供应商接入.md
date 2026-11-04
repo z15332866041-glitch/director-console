@@ -16,7 +16,7 @@
 | 硅基流动 | `https://api.siliconflow.cn/v1` | deepseek-ai/DeepSeek-V3 | Bearer |
 | OpenRouter | `https://openrouter.ai/api/v1` | deepseek/deepseek-chat | 建议带 HTTP-Referer / X-Title |
 | Agnes | `https://api.agnes-ai.cn/v1` | 以控制台为准 | 用户已配 |
-| opencode go | 按订阅文档 | deepseek-v4.1-flash | **需要额外请求头** |
+| opencode go | `https://opencode.ai/inference/openai/v1` | deepseek-v4.1-flash / kimi-k3 / glm-5.3 | Bearer，无需额外头；仅 OpenAI 家族 |
 | 自定义 | 自填 | 自填 | 任意 OpenAI 兼容网关 |
 
 ## 2. 填在哪里
@@ -32,19 +32,27 @@
    请求头用 DPAPI 加密存本地，不写日志。
 4. 保存后到「剧本」页点「结构化抽取」验证。
 
-## 3. opencode go 这类订阅网关
+## 3. opencode go 订阅（已按官方文档校准）
 
-特点：模型是 `deepseek-v4.1-flash` 这类自有命名，且**鉴权/路由依赖特定请求头**。
+官方文档：https://opencode.ai/v2/docs/console/api/
+
+| 项 | 值 |
+|---|---|
+| baseUrl（OpenAI 家族） | `https://opencode.ai/inference/openai/v1` |
+| 鉴权 | `Authorization: Bearer oc_sk_...`（标准 Bearer，**不需要额外请求头**） |
+| 模型家族 | 每个模型只属于一个 API 家族：open 模型走 Chat Completions；GPT 走 Responses；Claude/Qwen 走 Anthropic；Gemini 走 generateContent |
+| 当前可用 | `deepseek-v4.1-flash`、`kimi-k3`、`glm-5.3`、`minimax-m3` 等 open 模型 |
+| 当前不可用 | GPT（Responses）、Claude/Qwen（Anthropic）、Gemini（需各自适配器） |
+| 免费模型 | 在 OpenCode 客户端外会 403；请用付费模型或 Go 订阅额度 |
 
 接入步骤：
 
-1. baseUrl：填订阅文档给的地址（通常到 `/v1`）
-2. model：`deepseek-v4.1-flash`
-3. headers：按订阅文档原样填（键名大小写敏感）；如果文档要求把 Key 放某个头（如 `x-api-key`），**Key 仍建议只填在请求头里，不要同时依赖 Bearer**
-4. 保存后跑一次抽取，看错误码：
-   - `AUTH` → Key 或鉴权头不对
-   - `PROVIDER_ERROR` 带 msg → 模型名或路径不对
-   - `TIMEOUT` → 网络/代理
+1. 预设选「opencode go 订阅（OpenAI 家族）」
+2. baseUrl 保持 `https://opencode.ai/inference/openai/v1`
+3. model 填 `deepseek-v4.1-flash`
+4. 供应商密钥里选 `OpenAI`，填 `oc_sk_...`
+5. 额外请求头留空 `{}`
+6. 保存后跑一次抽取；失败看错误码（`AUTH` / `PROVIDER_ERROR` / `TIMEOUT`）
 
 ## 4. 未支持（需要专用适配器）
 
