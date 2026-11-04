@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button, Input } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
+import { mediaUrl } from '../ui/media'
 import { toast } from '../ui/feedback'
 
 interface Profile {
@@ -217,6 +218,21 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     void load()
   }, [project?.path])
 
+  const addRemote = async (): Promise<void> => {
+    if (!project) return
+    setBusy(true)
+    const r = await window.dc.workflow.importRemote({
+      projectPath: project.path,
+      name: name.trim() || 'H3 工作流',
+      workflowId: workflowId.trim()
+    })
+    setBusy(false)
+    if (r.ok) {
+      toast.ok(`已从 RunningHub 拉取：文本 ${r.data.summary.text} / 图 ${r.data.summary.image} / 音 ${r.data.summary.audio}`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const addFromFile = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
@@ -295,7 +311,30 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         <Button type="button" onClick={() => void add()} disabled={busy || !graphJson.trim()}>
           导入档案
         </Button>
+        <Button type="button" variant="ghost" onClick={() => void addRemote()} disabled={busy || !workflowId.trim()}>
+          从 RunningHub 拉取 JSON
+        </Button>
       </div>
+
+      <h3 className="subtitle">成片预览</h3>
+      {tasks.filter((t) => t.state === 'done' && t.file).length === 0 ? (
+        <p className="muted">还没有生成成功的成片。</p>
+      ) : (
+        <div className="video-grid">
+          {tasks
+            .filter((t) => t.state === 'done' && t.file)
+            .slice(0, 12)
+            .map((t) => (
+              <div key={t.id} className="video-card">
+                <video src={mediaUrl(t.file!)} controls preload="metadata" />
+                <div className="meta">
+                  <span>段 {t.segmentNo} · v{t.version}</span>
+                  <span>{t.state}</span>
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
 
       <h3 className="subtitle">字幕/文字检测（OCR 结果 JSON）</h3>
       <textarea

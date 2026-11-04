@@ -15,6 +15,7 @@ const NAV: { key: RouteKey; label: string; group: 'project' | 'work' | 'system' 
   { key: 'report', label: '报告', group: 'work' },
   { key: 'usage', label: '用量', group: 'work' },
   { key: 'voice', label: '音色', group: 'work' },
+  { key: 'diagnostics', label: '自检', group: 'system' },
   { key: 'settings', label: '设置', group: 'system' }
 ]
 

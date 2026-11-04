@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
+import { mediaUrl } from '../ui/media'
 import { toast } from '../ui/feedback'
 
 interface Asset {
@@ -149,7 +150,13 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
                 <td>{a.kind}</td>
                 <td>{a.name}</td>
                 <td>{a.status}</td>
-                <td className="muted">{a.images[0]?.path ?? '—'}</td>
+                <td>
+                  <div className="thumb-row">
+                    {(a.images ?? []).slice(0, 6).map((img) => (
+                      <img key={img.sha256} className="thumb" src={mediaUrl(img.path)} alt={a.name} title={img.path} />
+                    ))}
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>

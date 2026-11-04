@@ -38,6 +38,11 @@ export interface DcApi {
     generate(input: { projectPath: string }): Promise<DcResultOrError<{ mdFile: string; manifestFile: string; counts: Record<string, number> }>>
     get(input: { projectPath: string }): Promise<DcResultOrError<{ md: string | null; manifest: unknown }>>
   }
+  diagnostics: {
+    run(input: { projectPath?: string }): Promise<
+      DcResultOrError<{ items: { name: string; ok: boolean; detail: string }[]; okCount: number; failCount: number }>
+    >
+  }
   voice: {
     list(input: { projectPath: string }): Promise<
       DcResultOrError<{
@@ -246,6 +251,9 @@ export interface DcApi {
           summary: { text: number; image: number; audio: number }
         }[]
       >
+    >
+    importRemote(input: { projectPath: string; name: string; workflowId: string }): Promise<
+      DcResultOrError<{ id: string; name: string; summary: { text: number; image: number; audio: number } }>
     >
     importPath(input: { projectPath: string; name: string; workflowId: string; filePath: string }): Promise<
       DcResultOrError<{ id: string; name: string; workflowId: string; summary: { text: number; image: number; audio: number } }>

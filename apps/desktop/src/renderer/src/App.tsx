@@ -12,6 +12,7 @@ import { ApprovalPage } from './app/ApprovalPage'
 import { UsagePage } from './app/UsagePage'
 import { ReportPage } from './app/ReportPage'
 import { VoicePage } from './app/VoicePage'
+import { DiagnosticsPage } from './app/DiagnosticsPage'
 import { parseHash, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
 import Settings from './Settings'
@@ -66,6 +67,8 @@ export default function App(): React.JSX.Element {
       <UsagePage project={project} />
     ) : route === 'voice' ? (
       <VoicePage project={project} />
+    ) : route === 'diagnostics' ? (
+      <DiagnosticsPage project={project} />
     ) : route === 'report' ? (
       <ReportPage project={project} />
     ) : route === 'settings' ? (

@@ -47,6 +47,9 @@ const api = {
     generate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.generate, input),
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.get, input)
   },
+  diagnostics: {
+    run: (input: { projectPath?: string }): Promise<DcResult<unknown>> => invoke(IPC.diagnostics.run, input)
+  },
   voice: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.list, input),
     add: (input: {
@@ -127,6 +130,8 @@ const api = {
       invoke(IPC.workflow.import, input),
     importPath: (input: { projectPath: string; name: string; workflowId: string; filePath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.workflow.importPath, input),
+    importRemote: (input: { projectPath: string; name: string; workflowId: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.workflow.importRemote, input),
     update: (input: { projectPath: string; id: string; slots: unknown[] }): Promise<DcResult<unknown>> =>
       invoke(IPC.workflow.update, input)
   },

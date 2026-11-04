@@ -47,6 +47,7 @@ export const IPC = {
     list: 'dc:workflow:list',
     import: 'dc:workflow:import',
     importPath: 'dc:workflow:importPath',
+    importRemote: 'dc:workflow:importRemote',
     update: 'dc:workflow:update'
   },
   engine: {

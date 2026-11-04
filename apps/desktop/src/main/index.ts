@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { app, BrowserWindow, safeStorage } from 'electron'
+import { app, BrowserWindow, protocol, safeStorage } from 'electron'
 import { appError } from '@dc/contracts'
-import { existsSync } from 'node:fs'
+import { existsSync , readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { initLogger, log } from './log/logger'
 import { registerAppChannels } from './ipc/register'
@@ -13,6 +13,8 @@ import { createLlmConfigService } from './services/llmConfigService'
 import { createUsageService } from './services/usageService'
 import { registerUsageChannels } from './ipc/usage'
 import { registerVoiceChannels } from './ipc/voice'
+import { registerDiagnosticsChannels } from './ipc/diagnostics'
+import { createDiagnosticsService } from './services/diagnosticsService'
 import { createVoiceService } from './services/voiceService'
 import { createAudioAssignService } from './services/audioAssignService'
 import { createAudioExportService } from './services/audioExportService'
@@ -90,6 +92,10 @@ function createWindow(): void {
   }
 }
 
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'dc-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+])
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -121,6 +127,25 @@ if (!gotLock) {
       }
     })
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
+    registerDiagnosticsChannels(
+      createDiagnosticsService({
+        getDb: (p) => projectService.getDb(p),
+        pingSidecar: async () => {
+          if (!sidecar) return { ok: false, message: 'sidecar 未启动' }
+          try {
+            const r = await sidecar.ping()
+            return r.ok ? { ok: true, version: r.data.version } : { ok: false, message: r.error.message }
+          } catch (e) {
+            return { ok: false, message: e instanceof Error ? e.message : String(e) }
+          }
+        },
+        listKeys: () => secretService.list(),
+        templatesDir: () => {
+          const candidates = [join(process.resourcesPath, 'templates'), join(app.getAppPath(), '..', '..', 'templates')]
+          return candidates.find((c) => existsSync(c)) ?? candidates[1]!
+        }
+      })
+    )
     const audioAssignService = createAudioAssignService({ getDb: (p) => projectService.getDb(p) })
     registerVoiceChannels(
       createVoiceService({ getDb: (p) => projectService.getDb(p) }),
@@ -240,6 +265,22 @@ if (!gotLock) {
         } catch {
           return []
         }
+      }
+    })
+    protocol.handle('dc-media', async (req) => {
+      try {
+        const u = new URL(req.url)
+        const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '')
+        if (!activeProjectPath) return new Response('no project', { status: 404 })
+        const abs = join(activeProjectPath, rel)
+        if (!abs.startsWith(activeProjectPath)) return new Response('forbidden', { status: 403 })
+        if (!existsSync(abs)) return new Response('not found', { status: 404 })
+        const ext = abs.split('.').pop()?.toLowerCase() ?? ''
+        const mime =
+          ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : ext === 'mp4' ? 'video/mp4' : ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg' : 'application/octet-stream'
+        return new Response(readFileSync(abs), { headers: { 'content-type': mime } })
+      } catch (e) {
+        return new Response(String(e), { status: 500 })
       }
     })
     recoveryHandler = (projectPath) => {

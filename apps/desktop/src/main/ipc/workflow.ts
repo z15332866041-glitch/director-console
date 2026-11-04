@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { IPC } from '@dc/contracts'
+import { appError } from '@dc/contracts'
 import { register } from './register'
 import type { WorkflowService } from '../services/workflowService'
+import type { RunningHubClient } from '@dc/adapters'
 
 const project = z.object({ projectPath: z.string().min(1) })
 const slot = z.object({
@@ -12,8 +14,19 @@ const slot = z.object({
   currentValue: z.string().optional()
 })
 
-export function registerWorkflowChannels(svc: WorkflowService): void {
+export function registerWorkflowChannels(svc: WorkflowService, getClient?: () => RunningHubClient): void {
   register(IPC.workflow.list, project, ({ projectPath }) => svc.list({ projectPath }))
+  register(
+    IPC.workflow.importRemote,
+    z.object({ projectPath: z.string().min(1), name: z.string().min(1), workflowId: z.string().min(1) }),
+    async (input) => {
+      const client = getClient!()
+      if (!client.getWorkflowJson) throw appError('run', 'PROVIDER_ERROR', '当前 RunningHub 客户端不支持拉取工作流')
+      const r = await client.getWorkflowJson(input.workflowId)
+      if (!r.ok) throw r.error
+      return svc.importProfile({ projectPath: input.projectPath, name: input.name, workflowId: input.workflowId, graphJson: r.data })
+    }
+  )
   register(
     IPC.workflow.importPath,
     z.object({
