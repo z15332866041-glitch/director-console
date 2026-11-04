@@ -77,7 +77,7 @@ export function createOpenAiLlm(
           return err(appError('queue', 'RATE_LIMIT', 'LLM 限流', { cause: body.slice(0, 300) }))
         }
         return err(
-          appError('run', 'PROVIDER_ERROR', `LLM 请求失败（${res.status}）`, {
+          appError('run', 'PROVIDER_ERROR', `LLM 请求失败（${res.status}）：${body.slice(0, 200)}`, {
             cause: body.slice(0, 300),
             retryable: res.status >= 500
           })
