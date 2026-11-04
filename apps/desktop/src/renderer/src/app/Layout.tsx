@@ -1,23 +1,58 @@
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ROUTE_LABELS, routeHref } from './router'
 import type { RouteKey } from './router'
 import { EmptyState } from '../ui/states'
 
-const NAV: { key: RouteKey; label: string; group: 'project' | 'work' | 'system' }[] = [
-  { key: 'home', label: '首页', group: 'project' },
-  { key: 'project', label: '项目', group: 'project' },
-  { key: 'script', label: '剧本', group: 'work' },
-  { key: 'storyboard', label: '分镜', group: 'work' },
-  { key: 'prompt', label: '提示词', group: 'work' },
-  { key: 'assets', label: '资产', group: 'work' },
-  { key: 'generate', label: '生成', group: 'work' },
-  { key: 'approval', label: '审批', group: 'work' },
-  { key: 'report', label: '报告', group: 'work' },
-  { key: 'usage', label: '用量', group: 'work' },
-  { key: 'voice', label: '音色', group: 'work' },
-  { key: 'diagnostics', label: '自检', group: 'system' },
-  { key: 'settings', label: '设置', group: 'system' }
+const NAV_GROUPS: { key: string; label: string; items: { key: RouteKey; label: string }[] }[] = [
+  {
+    key: 'project',
+    label: '项目',
+    items: [
+      { key: 'home', label: '首页' },
+      { key: 'project', label: '项目管理' }
+    ]
+  },
+  {
+    key: 'script',
+    label: '剧本与分镜',
+    items: [
+      { key: 'script', label: '剧本' },
+      { key: 'storyboard', label: '分镜' },
+      { key: 'prompt', label: '提示词' }
+    ]
+  },
+  {
+    key: 'produce',
+    label: '生产',
+    items: [
+      { key: 'assets', label: '资产' },
+      { key: 'voice', label: '音色' },
+      { key: 'generate', label: '生成' },
+      { key: 'approval', label: '审批' }
+    ]
+  },
+  {
+    key: 'deliver',
+    label: '交付',
+    items: [
+      { key: 'report', label: '报告' },
+      { key: 'usage', label: '用量' }
+    ]
+  },
+  {
+    key: 'system',
+    label: '系统',
+    items: [
+      { key: 'diagnostics', label: '自检' },
+      { key: 'settings', label: '设置' }
+    ]
+  }
 ]
+
+function groupOf(route: RouteKey): string {
+  return NAV_GROUPS.find((g) => g.items.some((i) => i.key === route))?.key ?? 'project'
+}
 
 export function Layout({
   route,
@@ -33,52 +68,49 @@ export function Layout({
   onNavigate: (key: RouteKey) => void
 }): React.JSX.Element {
   const needsProject = !['home', 'project', 'settings'].includes(route)
+  const [open, setOpen] = useState<Record<string, boolean>>(() => ({ [groupOf(route)]: true }))
+  useEffect(() => {
+    setOpen((prev) => ({ ...prev, [groupOf(route)]: true }))
+  }, [route])
   return (
     <div className="layout">
       <aside className="sidebar">
         <div className="brand">导演台</div>
         <nav>
-          {NAV.filter((n) => n.group === 'project').map((n) => (
-            <a
-              key={n.key}
-              href={routeHref(n.key)}
-              className={route === n.key ? 'nav-item active' : 'nav-item'}
-              onClick={(e) => {
-                e.preventDefault()
-                onNavigate(n.key)
-              }}
-            >
-              {n.label}
-            </a>
-          ))}
-          <div className="nav-group">生产</div>
-          {NAV.filter((n) => n.group === 'work').map((n) => (
-            <a
-              key={n.key}
-              href={routeHref(n.key)}
-              className={route === n.key ? 'nav-item active' : 'nav-item'}
-              onClick={(e) => {
-                e.preventDefault()
-                onNavigate(n.key)
-              }}
-            >
-              {n.label}
-            </a>
-          ))}
-          <div className="nav-group">系统</div>
-          {NAV.filter((n) => n.group === 'system').map((n) => (
-            <a
-              key={n.key}
-              href={routeHref(n.key)}
-              className={route === n.key ? 'nav-item active' : 'nav-item'}
-              onClick={(e) => {
-                e.preventDefault()
-                onNavigate(n.key)
-              }}
-            >
-              {n.label}
-            </a>
-          ))}
+          {NAV_GROUPS.map((g) => {
+            const isOpen = open[g.key] ?? false
+            const hasActive = g.items.some((i) => i.key === route)
+            return (
+              <div key={g.key} className="nav-section">
+                <button
+                  type="button"
+                  className={hasActive ? 'nav-parent active' : 'nav-parent'}
+                  onClick={() => setOpen((prev) => ({ ...prev, [g.key]: !isOpen }))}
+                  aria-expanded={isOpen}
+                >
+                  <span className="nav-caret">{isOpen ? '▾' : '▸'}</span>
+                  {g.label}
+                </button>
+                {isOpen ? (
+                  <div className="nav-children">
+                    {g.items.map((n) => (
+                      <a
+                        key={n.key}
+                        href={routeHref(n.key)}
+                        className={route === n.key ? 'nav-item child active' : 'nav-item child'}
+                        onClick={(e) => {
+                          e.preventDefault()
+                          onNavigate(n.key)
+                        }}
+                      >
+                        {n.label}
+                      </a>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })}
         </nav>
         <div className="sidebar-foot">{hasProject ? '项目已打开' : '未打开项目'}</div>
       </aside>

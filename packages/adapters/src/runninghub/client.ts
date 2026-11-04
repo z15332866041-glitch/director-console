@@ -67,12 +67,12 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
     async upload(filePath) {
       const form = new FormData()
       form.append('file', new Blob([readFileSync(filePath)]), basename(filePath))
-      const r = await call<{ fileName: string }>('/api/openapi/v2/media/upload/binary', { method: 'POST', body: form })
+      const r = await call<{ fileName: string }>('/openapi/v2/media/upload/binary', { method: 'POST', body: form })
       return r.ok ? ok(r.data.fileName) : r
     },
 
     createTask({ workflowId, nodeInfoList }) {
-      return call<{ taskId: string }>('/api/openapi/v2/run/workflow', {
+      return call<{ taskId: string }>('/openapi/v2/run/workflow', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ workflowId, nodeInfoList })
@@ -80,7 +80,7 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
     },
 
     queryTask(taskId) {
-      return call<RunningHubTask>('/api/openapi/v2/query/task', {
+      return call<RunningHubTask>('/openapi/v2/query/task', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ taskId })

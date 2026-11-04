@@ -15,7 +15,7 @@
 | 火山方舟 / 豆包 | `https://ark.cn-beijing.volces.com/api/v3` | doubao-seed-1-6-250615 | 模型名常需接入点 ID |
 | 硅基流动 | `https://api.siliconflow.cn/v1` | deepseek-ai/DeepSeek-V3 | Bearer |
 | OpenRouter | `https://openrouter.ai/api/v1` | deepseek/deepseek-chat | 建议带 HTTP-Referer / X-Title |
-| Agnes | `https://api.agnes-ai.cn/v1` | 以控制台为准 | 用户已配 |
+| Agnes | `https://apihub.agnes-ai.com/v1` | `agnes-image-2.1-flash`（生图） | Bearer；**正确域名是 apihub.agnes-ai.com**，api.agnes-ai.cn 会 401 |
 | opencode go | `https://opencode.ai/inference/go/openai/v1` | deepseek-v4.1-flash / glm-5.3-flash / kimi-k3 | Bearer + `x-opencode-session`（自动）+ 非通用 UA |
 | 自定义 | 自填 | 自填 | 任意 OpenAI 兼容网关 |
 

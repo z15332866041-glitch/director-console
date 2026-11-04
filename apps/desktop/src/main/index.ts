@@ -129,7 +129,7 @@ if (!gotLock) {
         agnes: async (key) => {
           const started = Date.now()
           try {
-            const res = await fetch('https://api.agnes-ai.cn/v1/models', {
+            const res = await fetch('https://apihub.agnes-ai.com/v1/models', {
               headers: { authorization: `Bearer ${key}` }
             })
             return {
@@ -230,9 +230,9 @@ if (!gotLock) {
       const key = secretService.get('agnes') ?? secretService.get('openai')
       if (!key) throw appError('auth', 'AUTH', '未配置生图 Key：请到设置页填写 Agnes 或 OpenAI')
       return createOpenAiImage({
-        baseUrl: process.env['DC_IMAGE_BASE_URL'] ?? 'https://api.agnes-ai.cn/v1',
+        baseUrl: process.env['DC_IMAGE_BASE_URL'] ?? 'https://apihub.agnes-ai.com/v1',
         apiKey: key,
-        model: process.env['DC_IMAGE_MODEL'] ?? 'gpt-image-1'
+        model: process.env['DC_IMAGE_MODEL'] ?? 'agnes-image-2.1-flash'
       })
     }
     registerWorkflowChannels(createWorkflowService({ getDb: (p) => projectService.getDb(p) }))

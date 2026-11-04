@@ -592,3 +592,11 @@ body {
 .video-card .meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px; }
 
 .approval-video { width: 220px; border-radius: 8px; background: #000; border: 1px solid var(--border); }
+
+.nav-section { margin-bottom: 2px; }
+.nav-parent { display: flex; align-items: center; gap: 6px; width: 100%; background: transparent; border: 0; color: var(--muted); font: inherit; font-size: 12.5px; padding: 8px 12px 6px; cursor: pointer; text-align: left; }
+.nav-parent:hover { color: var(--text); }
+.nav-parent.active { color: var(--text); }
+.nav-caret { width: 12px; display: inline-block; font-size: 10px; opacity: .7; }
+.nav-children { display: flex; flex-direction: column; gap: 1px; padding-left: 8px; }
+.nav-item.child { padding-left: 22px; }
