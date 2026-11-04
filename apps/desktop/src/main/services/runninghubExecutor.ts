@@ -9,7 +9,7 @@ export interface ExecutorDeps {
   getDb: (path: string) => DatabaseSync | null
   client: RunningHubClient
   download?: (url: string) => Promise<Buffer>
-  onUsage?: (info: { projectPath: string; taskId: string; segmentNo: number; elapsedMs: number }) => void
+  onUsage?: (info: { projectPath: string; taskId: string; segmentNo: number; elapsedMs: number; costCoins?: number }) => void
   silencePath?: string
 }
 
@@ -113,7 +113,13 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       JSON.stringify({ taskId: created.data, profileId: gen.workflow_profile_id }),
       'ready'
     )
-    deps.onUsage?.({ projectPath, taskId: created.data, segmentNo: task.segmentNo, elapsedMs: Date.now() - startedAt })
+    deps.onUsage?.({
+      projectPath,
+      taskId: created.data,
+      segmentNo: task.segmentNo,
+      elapsedMs: Date.now() - startedAt,
+      ...(typeof done.data.costCoins === 'number' ? { costCoins: done.data.costCoins } : {})
+    })
     return { ok: true, file: rel }
   }
 }

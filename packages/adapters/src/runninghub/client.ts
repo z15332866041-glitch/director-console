@@ -20,6 +20,7 @@ export interface RunningHubTask {
   status: 'queued' | 'running' | 'succeeded' | 'failed'
   fileUrl?: string
   error?: string
+  costCoins?: number
 }
 
 export interface RunningHubClient {
@@ -125,7 +126,7 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
         return ok({ taskId, status: 'failed', error: fr?.exception_message?.slice(0, 300) ?? '任务失败' })
       }
       if (status !== 'succeeded') return ok({ taskId, status })
-      const outRes = await call<{ fileUrl?: string; fileType?: string }[]>('/task/openapi/outputs', {
+      const outRes = await call<{ fileUrl?: string; fileType?: string; consumeCoins?: string | number }[]>('/task/openapi/outputs', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ apiKey: opts.apiKey, taskId })
@@ -133,7 +134,13 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
       if (!outRes.ok) return outRes
       const list = Array.isArray(outRes.data) ? outRes.data : []
       const first = list.find((x) => /mp4|video/i.test(String(x.fileType ?? ''))) ?? list[0]
-      return ok({ taskId, status, ...(first?.fileUrl ? { fileUrl: first.fileUrl } : {}) })
+      const coins = Number(first?.consumeCoins)
+      return ok({
+        taskId,
+        status,
+        ...(first?.fileUrl ? { fileUrl: first.fileUrl } : {}),
+        ...(Number.isFinite(coins) && coins > 0 ? { costCoins: coins } : {})
+      })
     },
 
     async getWorkflowJson(workflowId) {

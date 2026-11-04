@@ -298,7 +298,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
           </strong>
           <div className="row">
             <Input
-              placeholder="音频绝对路径（wav/mp3，2–15s）"
+              placeholder="音频绝对路径（wav/mp3，建议 10s）"
               value={path}
               onChange={(e) => setPath(e.target.value)}
               style={{ flex: 1 }}

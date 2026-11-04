@@ -100,7 +100,7 @@ describe('runninghub client', () => {
           return json({ code: 0, data: n < 2 ? 'RUNNING' : 'SUCCESS' })
         }
         if (String(u).includes('/task/openapi/outputs')) {
-          return json({ code: 0, data: [{ fileUrl: 'x.mp4', fileType: 'mp4' }] })
+          return json({ code: 0, data: [{ fileUrl: 'x.mp4', fileType: 'mp4', consumeCoins: 104 }] })
         }
         return json({ code: 0 })
       }) as unknown as typeof fetch
@@ -108,6 +108,9 @@ describe('runninghub client', () => {
     const r = await c.waitFor('t', { intervalMs: 1, timeoutMs: 1000 })
     if (!r.ok) console.error('OOM_TEST_RESULT', JSON.stringify(r))
     expect(r.ok).toBe(true)
-    if (r.ok) expect(r.data.fileUrl).toBe('x.mp4')
+    if (r.ok) {
+      expect(r.data.fileUrl).toBe('x.mp4')
+      expect(r.data.costCoins).toBe(104)
+    }
   })
 })

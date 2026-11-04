@@ -128,7 +128,6 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
         </Select>
         <Input placeholder="音频文件绝对路径，如 D:\\voice\\xiaoming.wav" value={sourcePath} onChange={(e) => setSourcePath(e.target.value)} style={{ minWidth: 320 }} />
         <Select value={String(duration)} onChange={(e) => setDuration(Number(e.target.value))}>
-          <option value="5">5s（配角）</option>
           <option value="10">10s（主角/单人）</option>
         </Select>
         <label className="muted">
@@ -198,7 +197,9 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
             {samples.map((s) => (
               <tr key={s.id}>
                 <td>{s.character}</td>
-                <td>{s.durationSec}s</td>
+                <td className={Number(s.durationSec ?? 0) < 10 ? 'issue-warn' : undefined}>
+                  {s.durationSec}s{Number(s.durationSec ?? 0) < 10 ? '（不足 10s，视为无效）' : ''}
+                </td>
                 <td>
                   <input type="checkbox" checked={s.isLead} onChange={() => void toggleLead(s)} />
                 </td>

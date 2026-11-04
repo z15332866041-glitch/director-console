@@ -345,10 +345,26 @@ if (!gotLock) {
         if (!resp.ok) {
           throw appError('run', 'PROVIDER_ERROR', `VLM 请求失败（${resp.status}）：${(await resp.text()).slice(0, 200)}`)
         }
-        const body = (await resp.json()) as { choices?: { message?: { content?: string } }[] }
+        const body = (await resp.json()) as {
+          choices?: { message?: { content?: string } }[]
+          opencode?: { list_cost?: number }
+        }
         const content = body.choices?.[0]?.message?.content ?? ''
         const m = content.match(/\[[\s\S]*\]/)
         if (!m) throw appError('run', 'PROVIDER_ERROR', `VLM 返回无法解析：${content.slice(0, 200)}`)
+        const cost = Number(body.opencode?.list_cost ?? 0)
+        if (Number.isFinite(cost) && cost > 0 && activeProjectPath) {
+          usageService.record({
+            projectPath: activeProjectPath,
+            kind: 'llm',
+            provider: cfg.provider,
+            model: cfg.model,
+            costAmount: cost,
+            costUnit: 'USD',
+            ...(images[1] ?? images[0] ? { refId: images[1] ?? images[0] } : {}),
+            meta: { task: 'vlm-check' }
+          })
+        }
         const arr = JSON.parse(m[0]) as { image?: string; verdict?: string; reason?: string }[]
         return {
           ok: true as const,
