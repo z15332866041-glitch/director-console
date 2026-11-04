@@ -451,6 +451,7 @@ if (!gotLock) {
             kind: 'video',
             provider: 'runninghub',
             refId: info.taskId,
+            ...(typeof info.costCoins === 'number' ? { costAmount: info.costCoins, costUnit: 'coins' } : {}),
             meta: { segmentNo: info.segmentNo, elapsedMs: info.elapsedMs }
           })
         }

@@ -149,4 +149,29 @@ describe('runninghub executor', () => {
     expect(gen.list({ projectPath: project.path }).find((x) => x.id === t.id)?.state).toBe('failed')
     projects.close({ path: project.path })
   })
+
+  it('passes consumeCoins to onUsage', async () => {
+    const { projects, project, gen } = setup()
+    const seen: number[] = []
+    const client = {
+      upload: async () => ({ ok: true as const, data: 'api/x.png' }),
+      createTask: async () => ({ ok: true as const, data: 't1' }),
+      queryTask: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const } }),
+      waitFor: async () => ({
+        ok: true as const,
+        data: { taskId: 't1', status: 'succeeded' as const, fileUrl: 'http://x/a.mp4', costCoins: 104 }
+      })
+    }
+    const exec = createRunningHubExecutor(project.path, {
+      getDb: (p) => projects.getDb(p),
+      client,
+      download: async () => Buffer.from([1]),
+      onUsage: (info) => {
+        if (typeof info.costCoins === 'number') seen.push(info.costCoins)
+      }
+    })
+    await gen.runQueue({ projectPath: project.path, executor: exec })
+    expect(seen).toEqual([104])
+    projects.close({ path: project.path })
+  })
 })

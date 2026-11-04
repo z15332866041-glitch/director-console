@@ -1,0 +1,152 @@
+/** 生成页镜头墙的纯逻辑：段 + 生成任务 + 审批 → 卡片；筛选/搜索/统计。无 DOM，便于单测。 */
+
+export type SegState = 'ok' | 'waiting' | 'running' | 'failed' | 'idle'
+export type SegFilter = 'all' | 'running' | 'failed' | 'waiting' | 'idle'
+
+export interface SegmentLike {
+  no: number
+  timing: { actualSec: number; contentSec: number }
+}
+
+export interface GenTaskLike {
+  id: string
+  segmentNo: number
+  version: number
+  state: string
+  file: string | null
+  errorCode: string | null
+  errorMessage?: string | null
+  elapsedMs?: number | null
+}
+
+export interface ApprovalLike {
+  segmentNo: number
+  verdict: string | null
+  note?: string | null
+}
+
+export interface SegmentCard {
+  no: number
+  durSec: number
+  state: SegState
+  version: number
+  versionCount: number
+  file: string | null
+  taskId: string | null
+  errorCode: string | null
+  errorMessage: string | null
+  elapsedMs?: number | null
+  verdict: string | null
+  note: string | null
+}
+
+export const SEG_FILTERS: { key: SegFilter; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'running', label: '生成中' },
+  { key: 'failed', label: '失败' },
+  { key: 'waiting', label: '待审批' },
+  { key: 'idle', label: '待生成' }
+]
+
+export const STATE_LABEL: Record<SegState, string> = {
+  ok: '成功',
+  waiting: '待审批',
+  running: '生成中',
+  failed: '失败',
+  idle: '待生成'
+}
+
+export const STATE_BADGE: Record<SegState, string> = {
+  ok: 'b-ok',
+  waiting: 'b-wait',
+  running: 'b-run',
+  failed: 'b-bad',
+  idle: 'b-idle'
+}
+
+/** 卡片圆点颜色（原型里成功绿 / 失败红 / 其他灰）。 */
+export function stateDot(state: SegState): string {
+  if (state === 'ok') return 'var(--ok)'
+  if (state === 'failed') return 'var(--danger)'
+  if (state === 'running') return 'var(--accent)'
+  return 'var(--muted)'
+}
+
+function stateOf(task: GenTaskLike | undefined, verdict: string | null): SegState {
+  if (!task) return 'idle'
+  const s = task.state
+  if (s === 'queued' || s === 'running') return 'running'
+  if (s === 'failed' || s === 'cancelled') return 'failed'
+  if (s === 'done') {
+    if (verdict === 'pass') return 'ok'
+    if (verdict === 'reject') return 'failed'
+    return 'waiting'
+  }
+  return 'idle'
+}
+
+export function buildSegmentCards(input: {
+  segments: SegmentLike[]
+  tasks: GenTaskLike[]
+  approvals: ApprovalLike[]
+}): SegmentCard[] {
+  const bySeg = new Map<number, GenTaskLike[]>()
+  for (const t of input.tasks) {
+    const list = bySeg.get(t.segmentNo) ?? []
+    list.push(t)
+    bySeg.set(t.segmentNo, list)
+  }
+  const verdictOf = new Map<number, ApprovalLike>()
+  for (const a of input.approvals) verdictOf.set(a.segmentNo, a)
+
+  return input.segments
+    .map((seg) => {
+      const list = (bySeg.get(seg.no) ?? []).slice().sort((a, b) => a.version - b.version)
+      const latest = list[list.length - 1]
+      const approval = verdictOf.get(seg.no)
+      const verdict = approval?.verdict ?? null
+      const state = stateOf(latest, verdict)
+      return {
+        no: seg.no,
+        durSec: Number(seg.timing?.actualSec ?? seg.timing?.contentSec ?? 0) || 0,
+        state,
+        version: latest?.version ?? 0,
+        versionCount: list.length,
+        file: latest?.file ?? null,
+        taskId: latest?.id ?? null,
+        errorCode: latest?.errorCode ?? null,
+        errorMessage: latest?.errorMessage ?? null,
+        elapsedMs: latest?.elapsedMs ?? null,
+        verdict,
+        note: approval?.note ?? null
+      }
+    })
+    .sort((a, b) => a.no - b.no)
+}
+
+export function filterSegmentCards(cards: SegmentCard[], filter: SegFilter, query: string): SegmentCard[] {
+  const q = query.trim()
+  return cards.filter((c) => {
+    if (filter !== 'all' && c.state !== filter) return false
+    if (q && !String(c.no).includes(q)) return false
+    return true
+  })
+}
+
+export function summarize(cards: SegmentCard[]): Record<SegState | 'total', number> {
+  const out: Record<SegState | 'total', number> = { total: cards.length, ok: 0, waiting: 0, running: 0, failed: 0, idle: 0 }
+  for (const c of cards) out[c.state] += 1
+  return out
+}
+
+/** 卡片上的一句话状态补充：失败原因或审批结论。 */
+export function cardHint(card: SegmentCard): string {
+  if (card.state === 'failed') {
+    if (card.verdict === 'reject') return card.note ? `已驳回 · ${card.note}` : '已驳回'
+    return card.errorMessage || card.errorCode || '失败'
+  }
+  if (card.state === 'running') return '生成中…'
+  if (card.state === 'idle') return '还没有生成任务'
+  if (card.state === 'waiting') return '出片待审批'
+  return '已通过'
+}

@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
 
 export function Button(
-  props: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'default' | 'ghost' | 'danger' }
+  props: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'default' | 'ghost' | 'primary' | 'danger' }
 ): React.JSX.Element {
   const { variant = 'default', className, ...rest } = props
   return <button className={['btn', `btn-${variant}`, className ?? ''].join(' ').trim()} {...rest} />

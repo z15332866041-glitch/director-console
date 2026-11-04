@@ -3,6 +3,8 @@ import type { ReactNode } from 'react'
 import { ROUTE_LABELS, routeHref } from './router'
 import type { RouteKey } from './router'
 import { EmptyState } from '../ui/states'
+import { toggleTheme } from '../ui/theme'
+import type { Theme } from '../ui/theme'
 
 const NAV_GROUPS: { key: string; label: string; items: { key: RouteKey; label: string }[] }[] = [
   {
@@ -70,6 +72,10 @@ export function Layout({
   onNavigate: (key: RouteKey) => void
 }): React.JSX.Element {
   const needsProject = !['home', 'project', 'settings'].includes(route)
+  const wide = route === 'generate' || route === 'characters'
+  const [theme, setTheme] = useState<Theme>(() =>
+    document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light'
+  )
   const [open, setOpen] = useState<Record<string, boolean>>(() => ({ [groupOf(route)]: true }))
   useEffect(() => {
     setOpen((prev) => ({ ...prev, [groupOf(route)]: true }))
@@ -119,10 +125,20 @@ export function Layout({
 
       <div className="main">
         <header className="topbar">
-          <strong>{ROUTE_LABELS[route]}</strong>
+          <div className="topbar-tools">
+            <strong>{ROUTE_LABELS[route]}</strong>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setTheme(toggleTheme())}
+              title={theme === 'dark' ? '切到浅色主题' : '切到深色主题'}
+            >
+              ◐ 主题
+            </button>
+          </div>
           <span className="muted">v{version}</span>
         </header>
-        <main className="content">
+        <main className={wide ? 'content content-wide' : 'content'}>
           {needsProject && !hasProject ? (
             <section className="panel">
               <h2>{ROUTE_LABELS[route]}</h2>

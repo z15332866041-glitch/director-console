@@ -14,6 +14,7 @@ export interface GenerationTask {
   file: string | null
   errorCode: string | null
   errorMessage?: string | null
+  elapsedMs?: number | null
   request: Record<string, unknown> | null
 }
 
@@ -71,6 +72,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       profileId: (row['workflow_profile_id'] as string | null) ?? null,
       file: (row['file'] as string | null) ?? null,
       errorMessage: (row['error_message'] as string | null) ?? null,
+      elapsedMs: row['elapsed_ms'] === null || row['elapsed_ms'] === undefined ? null : Number(row['elapsed_ms']),
       errorCode: (row['error_code'] as string | null) ?? null,
       request: row['request'] ? (JSON.parse(String(row['request'])) as Record<string, unknown>) : null
     }
