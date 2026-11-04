@@ -609,3 +609,9 @@ body {
 .link { color: var(--accent, #5aa9ff); text-decoration: underline; }
 .steps { margin: 8px 0 12px; padding-left: 20px; line-height: 1.9; font-size: 13px; }
 .steps li strong { margin-right: 4px; }
+
+/* AI 助手 */
+.chat-list { display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow: auto; margin: 12px 0; }
+.chat-bubble { padding: 9px 12px; border-radius: 10px; max-width: 78%; white-space: pre-wrap; font-size: 13px; line-height: 1.6; }
+.chat-bubble.user { align-self: flex-end; background: rgba(90, 169, 255, 0.18); border: 1px solid rgba(90, 169, 255, 0.4); }
+.chat-bubble.assistant { align-self: flex-start; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); }

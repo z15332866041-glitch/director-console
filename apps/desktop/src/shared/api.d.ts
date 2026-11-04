@@ -38,6 +38,11 @@ export interface DcApi {
     generate(input: { projectPath: string }): Promise<DcResultOrError<{ mdFile: string; manifestFile: string; counts: Record<string, number> }>>
     get(input: { projectPath: string }): Promise<DcResultOrError<{ md: string | null; manifest: unknown }>>
   }
+  agent: {
+    chat(input: { projectPath: string; message: string }): Promise<DcResultOrError<{ reply: string; proposal: { tool: string; args: Record<string, unknown>; reason: string } | null }>>
+    execute(input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResultOrError<{ summary: string }>>
+    history(input: { projectPath: string }): Promise<DcResultOrError<{ role: 'user' | 'assistant'; content: string; at: string }[]>>
+  },
   diagnostics: {
     export(input: { projectPath?: string }): Promise<DcResultOrError<{ file: string }>>
     run(input: { projectPath?: string }): Promise<

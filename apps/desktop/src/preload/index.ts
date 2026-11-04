@@ -47,6 +47,12 @@ const api = {
     generate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.generate, input),
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.get, input)
   },
+  agent: {
+    chat: (input: { projectPath: string; message: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.chat, input),
+    execute: (input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResult<unknown>> =>
+      invoke(IPC.agent.execute, input),
+    history: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.history, input)
+  },
   diagnostics: {
     run: (input: { projectPath?: string }): Promise<DcResult<unknown>> => invoke(IPC.diagnostics.run, input),
     export: (input: { projectPath?: string }): Promise<DcResult<unknown>> => invoke(IPC.diagnostics.export, input)

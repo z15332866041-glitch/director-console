@@ -14,6 +14,8 @@ import { createUsageService } from './services/usageService'
 import { registerUsageChannels } from './ipc/usage'
 import { registerVoiceChannels } from './ipc/voice'
 import { registerDiagnosticsChannels } from './ipc/diagnostics'
+import { registerAgentChannels } from './ipc/agent'
+import { createAgentService } from './services/agentService'
 import { createDiagnosticsService } from './services/diagnosticsService'
 import { createVoiceService } from './services/voiceService'
 import { createAudioAssignService } from './services/audioAssignService'
@@ -241,14 +243,6 @@ if (!gotLock) {
       [join(process.resourcesPath, 'asr', 'transcribe.py'), join(app.getAppPath(), '..', '..', 'engine', 'asr', 'transcribe.py')].find(
         (c) => existsSync(c)
       ) ?? join(app.getAppPath(), '..', '..', 'engine', 'asr', 'transcribe.py')
-    registerScriptChannels(
-      createScriptService({ getDb: (p) => projectService.getDb(p) }),
-      getLlm,
-      createReconcileService({ getDb: (p) => projectService.getDb(p) }),
-      createAsrService({ scriptPath: asrScript })
-    )
-    registerStoryboardChannels(createStoryboardService({ getDb: (p) => projectService.getDb(p) }), getLlm)
-
     const templatesDir = ((): string => {
       const candidates = [
         process.env['DC_TEMPLATES_DIR'],
@@ -258,7 +252,28 @@ if (!gotLock) {
       ].filter((x): x is string => Boolean(x))
       return candidates.find((c) => existsSync(join(c, 'minimax-h3', 'meta.json'))) ?? candidates[0]!
     })()
-    registerPromptChannels(createPromptService({ getDb: (p) => projectService.getDb(p), templatesDir }), getLlm)
+    const scriptService = createScriptService({ getDb: (p) => projectService.getDb(p) })
+    const storyboardService = createStoryboardService({ getDb: (p) => projectService.getDb(p) })
+    const promptService = createPromptService({ getDb: (p) => projectService.getDb(p), templatesDir })
+    registerScriptChannels(
+      scriptService,
+      getLlm,
+      createReconcileService({ getDb: (p) => projectService.getDb(p) }),
+      createAsrService({ scriptPath: asrScript })
+    )
+    registerStoryboardChannels(storyboardService, getLlm)
+
+    registerPromptChannels(promptService, getLlm)
+    registerAgentChannels(
+      createAgentService({
+        getDb: (p) => projectService.getDb(p),
+        script: scriptService,
+        storyboard: storyboardService,
+        prompt: promptService,
+        llmFor: () => getLlm()
+      }),
+      () => getLlm()
+    )
     const getImageProvider = (): ReturnType<typeof createOpenAiImage> => {
       const key = secretService.get('agnes') ?? secretService.get('openai')
       if (!key) throw appError('auth', 'AUTH', '未配置生图 Key：请到设置页填写 Agnes 或 OpenAI')

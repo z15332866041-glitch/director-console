@@ -95,6 +95,11 @@ export const IPC = {
     generate: 'dc:report:generate',
     get: 'dc:report:get'
   },
+  agent: {
+    chat: 'dc:agent:chat',
+    execute: 'dc:agent:execute',
+    history: 'dc:agent:history'
+  },
   diagnostics: {
     run: 'dc:diagnostics:run',
     export: 'dc:diagnostics:export'
