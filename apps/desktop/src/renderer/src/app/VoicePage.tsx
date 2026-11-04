@@ -22,6 +22,9 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
   const [duration, setDuration] = useState(10)
   const [isLead, setIsLead] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [alloc, setAlloc] = useState<
+    { segmentNo: number; speakers: string[]; clips: { character: string; durationSec: number }[]; totalSec: number; missing: string[] }[]
+  >([])
 
   const load = async (): Promise<void> => {
     if (!project) return
@@ -36,6 +39,17 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
   useEffect(() => {
     void load()
   }, [project?.path])
+
+  const allocate = async (): Promise<void> => {
+    if (!project) return
+    setBusy(true)
+    const r = await window.dc.voice.allocateAll({ projectPath: project.path })
+    setBusy(false)
+    if (r.ok) {
+      setAlloc(r.data)
+      toast.ok(`已计算 ${r.data.length} 段参考音频分配`)
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
 
   const add = async (): Promise<void> => {
     if (!project) return
@@ -104,6 +118,38 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
           绑定样本
         </Button>
       </div>
+
+      <div className="row">
+        <Button type="button" variant="ghost" onClick={() => void allocate()} disabled={busy}>
+          计算本片音频分配
+        </Button>
+        <span className="muted">规则：≤3 条 / 合计 ≤15s；主角 10s、配角 5s、单人 10s</span>
+      </div>
+
+      {alloc.length ? (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>段</th>
+              <th>说话人</th>
+              <th>分配</th>
+              <th>合计</th>
+              <th>缺口</th>
+            </tr>
+          </thead>
+          <tbody>
+            {alloc.map((a) => (
+              <tr key={a.segmentNo}>
+                <td>{a.segmentNo}</td>
+                <td>{a.speakers.join('、') || '—'}</td>
+                <td>{a.clips.map((c) => `${c.character} ${c.durationSec}s`).join(' + ') || '—'}</td>
+                <td>{a.totalSec}s</td>
+                <td className={a.missing.length ? 'issue-warn' : 'muted'}>{a.missing.join('、') || '无'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
 
       {samples.length === 0 ? (
         <EmptyState title="还没有音色样本" hint="按角色绑定 5s 或 10s 的自我介绍音频。" />

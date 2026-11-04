@@ -63,6 +63,28 @@ export interface DcApi {
     }): Promise<DcResultOrError<{ id: string; character: string; durationSec: number | null; isLead: boolean }>>
     update(input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResultOrError<unknown>>
     remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<{ removed: boolean }>>
+    allocate(input: { projectPath: string; segmentNo: number }): Promise<
+      DcResultOrError<{
+        segmentNo: number
+        speakers: string[]
+        clips: { character: string; path: string; durationSec: number }[]
+        totalSec: number
+        missing: string[]
+        note: string
+      }>
+    >
+    allocateAll(input: { projectPath: string }): Promise<
+      DcResultOrError<
+        {
+          segmentNo: number
+          speakers: string[]
+          clips: { character: string; path: string; durationSec: number }[]
+          totalSec: number
+          missing: string[]
+          note: string
+        }[]
+      >
+    >
   }
   usage: {
     list(input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<

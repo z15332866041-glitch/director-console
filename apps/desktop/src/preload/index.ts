@@ -59,7 +59,10 @@ const api = {
     }): Promise<DcResult<unknown>> => invoke(IPC.voice.add, input),
     update: (input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.update, input),
-    remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.remove, input)
+    remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.remove, input),
+    allocate: (input: { projectPath: string; segmentNo: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.voice.allocate, input),
+    allocateAll: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.allocateAll, input)
   },
   usage: {
     list: (input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<DcResult<unknown>> =>

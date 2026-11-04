@@ -2,10 +2,11 @@ import { z } from 'zod'
 import { IPC } from '@dc/contracts'
 import { register } from './register'
 import type { VoiceService } from '../services/voiceService'
+import type { AudioAssignService } from '../services/audioAssignService'
 
 const project = z.object({ projectPath: z.string().min(1) })
 
-export function registerVoiceChannels(svc: VoiceService): void {
+export function registerVoiceChannels(svc: VoiceService, assign?: AudioAssignService): void {
   register(IPC.voice.list, project, ({ projectPath }) => svc.list({ projectPath }))
   register(
     IPC.voice.add,
@@ -25,4 +26,6 @@ export function registerVoiceChannels(svc: VoiceService): void {
     (input) => svc.update(input)
   )
   register(IPC.voice.remove, project.extend({ id: z.string().min(1) }), (input) => svc.remove(input))
+  register(IPC.voice.allocate, project.extend({ segmentNo: z.number().int().positive() }), (input) => assign!.allocateSegment(input))
+  register(IPC.voice.allocateAll, project, ({ projectPath }) => assign!.allocateAll({ projectPath }))
 }

@@ -108,7 +108,9 @@ export const IPC = {
     upsert: 'dc:voice:upsert',
     add: 'dc:voice:add',
     update: 'dc:voice:update',
-    remove: 'dc:voice:remove'
+    remove: 'dc:voice:remove',
+    allocate: 'dc:voice:allocate',
+    allocateAll: 'dc:voice:allocateAll'
   },
   settings: {
     listKeys: 'dc:settings:listKeys',
