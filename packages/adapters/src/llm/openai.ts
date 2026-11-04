@@ -115,6 +115,10 @@ export function createOpenAiLlm(
     complete,
     async completeJson<T>(req: LlmRequest, parse: (v: unknown) => T): Promise<Result<T>> {
       let last = await once(req, true)
+      // 部分 OpenAI 兼容网关不支持 response_format，400 时退回纯文本再提取 JSON
+      if (!last.ok && /response_format|json_object|json mode/i.test(last.error.message)) {
+        last = await once(req, false)
+      }
       for (let i = 0; i < retries && !last.ok && isRetryable(last.error.code); i++) {
         if (delay > 0) await new Promise((r) => setTimeout(r, delay * 2 ** i))
         last = await once(req, true)

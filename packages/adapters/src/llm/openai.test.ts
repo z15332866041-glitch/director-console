@@ -69,6 +69,26 @@ describe('openai llm', () => {
     if (r.ok) expect(r.data.a).toBe(1)
   })
 
+  it('falls back to plain text when json mode is rejected', async () => {
+    let calls = 0
+    const llm = createOpenAiLlm({
+      ...base,
+      retries: 0,
+      fetchImpl: (async (_u: string, init?: RequestInit) => {
+        calls++
+        const body = JSON.parse(String(init?.body)) as { response_format?: unknown }
+        if (body.response_format) {
+          return new Response(JSON.stringify({ error: { message: 'response_format is not supported' } }), { status: 400 })
+        }
+        return jsonResponse({ choices: [{ message: { content: '{"a":2}' } }] })
+      }) as unknown as typeof fetch
+    })
+    const r = await llm.completeJson({ messages: [] }, (v) => v as { a: number })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.data.a).toBe(2)
+    expect(calls).toBe(2)
+  })
+
   it('rejects invalid json', async () => {
     const llm = createOpenAiLlm({
       ...base,
