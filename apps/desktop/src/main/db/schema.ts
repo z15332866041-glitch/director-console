@@ -190,4 +190,25 @@ CREATE INDEX IF NOT EXISTS idx_qc_segment ON qc_finding(segment_id, version);
 CREATE INDEX IF NOT EXISTS idx_voice_project ON voice_profile(project_id, character_id);
 `
 
-export const MIGRATIONS: Migration[] = [{ version: 1, name: 'init', sql: INIT_SQL }]
+const USAGE_SQL = `
+CREATE TABLE IF NOT EXISTS usage_log (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  provider TEXT,
+  model TEXT,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_amount REAL NOT NULL DEFAULT 0,
+  cost_unit TEXT,
+  ref_id TEXT,
+  meta TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_usage_at ON usage_log(at);
+CREATE INDEX IF NOT EXISTS idx_usage_kind ON usage_log(kind);
+`
+
+export const MIGRATIONS: Migration[] = [
+  { version: 1, name: 'init', sql: INIT_SQL },
+  { version: 2, name: 'usage_log', sql: USAGE_SQL }
+]

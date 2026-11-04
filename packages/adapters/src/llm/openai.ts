@@ -9,6 +9,8 @@ export interface OpenAiLlmOptions {
   headers?: Record<string, string>
   /** 稳定会话 ID（opencode go 需要 x-opencode-session） */
   sessionId?: string
+  /** 每次请求成功后回报 token 用量 */
+  onUsage?: (usage: { promptTokens: number; completionTokens: number }) => void
   timeoutMs?: number
   retries?: number
   retryDelayMs?: number
@@ -87,7 +89,16 @@ export function createOpenAiLlm(
           })
         )
       }
-      const data = (await res.json()) as { choices?: ChatChoice[] }
+      const data = (await res.json()) as {
+        choices?: ChatChoice[]
+        usage?: { prompt_tokens?: number; completion_tokens?: number }
+      }
+      if (data.usage) {
+        opts.onUsage?.({
+          promptTokens: Number(data.usage.prompt_tokens ?? 0),
+          completionTokens: Number(data.usage.completion_tokens ?? 0)
+        })
+      }
       const content = data.choices?.[0]?.message?.content
       if (typeof content !== 'string' || !content.trim()) {
         return err(appError('run', 'PROVIDER_ERROR', 'LLM 返回空内容', { retryable: true }))

@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MIGRATIONS } from './schema'
 import { openDatabase } from './database'
 
 describe('openDatabase', () => {
@@ -14,7 +15,7 @@ describe('openDatabase', () => {
     expect(tables).toContain('segment')
     expect(tables).toContain('voice_profile')
     const v = db.prepare('PRAGMA user_version').get() as { user_version: number }
-    expect(v.user_version).toBe(1)
+    expect(v.user_version).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
     db.close()
   })
 
@@ -24,7 +25,7 @@ describe('openDatabase', () => {
     openDatabase(dbPath).close()
     const db = openDatabase(dbPath)
     const v = db.prepare('PRAGMA user_version').get() as { user_version: number }
-    expect(v.user_version).toBe(1)
+    expect(v.user_version).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
     db.close()
   })
 })

@@ -13,6 +13,7 @@ const NAV: { key: RouteKey; label: string; group: 'project' | 'work' | 'system' 
   { key: 'generate', label: '生成', group: 'work' },
   { key: 'approval', label: '审批', group: 'work' },
   { key: 'report', label: '报告', group: 'work' },
+  { key: 'usage', label: '用量', group: 'work' },
   { key: 'settings', label: '设置', group: 'system' }
 ]
 

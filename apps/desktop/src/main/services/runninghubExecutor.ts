@@ -9,6 +9,7 @@ export interface ExecutorDeps {
   getDb: (path: string) => DatabaseSync | null
   client: RunningHubClient
   download?: (url: string) => Promise<Buffer>
+  onUsage?: (info: { projectPath: string; taskId: string; segmentNo: number; elapsedMs: number }) => void
 }
 
 interface SlotRow {
@@ -62,6 +63,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     const fileUrl = done.data.fileUrl
     if (!fileUrl) return { ok: false, code: 'PROVIDER_ERROR', message: 'RunningHub 未返回文件地址' }
 
+    const startedAt = Date.now()
     const bytes = await (deps.download ?? defaultDownload)(fileUrl)
     const sha = createHash('sha256').update(bytes).digest('hex')
     const segDir = join(projectPath, '生成', `段${String(task.segmentNo).padStart(2, '0')}`)
@@ -83,6 +85,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       JSON.stringify({ taskId: created.data, profileId: gen.workflow_profile_id }),
       'ready'
     )
+    deps.onUsage?.({ projectPath, taskId: created.data, segmentNo: task.segmentNo, elapsedMs: Date.now() - startedAt })
     return { ok: true, file: rel }
   }
 }

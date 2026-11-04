@@ -9,6 +9,7 @@ import { PromptPage } from './app/PromptPage'
 import { AssetsPage } from './app/AssetsPage'
 import { GeneratePage } from './app/GeneratePage'
 import { ApprovalPage } from './app/ApprovalPage'
+import { UsagePage } from './app/UsagePage'
 import { parseHash, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
 import Settings from './Settings'
@@ -63,6 +64,8 @@ export default function App(): React.JSX.Element {
       <GeneratePage project={project} />
     ) : route === 'approval' ? (
       <ApprovalPage project={project} />
+    ) : route === 'usage' ? (
+      <UsagePage project={project} />
     ) : route === 'settings' ? (
       <Settings project={project} />
     ) : (

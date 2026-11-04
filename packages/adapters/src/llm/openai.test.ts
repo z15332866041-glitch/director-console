@@ -61,6 +61,21 @@ describe('openai llm', () => {
     expect(headers['user-agent']).toBe('director-console/1.0')
   })
 
+  it('reports token usage', async () => {
+    const seen: { promptTokens: number; completionTokens: number }[] = []
+    const llm = createOpenAiLlm({
+      ...base,
+      onUsage: (u) => seen.push(u),
+      fetchImpl: (async () =>
+        jsonResponse({
+          choices: [{ message: { content: 'ok' } }],
+          usage: { prompt_tokens: 120, completion_tokens: 30 }
+        })) as unknown as typeof fetch
+    })
+    await llm.complete({ messages: [] })
+    expect(seen[0]).toEqual({ promptTokens: 120, completionTokens: 30 })
+  })
+
   it('maps 401 to AUTH', async () => {
     const llm = createOpenAiLlm({ ...base, fetchImpl: (async () => jsonResponse({}, 401)) as unknown as typeof fetch })
     const r = await llm.complete({ messages: [] })

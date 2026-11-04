@@ -29,6 +29,30 @@ export interface DcApi {
     submit(input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): Promise<DcResultOrError<unknown>>
     batchPass(input: { projectPath: string }): Promise<DcResultOrError<{ passed: number; skipped: number }>>
   }
+  usage: {
+    list(input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<
+      DcResultOrError<
+        {
+          id: string
+          at: string
+          kind: string
+          provider: string | null
+          model: string | null
+          promptTokens: number
+          completionTokens: number
+          costAmount: number
+          costUnit: string | null
+          refId: string | null
+        }[]
+      >
+    >
+    summary(input: { projectPath: string; from?: string; to?: string }): Promise<
+      DcResultOrError<{
+        totals: { kind: string; count: number; promptTokens: number; completionTokens: number; cost: number }[]
+        byProvider: { provider: string; count: number; cost: number }[]
+      }>
+    >
+  }
   qc: {
     setVlm(input: { projectPath: string; enabled: boolean; costPerCheck?: number }): Promise<
       DcResultOrError<{ enabled: boolean; costPerCheck: number }>

@@ -10,6 +10,8 @@ import { createProjectService } from './services/projectService'
 import { createSecretService } from './services/secretService'
 import { registerSettingsChannels } from './ipc/settings'
 import { createLlmConfigService } from './services/llmConfigService'
+import { createUsageService } from './services/usageService'
+import { registerUsageChannels } from './ipc/usage'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
 import { createReconcileService } from './services/reconcileService'
@@ -110,6 +112,9 @@ if (!gotLock) {
         decrypt: (cipher) => safeStorage.decryptString(Buffer.from(cipher, 'base64'))
       }
     })
+    const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
+    registerUsageChannels(usageService)
+    let activeProjectPath = ''
     const llmConfigService = createLlmConfigService({
       filePath: join(app.getPath('userData'), 'llm-config.json'),
       crypto: {
@@ -132,7 +137,18 @@ if (!gotLock) {
         model: cfg.model,
         apiKey: key,
         headers: cfg.headers,
-        sessionId: llmSessionId
+        sessionId: llmSessionId,
+        onUsage: (u) => {
+          if (!activeProjectPath) return
+          usageService.record({
+            projectPath: activeProjectPath,
+            kind: 'llm',
+            provider: cfg.provider,
+            model: cfg.model,
+            promptTokens: u.promptTokens,
+            completionTokens: u.completionTokens
+          })
+        }
       })
     }
     registerScriptChannels(
@@ -196,6 +212,7 @@ if (!gotLock) {
     const generationService = createGenerationService({ getDb: (p) => projectService.getDb(p) })
     const batchService = createBatchService({ getDb: (p) => projectService.getDb(p), generation: generationService })
     recoveryHandler = (projectPath) => {
+      activeProjectPath = projectPath
       const interrupted = generationService.recover({ projectPath })
       const reconciled = batchService.reconcile({ projectPath })
       auditService.record({
@@ -207,14 +224,37 @@ if (!gotLock) {
     registerGenerationChannels(
       generationService,
       (projectPath) =>
-        createRunningHubExecutor(projectPath, { getDb: (p) => projectService.getDb(p), client: getRunningHub() }),
+        createRunningHubExecutor(projectPath, {
+          getDb: (p) => projectService.getDb(p),
+          client: getRunningHub(),
+          onUsage: (info) => {
+            usageService.record({
+              projectPath: info.projectPath,
+              kind: 'video',
+              provider: 'runninghub',
+              refId: info.taskId,
+              meta: { segmentNo: info.segmentNo, elapsedMs: info.elapsedMs }
+            })
+          }
+        }),
       auditService
     )
     registerBatchChannels(batchService)
     registerCostChannels(createCostService({ getDb: (p) => projectService.getDb(p) }))
     registerAssetChannels(
       createAssetService({ getDb: (p) => projectService.getDb(p) }),
-      createImageService({ getDb: (p) => projectService.getDb(p) }),
+      createImageService({
+        getDb: (p) => projectService.getDb(p),
+        onUsage: (info) => {
+          usageService.record({
+            projectPath: info.projectPath,
+            kind: 'image',
+            provider: info.provider,
+            refId: info.assetId,
+            meta: { references: info.references }
+          })
+        }
+      }),
       getImageProvider
     )
 

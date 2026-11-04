@@ -21,7 +21,10 @@ export interface ImageService {
   }): Promise<{ assetId: string; path: string; sha256: string; references: number }>
 }
 
-export function createImageService(deps: { getDb: (path: string) => DatabaseSync | null }): ImageService {
+export function createImageService(deps: {
+  getDb: (path: string) => DatabaseSync | null
+  onUsage?: (info: { projectPath: string; assetId: string; provider: string; references: number }) => void
+}): ImageService {
   return {
     async generate({ projectPath, prompt, segmentNo, provider }) {
       const db = deps.getDb(projectPath)
@@ -70,6 +73,7 @@ export function createImageService(deps: { getDb: (path: string) => DatabaseSync
         'ready'
       )
       commitAll(projectPath, `[⑤资产] 生成: ${rel}（参考 ${references.length}）`)
+      deps.onUsage?.({ projectPath, assetId: id, provider: provider.id, references: references.length })
       return { assetId: id, path: rel, sha256: sha, references: references.length }
     }
   }
