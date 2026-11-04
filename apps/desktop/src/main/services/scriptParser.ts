@@ -1,3 +1,4 @@
+import { inflateRawSync } from 'node:zlib'
 import { appError, ScriptStructuredSchema } from '@dc/contracts'
 import type { Scene, ScriptStructured } from '@dc/contracts'
 
@@ -96,6 +97,57 @@ export function parseText(input: string): ScriptStructured {
 }
 
 export function parseScript(buf: Buffer): { structured: ScriptStructured; encoding: DecodedText['encoding'] } {
+  if (buf.length > 4 && buf.readUInt32LE(0) === 0x04034b50) {
+    const structured = parseText(extractDocxText(buf))
+    return { structured, encoding: 'utf-8' }
+  }
   const decoded = decodeText(buf)
   return { structured: parseText(decoded.text), encoding: decoded.encoding }
+}
+
+/** 极简 docx 读取：ZIP 里取 word/document.xml，再把段落还原成行 */
+export function extractDocxText(buf: Buffer): string {
+  if (buf.length < 22 || buf.readUInt32LE(0) !== 0x04034b50) {
+    throw appError('validate', 'VALIDATION', '不是有效的 docx（ZIP）文件')
+  }
+  const eocd = (() => {
+    for (let i = buf.length - 22; i >= 0; i--) {
+      if (buf.readUInt32LE(i) === 0x06054b50) return i
+    }
+    return -1
+  })()
+  if (eocd < 0) throw appError('validate', 'VALIDATION', 'docx 缺少目录结构')
+  const count = buf.readUInt16LE(eocd + 10)
+  let off = buf.readUInt32LE(eocd + 16)
+  for (let i = 0; i < count; i++) {
+    if (buf.readUInt32LE(off) !== 0x02014b50) break
+    const method = buf.readUInt16LE(off + 10)
+    const compSize = buf.readUInt32LE(off + 20)
+    const nameLen = buf.readUInt16LE(off + 28)
+    const extraLen = buf.readUInt16LE(off + 30)
+    const commentLen = buf.readUInt16LE(off + 32)
+    const localOff = buf.readUInt32LE(off + 42)
+    const name = buf.subarray(off + 46, off + 46 + nameLen).toString('utf-8')
+    if (name === 'word/document.xml') {
+      const lNameLen = buf.readUInt16LE(localOff + 26)
+      const lExtraLen = buf.readUInt16LE(localOff + 28)
+      const dataOff = localOff + 30 + lNameLen + lExtraLen
+      const raw = buf.subarray(dataOff, dataOff + compSize)
+      const xml = method === 0 ? raw.toString('utf-8') : inflateRawSync(raw).toString('utf-8')
+      return xml
+        .replace(/<w:tab\/>/g, '\t')
+        .replace(/<w:br\/>/g, '\n')
+        .replace(/<\/w:p>/g, '\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+    }
+    off += 46 + nameLen + extraLen + commentLen
+  }
+  throw appError('validate', 'VALIDATION', 'docx 里找不到 word/document.xml')
 }

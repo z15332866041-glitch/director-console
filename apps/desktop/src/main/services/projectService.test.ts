@@ -10,6 +10,21 @@ function makeService(): ReturnType<typeof createProjectService> {
   return createProjectService({ recentFile: join(root, 'recent.json') })
 }
 
+describe('project copy', () => {
+  it('opens a copied project folder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dc-copy-'))
+    const projects = createProjectService({ recentFile: join(root, 'recent.json') })
+    const created = projects.create({ name: '剧', path: join(root, 'a') }).project
+    projects.close({ path: created.path })
+    const dst = join(root, 'b')
+    cpSync(created.path, dst, { recursive: true })
+    const opened = projects.open({ path: dst })
+    expect(opened.name).toBe('剧')
+    expect(projects.getDb(dst)).not.toBeNull()
+    projects.close({ path: dst })
+  })
+})
+
 describe('projectService', () => {
   it('creates project dir and db', () => {
     const svc = makeService()

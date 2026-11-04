@@ -41,3 +41,25 @@ describe('script parser', () => {
     expect(r.structured.stats.chars).toBeGreaterThan(0)
   })
 })
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { parseScript } from './scriptParser'
+
+describe('parseScript format consistency', () => {
+  const dir = join(__dirname, '__fixtures__')
+  const load = (name: string) => parseScript(readFileSync(join(dir, name)))
+
+  it('txt/md/docx produce the same dialogue lines', () => {
+    const txt = load('sample.txt').structured
+    const md = load('sample.md').structured
+    const docx = load('sample.docx').structured
+    for (const s of [md, docx]) {
+      expect(s.raw).toContain('小明：走。')
+      expect(s.raw).toContain('（画外）老王：快走！')
+      expect(s.scenes.length).toBe(txt.scenes.length)
+    }
+    expect(docx.raw.length).toBeGreaterThan(10)
+  })
+})
