@@ -32,9 +32,11 @@ def main() -> int:
             log_level="ERROR",
         )
         res = model.generate(input=args.input, language=args.lang, use_itn=True)
+        import re as _re
+
         text = (res[0].get("text") if res else "") or ""
-        for tag in ("<|zh|>", "<|en|>", "<|HAPPY|>", "<|Speech|>", "<|withitn|>"):
-            text = text.replace(tag, "")
+        # SenseVoice 会输出 <|zh|> <|NEUTRAL|> <|Speech|> 等标签，统一清掉
+        text = _re.sub(r"<\|[^|]*\|>", "", text)
         print(json.dumps({"ok": True, "text": text.strip()}, ensure_ascii=False))
         return 0
     except Exception as e:  # noqa: BLE001

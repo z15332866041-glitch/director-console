@@ -26,12 +26,13 @@ function setup() {
 }
 
 describe('audioAssignService', () => {
-  it('allocates lead 10s + 5s for a two-speaker segment', () => {
+  it('allocates only the lead 10s for a two-speaker segment', () => {
     const { projects, project, assign } = setup()
     const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
     expect(r.speakers).toEqual(['小明', '小红'])
-    expect(r.totalSec).toBe(15)
-    expect(r.clips.map((c) => c.durationSec)).toEqual([10, 5])
+    expect(r.totalSec).toBe(10)
+    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
+    expect(r.clips.map((c) => c.durationSec)).toEqual([10])
     projects.close({ path: project.path })
   })
 

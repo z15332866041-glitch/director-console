@@ -47,10 +47,13 @@ export interface AudioAllocation {
 }
 
 /**
- * H3 参考音频分配：
- * - 最多 3 条；每条 2–15s；合计 ≤15s
- * - 单人画面：默认 10s；多人：主角优先 10s，配角 5s
- * - 不够 15s 不硬凑；超过 3 人或总时长不够时明确返回 missing
+ * 参考音频分配（用户定稿规则：10s 或没有）
+ * - 只给一个人：主角优先，其次配角；NPC 不参与。
+ * - 主角 + 配角同段：只给主角 10s。
+ * - 三人及以上同框：只给主角 10s。
+ * - 样本必须 ≥10s；没有 10s 样本就当没有音色，降级为 missing。
+ * - 单人且是 NPC：不分配。
+ * - 名额/总时长上限只作为兜底（正常 15s 预算下 1 条 10s 足够）。
  */
 export function allocateAudioRefs(
   speakers: string[],
@@ -62,73 +65,60 @@ export function allocateAudioRefs(
     importance?: Record<string, 'lead' | 'support' | 'npc'>
   } = {}
 ): AudioAllocation {
-  const maxClips = opts.maxClips ?? 3
   const maxTotalSec = opts.maxTotalSec ?? 15
   const perClipMax = opts.perClipMax ?? 15
   const all = [...new Set(speakers.filter((s) => s && s !== '未知'))]
   const impOf = (c: string): 'lead' | 'support' | 'npc' | undefined => opts.importance?.[c]
-  // 三人及以上同框：无论是否有 NPC，都只保主角 10s（用户规则：宁可不给配角，也不让全员 5s 崩音色）
-  const crowded = all.length >= 3
-  // 两人镜头里 NPC 默认不占音频预算；单人镜头仍分配
-  const unique = all.length > 1 && !crowded ? all.filter((c) => impOf(c) !== 'npc') : all
-  const clips: VoiceSample[] = []
-  const missing: string[] = []
-  const truncatedCharacters: string[] = []
-  const single = unique.length === 1
-
   const byChar = (c: string): VoiceSample[] =>
     samples
-      .filter((s) => s.character === c && s.durationSec >= 2)
+      .filter((s) => s.character === c && s.durationSec >= 10)
       .sort((a, b) => (b.isLead ? 1 : 0) - (a.isLead ? 1 : 0) || a.durationSec - b.durationSec)
 
-  // 三人及以上同框：音频预算不够每人 10s 时，只保主角，避免"人人 5s、人人崩"
-  const leadChar =
-    unique.find((c) => impOf(c) === 'lead') ?? unique.find((c) => byChar(c).some((s) => s.isLead)) ?? unique[0]
-  if (crowded && leadChar) {
-    const cand = byChar(leadChar)
-    const preferred = cand.find((s) => s.durationSec >= 10 && s.durationSec <= perClipMax) ?? cand.find((s) => s.durationSec <= perClipMax) ?? cand[0]!
-    const duration = Math.min(preferred.durationSec, perClipMax, maxTotalSec)
-    const skipped = unique.filter((c) => c !== leadChar)
+  const tenSec = (c: string): VoiceSample | null => {
+    const cand = byChar(c)
+    if (!cand.length) return null
+    return cand.find((s) => s.durationSec <= perClipMax) ?? null
+  }
+
+  // 只挑一个人：主角 > 配角 > （无重要度时按样本 isLead 推断）> 首个非 NPC
+  const leadChar = all.find((c) => impOf(c) === 'lead')
+  const supportChar = all.find((c) => impOf(c) === 'support')
+  const untyped = all.filter((c) => impOf(c) === undefined)
+  const inferredLead = untyped.find((c) => samples.some((s) => s.character === c && s.isLead))
+  const chosen =
+    leadChar ?? supportChar ?? inferredLead ?? untyped.find((c) => tenSec(c)) ?? null
+
+  const npcOnly = all.length > 0 && all.every((c) => impOf(c) === 'npc')
+  if (npcOnly || !chosen) {
     return {
-      clips: duration >= 2 ? [{ ...preferred, durationSec: duration }] : [],
-      totalSec: duration >= 2 ? Number(duration.toFixed(2)) : 0,
-      missing: [...skipped, ...(duration >= 2 ? [] : [leadChar])],
+      clips: [],
+      totalSec: 0,
+      missing: all,
       truncatedCharacters: [],
-      note: `三人及以上同框：只保主角「${leadChar}」${duration}s，配角不分配音频（避免全员 5s 崩音色）`
+      note: npcOnly ? 'NPC 不参与音色分配（用户规则：10s 或没有）' : '没有可用的 10s 音色样本，本段不出声'
     }
   }
 
-  let total = 0
-  for (const c of unique) {
-    if (clips.length >= maxClips) {
-      missing.push(c)
-      continue
+  const sample = tenSec(chosen)
+  if (!sample) {
+    return {
+      clips: [],
+      totalSec: 0,
+      missing: all,
+      truncatedCharacters: [chosen],
+      note: `「${chosen}」没有 ≥10s 的音色样本；按“10s 或没有”规则本段不分配`
     }
-    const candidates = byChar(c)
-    if (candidates.length === 0) {
-      missing.push(c)
-      continue
-    }
-    const imp = impOf(c)
-    const want = single ? 10 : imp === 'lead' ? 10 : 5
-    const preferred =
-      candidates.find((s) => s.durationSec >= want && s.durationSec <= perClipMax) ??
-      candidates.find((s) => s.durationSec <= perClipMax) ??
-      candidates[0]!
-    const duration = Math.min(preferred.durationSec, perClipMax, maxTotalSec - total)
-    if (duration < 2) {
-      missing.push(c)
-      truncatedCharacters.push(c)
-      continue
-    }
-    clips.push({ ...preferred, durationSec: duration })
-    total += duration
   }
 
-  const note = single
-    ? '单人画面：优先 10s 样本'
-    : clips.length < unique.length
-      ? `H3 最多 3 条 / 合计 15s，${missing.length} 个角色未分配`
-      : '多人画面：主角 10s + 配角 5s'
-  return { clips, totalSec: Number(total.toFixed(2)), missing, truncatedCharacters, note }
+  const duration = Math.min(10, sample.durationSec, perClipMax, maxTotalSec)
+  const clips = duration >= 10 ? [{ ...sample, durationSec: 10 }] : []
+  return {
+    clips,
+    totalSec: clips.length ? 10 : 0,
+    missing: clips.length ? all.filter((c) => c !== chosen) : all,
+    truncatedCharacters: clips.length ? [] : [chosen],
+    note: clips.length
+      ? `只给「${chosen}」10s（${impOf(chosen) === 'lead' ? '主角' : impOf(chosen) === 'support' ? '配角' : '默认'}）`
+      : `「${chosen}」样本不足 10s，按规则不分配`
+  }
 }

@@ -49,7 +49,8 @@ export function createAsrService(opts: {
       try {
         const j = JSON.parse(line) as { ok?: boolean; text?: string; error?: string }
         if (!j.ok) throw appError('run', 'PROVIDER_ERROR', `转写失败：${j.error ?? '未知错误'}`)
-        return { text: j.text ?? '' }
+        // 兜底：清掉 SenseVoice 的情绪/语种标签，避免污染台词对账
+        return { text: (j.text ?? '').replace(/<\|[^|]*\|>/g, '').trim() }
       } catch (e) {
         if (e && typeof e === 'object' && 'code' in e) throw e
         throw appError('run', 'PROVIDER_ERROR', `转写输出无法解析：${r.stderr.slice(-200) || line.slice(-200)}`)

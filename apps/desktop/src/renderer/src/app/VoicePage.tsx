@@ -151,7 +151,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
         <Button type="button" variant="ghost" onClick={() => void exportAudio()} disabled={busy}>
           导出配音轨与试听清单
         </Button>
-        <span className="muted">规则：H3 ≤3 条 / 合计 ≤15s；主角 10s、配角 5s、单人 10s；三人及以上同框只保主角 10s</span>
+        <span className="muted">规则：10s 或没有；只有主角给主角、只有配角给配角、两者同段只给主角；NPC 不参与</span>
       </div>
 
       {alloc.length ? (
@@ -182,7 +182,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
       ) : null}
 
       {samples.length === 0 ? (
-        <EmptyState title="还没有音色样本" hint="按角色绑定：主角 10s、配角 5s；NPC 只在单人镜头才会用到音频。" />
+        <EmptyState title="还没有音色样本" hint="按角色绑定 10s 样本；NPC 不参与分配。" />
       ) : (
         <table className="table">
           <thead>

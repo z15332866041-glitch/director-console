@@ -17,6 +17,9 @@ describe('asrService', () => {
     })
     const r = await svc.transcribe({ mediaPath: media })
     expect(r.text).toBe('你好')
+    const r2 = await svc.transcribe({ mediaPath: media })
+    expect(r2.text).not.toContain('<|')
+    expect(r2.text).toBe('你好')
   })
 
   it('rejects missing file', async () => {

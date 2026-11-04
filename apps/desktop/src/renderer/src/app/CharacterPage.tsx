@@ -311,7 +311,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
               取消
             </Button>
           </div>
-          <span className="hint">主角建议 10s；5s 实测音色会漂移，只建议配角使用。</span>
+          <span className="hint">统一 10s：不足 10s 的样本会被视为“没有音色”，不参与分配。</span>
         </div>
       ) : null}
     </section>

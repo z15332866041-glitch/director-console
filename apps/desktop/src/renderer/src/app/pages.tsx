@@ -98,7 +98,7 @@ export function HomePage({ version }: { version: string }): React.JSX.Element {
           <strong>分镜与提示词</strong>：分镜页生成 15s 分段，提示词页逐段生成并确认。
         </li>
         <li>
-          <strong>资产与音色</strong>：角色库或资产页绑参考图；音色页绑 10s 样本（主角）/ 5s（配角）。
+          <strong>资产与音色</strong>：角色库或资产页绑参考图；音色页统一绑 10s 样本（主角/配角都是 10s）。
         </li>
         <li>
           <strong>生成与审批</strong>：生成页拉取 RunningHub 工作流 → 批量出片 → 审批页过片。
