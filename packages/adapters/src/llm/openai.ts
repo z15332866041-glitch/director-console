@@ -7,6 +7,8 @@ export interface OpenAiLlmOptions {
   model: string
   apiKey: string
   headers?: Record<string, string>
+  /** 稳定会话 ID（opencode go 需要 x-opencode-session） */
+  sessionId?: string
   timeoutMs?: number
   retries?: number
   retryDelayMs?: number
@@ -55,6 +57,8 @@ export function createOpenAiLlm(
         headers: {
           'content-type': 'application/json',
           authorization: `Bearer ${opts.apiKey}`,
+          'user-agent': 'director-console/1.0',
+          ...(opts.sessionId && /opencode\.ai/i.test(opts.baseUrl) ? { 'x-opencode-session': opts.sessionId } : {}),
           ...(opts.headers ?? {})
         },
         body: JSON.stringify({

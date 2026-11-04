@@ -16,7 +16,7 @@
 | 硅基流动 | `https://api.siliconflow.cn/v1` | deepseek-ai/DeepSeek-V3 | Bearer |
 | OpenRouter | `https://openrouter.ai/api/v1` | deepseek/deepseek-chat | 建议带 HTTP-Referer / X-Title |
 | Agnes | `https://api.agnes-ai.cn/v1` | 以控制台为准 | 用户已配 |
-| opencode go | `https://opencode.ai/inference/openai/v1` | deepseek-v4.1-flash / kimi-k3 / glm-5.3 | Bearer，无需额外头；仅 OpenAI 家族 |
+| opencode go | `https://opencode.ai/inference/go/openai/v1` | deepseek-v4.1-flash / glm-5.3-flash / kimi-k3 | Bearer + `x-opencode-session`（自动）+ 非通用 UA |
 | 自定义 | 自填 | 自填 | 任意 OpenAI 兼容网关 |
 
 ## 2. 填在哪里
@@ -38,8 +38,9 @@
 
 | 项 | 值 |
 |---|---|
-| baseUrl（OpenAI 家族） | `https://opencode.ai/inference/openai/v1` |
-| 鉴权 | `Authorization: Bearer oc_sk_...`（标准 Bearer，**不需要额外请求头**） |
+| baseUrl（Go 订阅，OpenAI 家族） | `https://opencode.ai/inference/go/openai/v1` |
+| 鉴权 | `Authorization: Bearer oc_sk_...` |
+| 必需请求头 | `x-opencode-session: <稳定会话 ID>`（应用自动发）+ 非通用 `User-Agent`（应用自动发 `director-console/1.0`） |
 | 模型家族 | 每个模型只属于一个 API 家族：open 模型走 Chat Completions；GPT 走 Responses；Claude/Qwen 走 Anthropic；Gemini 走 generateContent |
 | 当前可用 | `deepseek-v4.1-flash`、`kimi-k3`、`glm-5.3`、`minimax-m3` 等 open 模型 |
 | 当前不可用 | GPT（Responses）、Claude/Qwen（Anthropic）、Gemini（需各自适配器） |
@@ -48,10 +49,11 @@
 接入步骤：
 
 1. 预设选「opencode go 订阅（OpenAI 家族）」
-2. baseUrl 保持 `https://opencode.ai/inference/openai/v1`
+2. baseUrl 保持 `https://opencode.ai/inference/go/openai/v1`
 3. model 填 `deepseek-v4.1-flash`
 4. 供应商密钥里选 `OpenAI`，填 `oc_sk_...`
-5. 额外请求头留空 `{}`
+5. 额外请求头留空 `{}`（会话头与 UA 由应用自动加）
+6. Console › Settings › Privacy 把 DeepSeek 的 Regions 设为 Global，否则请求会被地区策略拦
 6. 保存后跑一次抽取；失败看错误码（`AUTH` / `PROVIDER_ERROR` / `TIMEOUT`）
 
 ## 4. 未支持（需要专用适配器）

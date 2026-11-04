@@ -12,6 +12,6 @@ describe('llm presets', () => {
 
   it('finds opencode go preset', () => {
     expect(findPreset('opencode-go')?.models).toContain('deepseek-v4.1-flash')
-    expect(findPreset('opencode-go')?.baseUrl).toBe('https://opencode.ai/inference/openai/v1')
+    expect(findPreset('opencode-go')?.baseUrl).toBe('https://opencode.ai/inference/go/openai/v1')
   })
 })

@@ -86,10 +86,11 @@ export const LLM_PRESETS: LlmPreset[] = [
     id: 'opencode-go',
     label: 'opencode go 订阅（OpenAI 家族）',
     provider: 'openai',
-    baseUrl: 'https://opencode.ai/inference/openai/v1',
-    models: ['deepseek-v4.1-flash', 'kimi-k3', 'glm-5.3', 'minimax-m3'],
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    models: ['deepseek-v4.1-flash', 'glm-5.3-flash', 'kimi-k3', 'minimax-m3.1-flash', 'longcat-2.0'],
+    headers: { 'user-agent': 'director-console/1.0' },
     notes:
-      '官方鉴权就是 Authorization: Bearer，不需要额外头。仅 OpenAI Chat 家族模型可用；GPT 模型走 Responses、Claude/Qwen 走 Anthropic 协议，当前适配器不支持。免费模型在 OpenCode 客户端外会 403，需付费/Go 模型。'
+      'Go 订阅路径带 /go/；鉴权 Bearer + 稳定会话头 x-opencode-session（应用自动发送）。仅 OpenAI Chat 家族模型可用；GPT/Grok 走 Responses、Claude/Qwen/MiniMax M3 走 Anthropic，当前适配器不支持。DeepSeek 需在 Console › Settings › Privacy 把 Regions 设为 Global。免费模型在中国区不可用。'
   },
   {
     id: 'custom',

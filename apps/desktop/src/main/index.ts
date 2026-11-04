@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, safeStorage } from 'electron'
 import { appError } from '@dc/contracts'
 import { existsSync } from 'node:fs'
@@ -119,13 +120,20 @@ if (!gotLock) {
     })
     registerSettingsChannels(secretService, llmConfigService)
 
+    const llmSessionId = randomUUID()
     const getLlm = (): ReturnType<typeof createOpenAiLlm> => {
       const cfg = llmConfigService.get()
       const key = secretService.get(cfg.provider)
       if (!key) {
         throw appError('auth', 'AUTH', `未配置 ${cfg.provider} Key：请到设置页填写后再抽取`)
       }
-      return createOpenAiLlm({ baseUrl: cfg.baseUrl, model: cfg.model, apiKey: key, headers: cfg.headers })
+      return createOpenAiLlm({
+        baseUrl: cfg.baseUrl,
+        model: cfg.model,
+        apiKey: key,
+        headers: cfg.headers,
+        sessionId: llmSessionId
+      })
     }
     registerScriptChannels(
       createScriptService({ getDb: (p) => projectService.getDb(p) }),

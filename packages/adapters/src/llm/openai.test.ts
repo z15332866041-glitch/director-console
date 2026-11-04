@@ -42,6 +42,25 @@ describe('openai llm', () => {
     expect(headers['http-referer']).toBe('director-console')
   })
 
+  it('sends opencode session header for opencode base urls', async () => {
+    let headers: Record<string, string> = {}
+    const llm = createOpenAiLlm({
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      model: 'm',
+      apiKey: 'k',
+      sessionId: 'sess-1',
+      retries: 0,
+      fetchImpl: (async (_u: string, init?: RequestInit) => {
+        headers = (init?.headers ?? {}) as Record<string, string>
+        return jsonResponse({ choices: [{ message: { content: 'ok' } }] })
+      }) as unknown as typeof fetch
+    })
+    const r = await llm.complete({ messages: [] })
+    expect(r.ok).toBe(true)
+    expect(headers['x-opencode-session']).toBe('sess-1')
+    expect(headers['user-agent']).toBe('director-console/1.0')
+  })
+
   it('maps 401 to AUTH', async () => {
     const llm = createOpenAiLlm({ ...base, fetchImpl: (async () => jsonResponse({}, 401)) as unknown as typeof fetch })
     const r = await llm.complete({ messages: [] })
