@@ -7,6 +7,25 @@ describe('probeWorkflowSlots', () => {
     expect(slots[0]).toMatchObject({ nodeId: '3', mediaType: 'text' })
   })
 
+  it('infers H3 audio slots in API format', () => {
+    const graph = JSON.stringify({
+      33: {
+        class_type: 'MiniMaxH3ReferenceToVideo',
+        inputs: {
+          'ref_images.ref_image_0': ['2', 0],
+          prompt: '',
+          width: 1280,
+          height: 736,
+          length: 124,
+          ref_image_size: 'max'
+        }
+      }
+    })
+    const slots = probeWorkflowSlots(graph)
+    expect(slots.filter((s) => s.mediaType === 'audio')).toHaveLength(3)
+    expect(slots.some((s) => s.mediaType === 'image' && s.fieldName === 'ref_image_size')).toBe(false)
+  })
+
   it('reads UI format with aggregated ref inputs', () => {
     const graph = JSON.stringify({
       nodes: [

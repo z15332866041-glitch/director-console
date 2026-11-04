@@ -12,6 +12,7 @@ interface GraphNode {
 }
 
 function mediaOf(classType: string, fieldName: string, value: string): WorkflowSlot['mediaType'] {
+  if (fieldName === 'ref_image_size') return 'other'
   if (/cliptextencode|textencode|prompt/i.test(classType)) return 'text'
   if (/loadimage|imageinput|load_image/i.test(classType)) return 'image'
   if (/loadaudio|audioinput|load_audio/i.test(classType)) return 'audio'
@@ -81,11 +82,21 @@ export function probeWorkflowSlots(graphJson: string): WorkflowSlot[] {
   for (const [nodeId, node] of Object.entries(graph)) {
     const classType = node.class_type ?? ''
     const inputs = node.inputs ?? {}
+    const hasRefImages = Object.keys(inputs).some((k) => /^ref_images\./.test(k))
     for (const [fieldName, value] of Object.entries(inputs)) {
       if (typeof value !== 'string') continue
       const mediaType = mediaOf(classType, fieldName, value)
       if (mediaType === 'other') continue
       slots.push({ nodeId, classType, fieldName, mediaType, currentValue: value })
+    }
+    // H3 的 ref_audios 是可选输入：未连接时 API JSON 里不会出现，按节点能力补齐
+    if (hasRefImages && /MiniMaxH3ReferenceToVideo/i.test(classType)) {
+      for (let i = 0; i < 3; i++) {
+        const fieldName = `ref_audios.ref_audio_${i}`
+        if (!slots.some((s) => s.nodeId === nodeId && s.fieldName === fieldName)) {
+          slots.push({ nodeId, classType, fieldName, mediaType: 'audio' })
+        }
+      }
     }
   }
   return slots
