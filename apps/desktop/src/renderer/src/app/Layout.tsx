@@ -124,7 +124,7 @@ export function Layout({
           {needsProject && !hasProject ? (
             <section className="panel">
               <h2>{ROUTE_LABELS[route]}</h2>
-              <EmptyState title="尚未打开项目" hint="项目创建/打开界面在 008 接入；当前可先体验设置页。" />
+              <EmptyState title="尚未打开项目" hint="先到「项目管理」新建或打开一个项目。" />
             </section>
           ) : (
             children

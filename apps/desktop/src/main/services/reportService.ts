@@ -80,6 +80,19 @@ export function createReportService(deps: { getDb: (path: string) => DatabaseSyn
         lines.push(`- ${m.file}（${m.bytes} 字节）`)
       }
 
+      const audioPlan = readJson(join(projectPath, '剧本', '音频分配.json')) as
+        | { segmentNo: number; note?: string; clips?: { character: string; durationSec: number }[]; missing?: string[] }[]
+        | null
+      if (Array.isArray(audioPlan) && audioPlan.length > 0) {
+        lines.push('', '## 音频参考分配', '')
+        lines.push('| 段 | 已分配 | 未分配 | 策略 |', '|---|---|---|---|')
+        for (const a of audioPlan.slice(0, 200)) {
+          const got = (a.clips ?? []).map((c) => `${c.character} ${c.durationSec}s`).join('、') || '—'
+          lines.push(`| ${a.segmentNo} | ${got} | ${(a.missing ?? []).join('、') || '—'} | ${a.note ?? ''} |`)
+        }
+        lines.push('', '> 三人及以上同框：只保主角 10s，配角不分配音频；避免全员 5s 导致音色崩坏。')
+      }
+
       const dir = join(projectPath, '报告')
       mkdirSync(dir, { recursive: true })
       const mdFile = join(dir, '生产报告.md')
@@ -92,7 +105,7 @@ export function createReportService(deps: { getDb: (path: string) => DatabaseSyn
             project: project?.name ?? '未命名',
             generatedAt: new Date().toISOString(),
             counts: { segments, shots, locked, approved, rejected, doneGen, failedGen, promptSegs },
-            qc: { reconcile, ocr, face },
+            qc: { reconcile, ocr, face, audioPlan },
             usage: usage.totals,
             files: media
           },
