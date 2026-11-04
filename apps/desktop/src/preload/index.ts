@@ -79,6 +79,8 @@ const api = {
   qc: {
     ocrCheck: (input: { projectPath: string; json: string }): Promise<DcResult<unknown>> => invoke(IPC.qc.ocrCheck, input),
     ocrImage: (input: { projectPath: string; imagePath: string }): Promise<DcResult<unknown>> => invoke(IPC.qc.ocrImage, input),
+    ocrVideo: (input: { projectPath: string; videoPath: string; fps?: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.qc.ocrVideo, input),
     faceCompare: (input: { projectPath: string; a: string; b: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.qc.faceCompare, input),
     faceCheck: (input: { projectPath: string; json: string }): Promise<DcResult<unknown>> =>

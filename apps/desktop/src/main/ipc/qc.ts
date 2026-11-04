@@ -18,6 +18,11 @@ export function registerQcChannels(svc: QcService, vlm?: VlmService, ocr?: OcrSe
     ({ imagePath }) => ocr!.recognize({ imagePath })
   )
   register(
+    IPC.qc.ocrVideo,
+    z.object({ projectPath: z.string().min(1), videoPath: z.string().min(1), fps: z.number().positive().optional() }),
+    ({ videoPath, fps }) => ocr!.recognizeVideo({ videoPath, fps })
+  )
+  register(
     IPC.qc.faceCompare,
     z.object({ projectPath: z.string().min(1), a: z.string().min(1), b: z.string().min(1) }),
     ({ a, b }) => face!.compare({ a, b })

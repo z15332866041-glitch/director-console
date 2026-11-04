@@ -11,6 +11,7 @@ export interface OcrItem {
 
 export interface OcrService {
   recognize(input: { imagePath: string }): Promise<{ items: OcrItem[]; text: string }>
+  recognizeVideo(input: { videoPath: string; fps?: number; subtitleZone?: number }): Promise<{ events: { timeSec: number; text: string }[] }>
   available(): boolean
 }
 
@@ -31,7 +32,7 @@ function loadDict(dir: string): string[] {
   return readFileSync(p, 'utf-8').split(/\r?\n/).filter((l) => l.length > 0)
 }
 
-export function createOcrService(opts: { modelDir?: string; candidates?: string[] } = {}): OcrService {
+export function createOcrService(opts: { modelDir?: string; candidates?: string[]; ffmpegPath?: string } = {}): OcrService {
   const candidates = [opts.modelDir ?? process.env['DC_OCR_MODEL'] ?? '', ...(opts.candidates ?? [])].filter(Boolean)
   let det: Session | null = null
   let rec: Session | null = null
@@ -197,8 +198,53 @@ export function createOcrService(opts: { modelDir?: string; candidates?: string[
     return { items, text: items.map((i) => i.text).join('\n') }
   }
 
+  async function recognizeVideo({
+    videoPath,
+    fps = 1,
+    subtitleZone = 0.7
+  }: {
+    videoPath: string
+    fps?: number
+    subtitleZone?: number
+  }): Promise<{ events: { timeSec: number; text: string }[] }> {
+    if (!existsSync(videoPath)) throw appError('validate', 'VALIDATION', `找不到视频：${videoPath}`)
+    const ff = opts.ffmpegPath ?? process.env['DC_FFMPEG'] ?? 'ffmpeg'
+    const { mkdtempSync, rmSync, readdirSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { execFile } = await import('node:child_process')
+    const dir = mkdtempSync(join(tmpdir(), 'dc-ocr-'))
+    try {
+      await new Promise<void>((resolve, reject) => {
+        execFile(ff, ['-v', 'error', '-i', videoPath, '-vf', `fps=${fps}`, '-y', join(dir, 'f-%05d.png')], (e) =>
+          e ? reject(appError('run', 'PROVIDER_ERROR', `抽帧失败：${e.message}`)) : resolve()
+        )
+      })
+      const frames = readdirSync(dir)
+        .filter((f) => f.endsWith('.png'))
+        .sort()
+      const events: { timeSec: number; text: string }[] = []
+      for (let i = 0; i < frames.length; i++) {
+        const r = await recognize({ imagePath: join(dir, frames[i]!) })
+        const img = nativeImage.createFromPath(join(dir, frames[i]!))
+        const h = img.getSize().height
+        const zoneText = r.items
+          .filter((it) => it.box[1] >= h * subtitleZone)
+          .map((it) => it.text)
+          .join(' ')
+          .trim()
+        if (zoneText.length >= 2 && zoneText !== events[events.length - 1]?.text) {
+          events.push({ timeSec: Number((i / fps).toFixed(2)), text: zoneText })
+        }
+      }
+      return { events }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
   return {
     recognize,
+    recognizeVideo,
     available() {
       try {
         return candidates.some((d) => existsSync(join(d, 'det.onnx')))

@@ -138,6 +138,7 @@ export interface DcApi {
         flagged: number
       }>
     >
+    ocrVideo(input: { projectPath: string; videoPath: string; fps?: number }): Promise<DcResultOrError<{ events: { timeSec: number; text: string }[] }>>
     faceCompare(input: { projectPath: string; a: string; b: string }): Promise<DcResultOrError<{ similarity: number; same: boolean }>>
     ocrImage(input: { projectPath: string; imagePath: string }): Promise<DcResultOrError<{ text: string; items: unknown[] }>>
     ocrCheck(input: { projectPath: string; json: string }): Promise<

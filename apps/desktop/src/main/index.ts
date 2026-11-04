@@ -262,6 +262,7 @@ if (!gotLock) {
       createVlmService({ getDb: (p) => projectService.getDb(p) }),
       createOcrService({
         modelDir: process.env['DC_OCR_MODEL'],
+        ffmpegPath: process.env['DC_FFMPEG'],
         candidates: [
           join(process.resourcesPath, 'models', 'ocr'),
           join(app.getAppPath(), '..', '..', '..', '.tmp', 'models', 'ocr'),
