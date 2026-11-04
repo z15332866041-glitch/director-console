@@ -42,6 +42,8 @@ import { registerApprovalChannels } from './ipc/approval'
 import { createApprovalService } from './services/approvalService'
 import { createQcService } from './services/qcService'
 import { createVlmService } from './services/vlmService'
+import { createOcrService } from './services/ocrService'
+import { createFaceService } from './services/faceService'
 import { createSidecar } from './services/sidecar'
 import { createAuditService } from './services/auditService'
 import { createPreflightService } from './services/preflightService'
@@ -258,6 +260,22 @@ if (!gotLock) {
     registerQcChannels(
       createQcService({ getDb: (p) => projectService.getDb(p) }),
       createVlmService({ getDb: (p) => projectService.getDb(p) }),
+      createOcrService({
+        modelDir: process.env['DC_OCR_MODEL'],
+        candidates: [
+          join(process.resourcesPath, 'models', 'ocr'),
+          join(app.getAppPath(), '..', '..', '..', '.tmp', 'models', 'ocr'),
+          'D:\\work\\.tmp\\models\\ocr'
+        ]
+      }),
+      createFaceService({
+        modelDir: process.env['DC_FACE_MODEL'],
+        candidates: [
+          join(process.resourcesPath, 'models', 'face'),
+          join(app.getAppPath(), '..', '..', '..', '.tmp', 'models', 'face', 'buffalo_l'),
+          'D:\\work\\.tmp\\models\\face\\buffalo_l'
+        ]
+      }),
       () => async () => {
         if (!secretService.get('openai')) {
           throw appError('auth', 'AUTH', '未配置 VLM Key（LLM 供应商未定）')

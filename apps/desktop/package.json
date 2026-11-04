@@ -16,6 +16,7 @@
     "@dc/contracts": "workspace:*",
     "@dc/core": "workspace:*",
     "jszip": "^3.10.2",
+    "onnxruntime-node": "^1.31.1",
     "unpdf": "^2.1.0",
     "zod": "^3.25.0"
   },

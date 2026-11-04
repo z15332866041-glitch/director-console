@@ -106,6 +106,8 @@ export const IPC = {
     run: 'dc:qc:run',
     getReport: 'dc:qc:getReport',
     ocrCheck: 'dc:qc:ocrCheck',
+    ocrImage: 'dc:qc:ocrImage',
+    faceCompare: 'dc:qc:faceCompare',
     faceCheck: 'dc:qc:faceCheck',
     vlmCheck: 'dc:qc:vlmCheck',
     setVlm: 'dc:qc:setVlm'
