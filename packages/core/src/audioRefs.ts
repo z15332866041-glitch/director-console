@@ -55,12 +55,20 @@ export interface AudioAllocation {
 export function allocateAudioRefs(
   speakers: string[],
   samples: VoiceSample[],
-  opts: { maxClips?: number; maxTotalSec?: number; perClipMax?: number } = {}
+  opts: {
+    maxClips?: number
+    maxTotalSec?: number
+    perClipMax?: number
+    importance?: Record<string, 'lead' | 'support' | 'npc'>
+  } = {}
 ): AudioAllocation {
   const maxClips = opts.maxClips ?? 3
   const maxTotalSec = opts.maxTotalSec ?? 15
   const perClipMax = opts.perClipMax ?? 15
-  const unique = [...new Set(speakers.filter((s) => s && s !== '未知'))]
+  const all = [...new Set(speakers.filter((s) => s && s !== '未知'))]
+  const impOf = (c: string): 'lead' | 'support' | 'npc' | undefined => opts.importance?.[c]
+  // 多人群像里 NPC 默认不占音频预算；单人镜头仍分配
+  const unique = all.length > 1 ? all.filter((c) => impOf(c) !== 'npc') : all
   const clips: VoiceSample[] = []
   const missing: string[] = []
   const truncatedCharacters: string[] = []
@@ -72,7 +80,8 @@ export function allocateAudioRefs(
       .sort((a, b) => (b.isLead ? 1 : 0) - (a.isLead ? 1 : 0) || a.durationSec - b.durationSec)
 
   // 三人及以上同框：音频预算不够每人 10s 时，只保主角，避免"人人 5s、人人崩"
-  const leadChar = unique.find((c) => byChar(c).some((s) => s.isLead)) ?? unique[0]
+  const leadChar =
+    unique.find((c) => impOf(c) === 'lead') ?? unique.find((c) => byChar(c).some((s) => s.isLead)) ?? unique[0]
   if (unique.length >= 3 && maxTotalSec < unique.length * 10 && leadChar) {
     const cand = byChar(leadChar)
     const preferred = cand.find((s) => s.durationSec >= 10 && s.durationSec <= perClipMax) ?? cand.find((s) => s.durationSec <= perClipMax) ?? cand[0]!
@@ -98,7 +107,8 @@ export function allocateAudioRefs(
       missing.push(c)
       continue
     }
-    const want = single ? 10 : candidates.some((s) => s.isLead) ? 10 : 5
+    const imp = impOf(c)
+    const want = single ? 10 : imp === 'lead' ? 10 : 5
     const preferred =
       candidates.find((s) => s.durationSec >= want && s.durationSec <= perClipMax) ??
       candidates.find((s) => s.durationSec <= perClipMax) ??

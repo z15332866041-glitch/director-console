@@ -15,6 +15,8 @@ import { registerUsageChannels } from './ipc/usage'
 import { registerVoiceChannels } from './ipc/voice'
 import { registerDiagnosticsChannels } from './ipc/diagnostics'
 import { registerAgentChannels } from './ipc/agent'
+import { registerCharacterChannels } from './ipc/character'
+import { createCharacterService } from './services/characterService'
 import { createAgentService } from './services/agentService'
 import { createDiagnosticsService } from './services/diagnosticsService'
 import { createVoiceService } from './services/voiceService'
@@ -454,6 +456,8 @@ if (!gotLock) {
     })
     registerAssetChannels(assetService, imageService, getImageProvider)
 
+    const characterService = createCharacterService({ getDb: (p) => projectService.getDb(p) })
+    registerCharacterChannels(characterService)
     registerAgentChannels(
       createAgentService({
         getDb: (p) => projectService.getDb(p),

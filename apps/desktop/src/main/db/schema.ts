@@ -194,6 +194,19 @@ const ERROR_MSG_SQL = `
 ALTER TABLE generation ADD COLUMN error_message TEXT;
 `
 
+const CHARACTER_SQL = `
+CREATE TABLE IF NOT EXISTS character (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  aliases TEXT,
+  importance TEXT NOT NULL DEFAULT 'support',
+  notes TEXT,
+  UNIQUE (project_id, name),
+  FOREIGN KEY (project_id) REFERENCES project(id)
+);
+`
+
 const USAGE_SQL = `
 CREATE TABLE IF NOT EXISTS usage_log (
   id TEXT PRIMARY KEY,
@@ -215,5 +228,6 @@ CREATE INDEX IF NOT EXISTS idx_usage_kind ON usage_log(kind);
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
-  { version: 3, name: 'generation_error_message', sql: ERROR_MSG_SQL }
+  { version: 3, name: 'generation_error_message', sql: ERROR_MSG_SQL },
+  { version: 4, name: 'character_library', sql: CHARACTER_SQL }
 ]

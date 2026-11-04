@@ -95,6 +95,12 @@ export const IPC = {
     generate: 'dc:report:generate',
     get: 'dc:report:get'
   },
+  character: {
+    list: 'dc:character:list',
+    upsert: 'dc:character:upsert',
+    setImportance: 'dc:character:setImportance',
+    remove: 'dc:character:remove'
+  },
   agent: {
     chat: 'dc:agent:chat',
     execute: 'dc:agent:execute',

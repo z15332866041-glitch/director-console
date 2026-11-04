@@ -7,6 +7,7 @@ import { ScriptPage } from './app/ScriptPage'
 import { StoryboardPage } from './app/StoryboardPage'
 import { PromptPage } from './app/PromptPage'
 import { AssetsPage } from './app/AssetsPage'
+import { CharacterPage } from './app/CharacterPage'
 import { GeneratePage } from './app/GeneratePage'
 import { ApprovalPage } from './app/ApprovalPage'
 import { UsagePage } from './app/UsagePage'
@@ -58,6 +59,8 @@ export default function App(): React.JSX.Element {
       <StoryboardPage project={project} />
     ) : route === 'prompt' ? (
       <PromptPage project={project} />
+    ) : route === 'characters' ? (
+      <CharacterPage project={project} />
     ) : route === 'assets' ? (
       <AssetsPage project={project} />
     ) : route === 'generate' ? (

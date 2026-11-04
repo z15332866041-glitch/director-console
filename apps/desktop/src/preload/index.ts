@@ -47,6 +47,14 @@ const api = {
     generate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.generate, input),
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.get, input)
   },
+  character: {
+    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.character.list, input),
+    upsert: (input: { projectPath: string; name: string; importance?: string; aliases?: string[]; notes?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.character.upsert, input),
+    setImportance: (input: { projectPath: string; name: string; importance: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.character.setImportance, input),
+    remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.character.remove, input)
+  },
   agent: {
     chat: (input: { projectPath: string; message: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.chat, input),
     execute: (input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResult<unknown>> =>

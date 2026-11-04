@@ -83,3 +83,28 @@ describe('三人及以上同框', () => {
     expect(r.totalSec).toBe(30)
   })
 })
+
+describe('角色重要度', () => {
+  it('多人群像里 NPC 不占音频预算', () => {
+    const samples = [
+      { character: '甲', path: 'a', durationSec: 10 },
+      { character: '乙', path: 'b', durationSec: 5 },
+      { character: '丙', path: 'c', durationSec: 5 }
+    ]
+    const r = allocateAudioRefs(['甲', '乙', '丙'], samples, {
+      maxClips: 3,
+      maxTotalSec: 15,
+      perClipMax: 15,
+      importance: { 甲: 'lead', 乙: 'support', 丙: 'npc' }
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['甲', '乙'])
+    expect(r.totalSec).toBe(15)
+  })
+
+  it('单人镜头即使 NPC 也分配音频', () => {
+    const r = allocateAudioRefs(['丙'], [{ character: '丙', path: 'c', durationSec: 10 }], {
+      importance: { 丙: 'npc' }
+    })
+    expect(r.clips).toHaveLength(1)
+  })
+})

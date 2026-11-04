@@ -26,6 +26,7 @@ const NAV_GROUPS: { key: string; label: string; items: { key: RouteKey; label: s
     key: 'produce',
     label: '生产',
     items: [
+      { key: 'characters', label: '角色库' },
       { key: 'assets', label: '资产' },
       { key: 'voice', label: '音色' },
       { key: 'generate', label: '生成' },

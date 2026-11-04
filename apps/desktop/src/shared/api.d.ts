@@ -38,6 +38,12 @@ export interface DcApi {
     generate(input: { projectPath: string }): Promise<DcResultOrError<{ mdFile: string; manifestFile: string; counts: Record<string, number> }>>
     get(input: { projectPath: string }): Promise<DcResultOrError<{ md: string | null; manifest: unknown }>>
   }
+  character: {
+    list(input: { projectPath: string }): Promise<DcResultOrError<unknown[]>>
+    upsert(input: { projectPath: string; name: string; importance?: 'lead' | 'support' | 'npc'; aliases?: string[]; notes?: string }): Promise<DcResultOrError<unknown>>
+    setImportance(input: { projectPath: string; name: string; importance: 'lead' | 'support' | 'npc' }): Promise<DcResultOrError<unknown>>
+    remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<unknown>>
+  },
   agent: {
     chat(input: { projectPath: string; message: string }): Promise<DcResultOrError<{ reply: string; proposal: { tool: string; args: Record<string, unknown>; reason: string } | null; plan: { tool: string; args: Record<string, unknown>; reason: string }[] | null }>>
     execute(input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResultOrError<{ summary: string }>>

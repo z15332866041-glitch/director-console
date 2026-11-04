@@ -47,10 +47,17 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
     const shots = db.prepare('SELECT speaker FROM shot WHERE segment_id = ? ORDER BY no').all(seg.id) as { speaker: string | null }[]
     const speakers = [...new Set(shots.map((s) => (s.speaker ?? '').trim()).filter((s) => s && s !== '未知'))]
     const limits = AUDIO_LIMITS[target]
+    const importance = Object.fromEntries(
+      (db.prepare('SELECT name, importance FROM character').all() as { name: string; importance: string }[]).map((r) => [
+        r.name,
+        r.importance as 'lead' | 'support' | 'npc'
+      ])
+    )
     const allocation = allocateAudioRefs(speakers, samplesOf(db), {
       maxClips: limits.maxClips,
       maxTotalSec: limits.maxTotalSec,
-      perClipMax: limits.perClipMax
+      perClipMax: limits.perClipMax,
+      importance
     })
     const check = validateAudioPlan(target, {
       clipCount: allocation.clips.length,
