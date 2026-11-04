@@ -311,7 +311,6 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
           <div className="row row-tight">
             <Select value={String(duration)} onChange={(e) => setDuration(Number(e.target.value))}>
               <option value="10">10s（唯一有效口径）</option>
-              <option value="5">5s（会标红无效）</option>
             </Select>
             <label className="muted">
               <input type="checkbox" checked={isLead} onChange={(e) => setIsLead(e.target.checked)} /> 主角
