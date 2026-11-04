@@ -78,8 +78,19 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
         body: JSON.stringify({ nodeInfoList })
       }).then((r) => {
         if (!r.ok) return r
-        const taskId = (r.data as unknown as { taskId?: string }).taskId
-        return taskId ? ok(taskId) : err(appError('run', 'PROVIDER_ERROR', 'RunningHub 未返回 taskId'))
+        const d = r.data as unknown as { taskId?: string; errorCode?: string; errorMessage?: string }
+        if (d.taskId) return ok(d.taskId)
+        const code = String(d.errorCode ?? '')
+        const msg = String(d.errorMessage ?? '')
+        if (code === '380' || code === '803' || /workflow not exist|node_info_mismatch|invalid url/i.test(msg)) {
+          return err(
+            appError('validate', 'NODE_INFO_MISMATCH', `工作流不存在或节点映射不一致（${code || 'UNKNOWN'}）：${msg || '请重新体检工作流'}`)
+          )
+        }
+        if (code === '421' || /queue limit/i.test(msg)) {
+          return err(appError('queue', 'RATE_LIMIT', `RunningHub 并发已满：${msg || '稍后重试'}`))
+        }
+        return err(appError('run', 'PROVIDER_ERROR', `RunningHub 返回错误 ${code || 'UNKNOWN'}：${msg || '未知错误'}`))
       })
     },
 

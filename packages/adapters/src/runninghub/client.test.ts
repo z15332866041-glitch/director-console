@@ -55,6 +55,26 @@ describe('runninghub client', () => {
     if (!r.ok) expect(r.error.message).toContain('bad workflow')
   })
 
+  it('maps missing workflow to NODE_INFO_MISMATCH', async () => {
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async () => json({ taskId: '', errorCode: '380', errorMessage: 'workflow not exists' })) as unknown as typeof fetch
+    })
+    const r = await c.createTask({ workflowId: 'nope', nodeInfoList: [] })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('NODE_INFO_MISMATCH')
+  })
+
+  it('maps queue limit to RATE_LIMIT', async () => {
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async () => json({ taskId: '', errorCode: '421', errorMessage: 'API 并发数已达上线' })) as unknown as typeof fetch
+    })
+    const r = await c.createTask({ workflowId: 'w', nodeInfoList: [] })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('RATE_LIMIT')
+  })
+
   it('polls until success and reads outputs', async () => {
     let n = 0
     const c = createRunningHubClient({
