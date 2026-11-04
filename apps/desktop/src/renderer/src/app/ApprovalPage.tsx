@@ -3,6 +3,7 @@ import type { Project } from '@dc/contracts'
 import { Button, Input } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
+import { mediaUrl } from '../ui/media'
 
 interface Row {
   segmentNo: number
@@ -98,7 +99,9 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
               <tr key={r.segmentNo}>
                 <td>{r.segmentNo}</td>
                 <td>v{r.version || '—'}</td>
-                <td className="muted">{r.file ?? '—'}</td>
+                <td className="muted">
+                  {r.file ? <video className="approval-video" src={mediaUrl(r.file)} controls preload="metadata" /> : '—'}
+                </td>
                 <td>
                   {r.verdict === 'pass' ? '通过' : r.verdict === 'reject' ? '驳回' : '待审'}
                 </td>

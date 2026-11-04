@@ -124,6 +124,23 @@ if (!gotLock) {
         available: () => safeStorage.isEncryptionAvailable(),
         encrypt: (plain) => safeStorage.encryptString(plain).toString('base64'),
         decrypt: (cipher) => safeStorage.decryptString(Buffer.from(cipher, 'base64'))
+      },
+      probes: {
+        agnes: async (key) => {
+          const started = Date.now()
+          try {
+            const res = await fetch('https://api.agnes-ai.cn/v1/models', {
+              headers: { authorization: `Bearer ${key}` }
+            })
+            return {
+              ok: res.ok,
+              message: res.ok ? 'Agnes 鉴权通过' : `Agnes 鉴权失败（${res.status}）`,
+              latencyMs: Date.now() - started
+            }
+          } catch (e) {
+            return { ok: false, message: `Agnes 网络错误：${e instanceof Error ? e.message : String(e)}` }
+          }
+        }
       }
     })
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
