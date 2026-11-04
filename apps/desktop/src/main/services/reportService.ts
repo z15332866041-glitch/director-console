@@ -90,7 +90,7 @@ export function createReportService(deps: { getDb: (path: string) => DatabaseSyn
           const got = (a.clips ?? []).map((c) => `${c.character} ${c.durationSec}s`).join('、') || '—'
           lines.push(`| ${a.segmentNo} | ${got} | ${(a.missing ?? []).join('、') || '—'} | ${a.note ?? ''} |`)
         }
-        lines.push('', '> 三人及以上同框：只保主角 10s，配角不分配音频；避免全员 5s 导致音色崩坏。')
+        lines.push('', '> 音色规则：10s 或没有；只有主角给主角、只有配角给配角、同段只给主角；三人及以上只给主角 10s；NPC 不参与。')
       }
 
       const dir = join(projectPath, '报告')

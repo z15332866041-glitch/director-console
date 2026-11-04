@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
+import { toast } from '../ui/feedback'
 
 interface Item {
   name: string
@@ -22,6 +23,12 @@ export function DiagnosticsPage({ project }: { project: Project | null }): React
     else setItems([{ name: '自检失败', ok: false, detail: `${r.error.code}: ${r.error.message}` }])
   }
 
+  const exportBundle = async (): Promise<void> => {
+    const r = await window.dc.diagnostics.export({ ...(project ? { projectPath: project.path } : {}) })
+    if (r.ok) toast.ok(`诊断包已导出：${r.data.file}`)
+    else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const report = items.map((i) => `${i.ok ? 'OK  ' : 'FAIL'} ${i.name}: ${i.detail}`).join('\n')
 
   return (
@@ -37,6 +44,9 @@ export function DiagnosticsPage({ project }: { project: Project | null }): React
             复制报告
           </Button>
         ) : null}
+        <Button type="button" variant="ghost" onClick={() => void exportBundle()}>
+          导出诊断包
+        </Button>
       </div>
       {items.length === 0 ? (
         <EmptyState title="还没有自检结果" hint="点「运行自检」检查本机环境。" />
