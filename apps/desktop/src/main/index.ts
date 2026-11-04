@@ -25,6 +25,7 @@ import { createReportService } from './services/reportService'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
 import { createReconcileService } from './services/reconcileService'
+import { createAsrService } from './services/asrService'
 import { createStoryboardService } from './services/storyboardService'
 import { registerStoryboardChannels } from './ipc/storyboard'
 import { registerPromptChannels } from './ipc/prompt'
@@ -209,10 +210,15 @@ if (!gotLock) {
         }
       })
     }
+    const asrScript =
+      [join(process.resourcesPath, 'asr', 'transcribe.py'), join(app.getAppPath(), '..', '..', 'engine', 'asr', 'transcribe.py')].find(
+        (c) => existsSync(c)
+      ) ?? join(app.getAppPath(), '..', '..', 'engine', 'asr', 'transcribe.py')
     registerScriptChannels(
       createScriptService({ getDb: (p) => projectService.getDb(p) }),
       getLlm,
-      createReconcileService({ getDb: (p) => projectService.getDb(p) })
+      createReconcileService({ getDb: (p) => projectService.getDb(p) }),
+      createAsrService({ scriptPath: asrScript })
     )
     registerStoryboardChannels(createStoryboardService({ getDb: (p) => projectService.getDb(p) }), getLlm)
 

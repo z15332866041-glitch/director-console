@@ -9,6 +9,8 @@ files:
 extraResources:
   - from: ../../templates
     to: templates
+  - from: ../../engine/asr
+    to: asr
   - from: ../../engine/sidecar
     to: sidecar
     filter:

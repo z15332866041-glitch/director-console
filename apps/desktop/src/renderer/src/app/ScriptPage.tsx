@@ -13,6 +13,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
   const [transcript, setTranscript] = useState('')
+  const [mediaPath, setMediaPath] = useState('')
   const [recon, setRecon] = useState<{
     coverage: number
     missing: { speaker: string; text: string }[]
@@ -65,6 +66,21 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     setBusy(false)
     if (r.ok) toast.ok('已保存到 剧本/结构化.json')
     else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const transcribe = async (): Promise<void> => {
+    if (!project) return
+    if (!mediaPath.trim()) {
+      toast.warn('先填音频/视频路径')
+      return
+    }
+    setBusy(true)
+    const r = await window.dc.script.transcribe({ projectPath: project.path, mediaPath: mediaPath.trim() })
+    setBusy(false)
+    if (r.ok) {
+      setTranscript(r.data.text)
+      toast.ok('转写完成，可直接对账')
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const reconcile = async (): Promise<void> => {
@@ -327,6 +343,15 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
                   placeholder="走\n等一下"
                 />
                 <div className="row">
+                  <Input
+                    placeholder="音频/视频绝对路径（用本机 ASR 转写）"
+                    value={mediaPath}
+                    onChange={(e) => setMediaPath(e.target.value)}
+                    style={{ minWidth: 320 }}
+                  />
+                  <Button type="button" variant="ghost" onClick={() => void transcribe()} disabled={busy || !mediaPath.trim()}>
+                    ASR 转写
+                  </Button>
                   <Button type="button" onClick={() => void reconcile()} disabled={busy}>
                     对账
                   </Button>
