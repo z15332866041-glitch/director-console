@@ -34,7 +34,7 @@ describe('runninghub client', () => {
       ...base,
       fetchImpl: (async (_u: string, init?: RequestInit) => {
         sent = JSON.parse(String(init?.body))
-        return json({ code: 0, data: { taskId: 't1' } })
+        return json({ taskId: 't1' })
       }) as unknown as typeof fetch
     })
     const r = await c.createTask({
@@ -55,13 +55,19 @@ describe('runninghub client', () => {
     if (!r.ok) expect(r.error.message).toContain('bad workflow')
   })
 
-  it('polls until success', async () => {
+  it('polls until success and reads outputs', async () => {
     let n = 0
     const c = createRunningHubClient({
       ...base,
-      fetchImpl: (async () => {
-        n++
-        return json({ code: 0, data: n < 2 ? { taskId: 't', status: 'running' } : { taskId: 't', status: 'succeeded', fileUrl: 'x.mp4' } })
+      fetchImpl: (async (u: string) => {
+        if (String(u).includes('/task/openapi/status')) {
+          n++
+          return json({ code: 0, data: n < 2 ? 'RUNNING' : 'SUCCESS' })
+        }
+        if (String(u).includes('/task/openapi/outputs')) {
+          return json({ code: 0, data: [{ fileUrl: 'x.mp4', fileType: 'mp4' }] })
+        }
+        return json({ code: 0 })
       }) as unknown as typeof fetch
     })
     const r = await c.waitFor('t', { intervalMs: 1, timeoutMs: 1000 })

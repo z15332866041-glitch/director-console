@@ -72,19 +72,38 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
     },
 
     createTask({ workflowId, nodeInfoList }) {
-      return call<{ taskId: string }>('/openapi/v2/run/workflow', {
+      return call<{ taskId: string }>(`/openapi/v2/run/workflow/${encodeURIComponent(workflowId)}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ workflowId, nodeInfoList })
-      }).then((r) => (r.ok ? ok(r.data.taskId) : r))
+        body: JSON.stringify({ nodeInfoList })
+      }).then((r) => {
+        if (!r.ok) return r
+        const taskId = (r.data as unknown as { taskId?: string }).taskId
+        return taskId ? ok(taskId) : err(appError('run', 'PROVIDER_ERROR', 'RunningHub 未返回 taskId'))
+      })
     },
 
-    queryTask(taskId) {
-      return call<RunningHubTask>('/openapi/v2/query/task', {
+    async queryTask(taskId) {
+      const statusRes = await call<string>('/task/openapi/status', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ taskId })
+        body: JSON.stringify({ apiKey: opts.apiKey, taskId })
       })
+      if (!statusRes.ok) return statusRes
+      const raw = String(statusRes.data ?? '').toUpperCase()
+      const status: RunningHubTask['status'] =
+        raw === 'SUCCESS' || raw === 'SUCCEEDED' ? 'succeeded' : raw === 'FAILED' || raw === 'ERROR' ? 'failed' : raw === 'RUNNING' ? 'running' : 'queued'
+      if (status === 'failed') return ok({ taskId, status })
+      if (status !== 'succeeded') return ok({ taskId, status })
+      const outRes = await call<{ fileUrl?: string; fileType?: string }[]>('/task/openapi/outputs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ apiKey: opts.apiKey, taskId })
+      })
+      if (!outRes.ok) return outRes
+      const list = Array.isArray(outRes.data) ? outRes.data : []
+      const first = list.find((x) => /mp4|video/i.test(String(x.fileType ?? ''))) ?? list[0]
+      return ok({ taskId, status, ...(first?.fileUrl ? { fileUrl: first.fileUrl } : {}) })
     },
 
     async getWorkflowJson(workflowId) {
