@@ -95,7 +95,25 @@ export function createAgentService(deps: {
     const shots = Number((db.prepare('SELECT COUNT(*) AS c FROM shot').get() as { c: number }).c)
     const prompts = Number((db.prepare('SELECT COUNT(DISTINCT segment_id) AS c FROM prompt_rev').get() as { c: number }).c)
     const gens = Number((db.prepare("SELECT COUNT(*) AS c FROM generation WHERE state = 'done'").get() as { c: number }).c)
-    const lines = [`段数 ${seg.length}，镜数 ${shots}，有提示词的段 ${prompts}，成片 ${gens}`]
+    const assets = Number((db.prepare('SELECT COUNT(*) AS c FROM asset').get() as { c: number }).c)
+    const noRefSegs = seg.filter((s) => {
+      const row = db.prepare('SELECT "cast" FROM segment WHERE no = ?').get(s.no) as { cast: string | null } | undefined
+      const cast = row?.cast ? (JSON.parse(row.cast) as string[]) : []
+      return cast.length === 0
+    })
+    const voices = Number((db.prepare('SELECT COUNT(*) AS c FROM voice_profile').get() as { c: number }).c)
+    const speakers = db
+      .prepare("SELECT DISTINCT speaker FROM shot WHERE speaker IS NOT NULL AND speaker <> ''")
+      .all() as { speaker: string }[]
+    const voiceChars = new Set(
+      (db.prepare('SELECT character_id FROM voice_profile').all() as { character_id: string }[]).map((v) => v.character_id)
+    )
+    const missingVoices = speakers.map((s) => s.speaker).filter((c) => !voiceChars.has(c))
+    const lines = [
+      `段数 ${seg.length}，镜数 ${shots}，有提示词的段 ${prompts}，成片 ${gens}`,
+      `资产 ${assets} 张；未绑参考图的段：${noRefSegs.length ? noRefSegs.map((s) => `段${s.no}`).join('、') : '无'}`,
+      `音色 ${voices} 个；缺样本角色：${missingVoices.length ? missingVoices.join('、') : '无'}`
+    ]
     if (seg.length) {
       lines.push('分段：', ...seg.slice(0, 20).map((s) => `- 段${s.no} ${s.requested_sec ?? '?'}s ${s.status}`))
     }
