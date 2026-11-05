@@ -4,6 +4,7 @@ import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { confirmDialog, toast } from '../ui/feedback'
 import { mediaUrl } from '../ui/media'
+import { baseName } from '../ui/format'
 import { Chips, Drawer, Pager } from '../ui/wallUi'
 import { pageSlice } from '../ui/wall'
 import { AUDIO_RULES, IMPORTANCE_LABEL, IMPORTANCE_OPTIONS, audioBudgetOf } from '../ui/roleRules'
@@ -69,6 +70,14 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
   const [voiceDuration, setVoiceDuration] = useState(String(VOICE_TARGET_SEC))
   const [voicePanel, setVoicePanel] = useState(false)
 
+  /** 生成三视图/面部特写：正在生成的 variant，非空时按钮转 loading */
+  const [viewBusy, setViewBusy] = useState<'turnaround' | 'portrait' | null>(null)
+  const [refPicker, setRefPicker] = useState(false)
+  /** 勾选的该角色现有图（项目相对路径） */
+  const [pickedRefs, setPickedRefs] = useState<string[]>([])
+  /** 从本地磁盘选的参考图（绝对路径） */
+  const [localRefs, setLocalRefs] = useState<string[]>([])
+
   const projectPath = project?.path ?? ''
 
   const load = async (): Promise<void> => {
@@ -129,6 +138,10 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
     setVoicePanel(false)
     setVoicePath('')
     setVoiceDuration(String(VOICE_TARGET_SEC))
+    setRefPicker(false)
+    setPickedRefs([])
+    setLocalRefs([])
+    setViewBusy(null)
     void ensureSegCast()
   }
 
@@ -164,6 +177,39 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
       void load()
     } else if (r.error.code === 'VALIDATION' && r.error.message.includes('未选择图片')) {
       toast.warn('已取消选图')
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const generateView = async (row: CharacterLike, variant: 'turnaround' | 'portrait'): Promise<void> => {
+    if (viewBusy) return
+    const label = variant === 'turnaround' ? '三视图' : '面部特写'
+    setViewBusy(variant)
+    // 勾选的现有图 + 本地选的图都是「显式参考图」，服务端会与角色默认参考图合并去重
+    const r = await window.dc.character.generateViews({
+      projectPath,
+      name: row.name,
+      variant,
+      references: [...pickedRefs, ...localRefs]
+    })
+    setViewBusy(null)
+    if (r.ok) {
+      toast.ok(`已生成「${row.name}」${label}（参考 ${r.data.references} 张），已挂到人设图`)
+      await load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const togglePickedRef = (path: string): void => {
+    setPickedRefs((prev) => (prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]))
+  }
+
+  const pickLocalRefs = async (): Promise<void> => {
+    const r = await window.dc.asset.pick({ multiple: true })
+    if (r.ok) {
+      if (r.data.length === 0) {
+        toast.warn('已取消选图')
+        return
+      }
+      setLocalRefs((prev) => Array.from(new Set([...prev, ...r.data])))
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -396,6 +442,81 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
               <p className="inline-note" style={{ marginTop: 6 }}>
                 {segLoading ? '段引用计算中…' : `被 ${openRefSegs.length} 段引用；解绑只解除段里的引用，人设图仍保留在「资产」页。`}
               </p>
+            </div>
+
+            <div>
+              <div className="section-title">生成人设图（图生图）</div>
+              <div className="row row-tight">
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => void generateView(openRow, 'turnaround')}
+                  disabled={viewBusy !== null}
+                >
+                  {viewBusy === 'turnaround' ? '生成三视图中…' : '生成三视图'}
+                </Button>
+                <Button type="button" onClick={() => void generateView(openRow, 'portrait')} disabled={viewBusy !== null}>
+                  {viewBusy === 'portrait' ? '生成面部特写中…' : '生成面部特写'}
+                </Button>
+                <Button type="button" variant="ghost" onClick={() => setRefPicker((v) => !v)} disabled={viewBusy !== null}>
+                  附加参考图（{pickedRefs.length + localRefs.length}）
+                </Button>
+              </div>
+              <p className="inline-note" style={{ marginTop: 6 }}>
+                不勾选时默认用该角色前 3 张人设图当参考；生成结果会自动追加到人设图，最多 9 张参考图。
+              </p>
+              {refPicker ? (
+                <div className="ref-picker">
+                  {openImages.length === 0 ? (
+                    <p className="inline-note">还没有人设图可勾选，可以直接从本地选图。</p>
+                  ) : (
+                    <div className="ref-pick-grid">
+                      {openImages.map((img) => (
+                        <button
+                          key={img.sha256}
+                          type="button"
+                          className={pickedRefs.includes(img.path) ? 'ref-pick on' : 'ref-pick'}
+                          onClick={() => togglePickedRef(img.path)}
+                          title={img.path}
+                        >
+                          <img src={mediaUrl(img.path)} alt={`${openRow.name} 参考图`} loading="lazy" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="row row-tight">
+                    <Button type="button" variant="ghost" onClick={() => void pickLocalRefs()}>
+                      从本地选图
+                    </Button>
+                    {pickedRefs.length + localRefs.length > 0 ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => {
+                          setPickedRefs([])
+                          setLocalRefs([])
+                        }}
+                      >
+                        清空选择
+                      </Button>
+                    ) : null}
+                  </div>
+                  {localRefs.length ? (
+                    <ul className="ref-pick-list">
+                      {localRefs.map((file) => (
+                        <li key={file}>
+                          <span className="ellipsis" title={file}>
+                            {baseName(file)}
+                          </span>
+                          <Button type="button" variant="ghost" onClick={() => setLocalRefs((prev) => prev.filter((p) => p !== file))}>
+                            移除
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             <div>

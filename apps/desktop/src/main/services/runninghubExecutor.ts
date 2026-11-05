@@ -5,6 +5,10 @@ import { isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { NodeInfo, RunningHubClient } from '@dc/adapters'
 import type { GenerationExecutor } from './generationService'
+import { log } from '../log/logger'
+import { generationDuration } from './generationDuration'
+import { probeWorkflowSlots } from './workflowProbe'
+import type { WorkflowSlot } from './workflowProbe'
 
 export interface ExecutorDeps {
   getDb: (path: string) => DatabaseSync | null
@@ -18,7 +22,91 @@ interface SlotRow {
   nodeId: string
   classType: string
   fieldName: string
-  mediaType: 'text' | 'image' | 'audio' | 'other'
+  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'other'
+  unit?: 'frames' | 'seconds'
+  currentValue?: string
+}
+
+interface DurationGoal {
+  contentSec: number
+  requestedSec: number | null
+  targetSec: number
+  frames: number
+  secondsValue: string
+  capped: boolean
+}
+
+const DEFAULT_FPS = 24
+const MAX_GENERATION_SEC = 15
+
+/**
+ * 该段这次生成要让工作流跑多长：内容窗 + 前后各 0.5s 气口（共 +1s），封顶 15s。
+ * content_sec 缺失时按「容器 requested_sec − 1s」回推；两者都没有则不注入，交回工作流默认值。
+ */
+function resolveSegmentDuration(db: DatabaseSync, segmentNo: number): DurationGoal | null {
+  const seg = db.prepare('SELECT content_sec, requested_sec FROM segment WHERE no = ?').get(segmentNo) as
+    | { content_sec: number | null; requested_sec: number | null }
+    | undefined
+  if (!seg) return null
+  const project = db.prepare('SELECT fps FROM project LIMIT 1').get() as { fps: number | null } | undefined
+  const fps = Number(project?.fps) > 0 ? Number(project?.fps) : DEFAULT_FPS
+  const requested = Number(seg.requested_sec)
+  let content = Number(seg.content_sec)
+  if (!Number.isFinite(content) || content <= 0) {
+    if (!Number.isFinite(requested) || requested <= 0) return null
+    content = Math.max(1, requested - 1)
+  }
+  const plan = generationDuration(content, fps)
+  if (!plan) return null
+  return {
+    contentSec: content,
+    requestedSec: Number.isFinite(requested) && requested > 0 ? requested : null,
+    ...plan
+  }
+}
+
+/**
+ * 旧档案的 mapping 是旧版探测结果（没有 duration 槽）。执行前用 source_graph 补探测一次：
+ * 只追加新发现的 duration 槽，已有条目（含用户手动改过的）原样保留；source_graph 为空则跳过。
+ */
+function ensureDurationSlots(
+  db: DatabaseSync,
+  profileId: string,
+  slots: SlotRow[],
+  sourceGraph: string | null
+): SlotRow[] {
+  if (slots.length === 0) return slots
+  if (slots.some((s) => s.mediaType === 'duration')) return slots
+  if (!sourceGraph) return slots
+  let discovered: WorkflowSlot[]
+  try {
+    discovered = probeWorkflowSlots(sourceGraph).filter((s) => s.mediaType === 'duration')
+  } catch {
+    return slots
+  }
+  if (discovered.length === 0) return slots
+  const seen = new Set(slots.map((s) => `${s.nodeId}\u0000${s.fieldName}`))
+  const merged = slots.slice()
+  for (const d of discovered) {
+    const key = `${d.nodeId}\u0000${d.fieldName}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push({
+      nodeId: d.nodeId,
+      classType: d.classType,
+      fieldName: d.fieldName,
+      mediaType: 'duration',
+      ...(d.unit ? { unit: d.unit } : {})
+    })
+  }
+  if (merged.length === slots.length) return slots
+  db.prepare('UPDATE workflow_profile SET mapping = ? WHERE id = ?').run(JSON.stringify(merged), profileId)
+  log('info', '工作流档案补探测到时长槽', {
+    profileId,
+    added: merged.length - slots.length,
+    slots: merged.filter((s) => s.mediaType === 'duration').map((s) => `${s.nodeId}.${s.fieldName}`)
+  })
+  return merged
 }
 
 export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps): GenerationExecutor {
@@ -31,15 +119,19 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     if (!gen?.workflow_profile_id) {
       return { ok: false, code: 'VALIDATION', message: '任务没有绑定工作流档案' }
     }
+    const profileId = gen.workflow_profile_id
     const profile = db
-      .prepare('SELECT workflow_id, mapping FROM workflow_profile WHERE id = ?')
-      .get(gen.workflow_profile_id) as { workflow_id: string; mapping: string | null } | undefined
+      .prepare('SELECT workflow_id, mapping, source_graph FROM workflow_profile WHERE id = ?')
+      .get(profileId) as { workflow_id: string; mapping: string | null; source_graph: string | null } | undefined
     if (!profile) return { ok: false, code: 'NOT_FOUND', message: '工作流档案不存在' }
     const startedAt = Date.now()
-    const slots = profile.mapping ? (JSON.parse(profile.mapping) as SlotRow[]) : []
+    const storedSlots = profile.mapping ? (JSON.parse(profile.mapping) as SlotRow[]) : []
+    // 旧档案没有 duration 槽时先补探测并写回，后续 text/image/audio 槽位逻辑不受影响
+    const slots = ensureDurationSlots(db, profileId, storedSlots, profile.source_graph)
     const textSlots = slots.filter((s) => s.mediaType === 'text')
     const imageSlots = slots.filter((s) => s.mediaType === 'image')
     const audioSlots = slots.filter((s) => s.mediaType === 'audio')
+    const durationSlots = slots.filter((s) => s.mediaType === 'duration')
     if (textSlots.length === 0) return { ok: false, code: 'VALIDATION', message: '档案没有文本槽位' }
     const audioRefs = task.audioRefs ?? []
     if (audioRefs.length > 0 && audioSlots.length === 0) {
@@ -81,6 +173,45 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       nodeInfoList.push({ nodeId: slot.nodeId, fieldName: slot.fieldName, fieldValue: up.data })
     }
 
+    // 时长槽：有则按段内容时长注入；没有/算不出则沿用工作流节点里写死的值，并记录原因
+    const goal = durationSlots.length > 0 ? resolveSegmentDuration(db, task.segmentNo) : null
+    let durationMeta: Record<string, unknown>
+    if (durationSlots.length === 0) {
+      durationMeta = { slots: 0, source: 'workflow_default', reason: 'NO_DURATION_SLOT' }
+      log('warn', '工作流未暴露时长槽，使用工作流默认时长', { profileId, segmentNo: task.segmentNo })
+    } else if (!goal) {
+      durationMeta = { slots: durationSlots.length, source: 'workflow_default', reason: 'NO_SEGMENT_TIMING' }
+      log('warn', '段缺少 content_sec/requested_sec，时长槽未注入，使用工作流默认时长', {
+        profileId,
+        segmentNo: task.segmentNo
+      })
+    } else {
+      for (const slot of durationSlots) {
+        nodeInfoList.push({
+          nodeId: slot.nodeId,
+          fieldName: slot.fieldName,
+          fieldValue: slot.unit === 'seconds' ? goal.secondsValue : String(goal.frames)
+        })
+      }
+      durationMeta = {
+        slots: durationSlots.length,
+        source: 'segment_content',
+        contentSec: goal.contentSec,
+        requestedSec: goal.requestedSec,
+        targetSec: goal.targetSec,
+        frames: goal.frames,
+        maxSec: MAX_GENERATION_SEC,
+        capped: goal.capped,
+        units: durationSlots.map((s) => ({ nodeId: s.nodeId, fieldName: s.fieldName, unit: s.unit ?? 'frames' }))
+      }
+      log('info', '按段内容时长注入生成时长', {
+        segmentNo: task.segmentNo,
+        targetSec: goal.targetSec,
+        frames: goal.frames,
+        durationSlots: durationSlots.length
+      })
+    }
+
     const created = await deps.client.createTask({ workflowId: profile.workflow_id, nodeInfoList })
     if (!created.ok) return { ok: false, code: created.error.code, message: created.error.message, retryable: created.error.retryable }
 
@@ -111,7 +242,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       `片段-${sha.slice(0, 8)}`,
       JSON.stringify([]),
       JSON.stringify([{ path: rel, sha256: sha, bytes: bytes.length }]),
-      JSON.stringify({ taskId: created.data, profileId: gen.workflow_profile_id }),
+      JSON.stringify({ taskId: created.data, profileId, duration: durationMeta }),
       'ready'
     )
     deps.onUsage?.({

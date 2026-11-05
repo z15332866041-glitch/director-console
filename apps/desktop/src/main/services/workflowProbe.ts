@@ -2,13 +2,26 @@ export interface WorkflowSlot {
   nodeId: string
   classType: string
   fieldName: string
-  mediaType: 'text' | 'image' | 'audio' | 'other'
+  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'other'
   currentValue?: string
+  /** duration 槽的单位：frames = 帧数（length/frames/num_frames/video_length），seconds = 秒（duration/seconds）。 */
+  unit?: 'frames' | 'seconds'
 }
 
 interface GraphNode {
   class_type?: string
   inputs?: Record<string, unknown>
+}
+
+/** 数值型时长字段：工作流把这些输入写死时，生成器目前完全无法覆盖，探测出来才能按段内容时长注入。 */
+const DURATION_FIELD = /^(length|frames|num_frames|video_length|duration|seconds)$/i
+
+/** 这些节点上的同名字段不是生成时长（文本/图片/音频加载或文本编码），不参与探测。 */
+const NON_TIMING_NODE = /cliptextencode|textencode|prompt|loadimage|imageinput|load_image|loadaudio|audioinput|load_audio/i
+
+function durationUnitOf(fieldName: string): 'frames' | 'seconds' | null {
+  if (!DURATION_FIELD.test(fieldName)) return null
+  return /^(duration|seconds)$/i.test(fieldName) ? 'seconds' : 'frames'
 }
 
 function mediaOf(classType: string, fieldName: string, value: string): WorkflowSlot['mediaType'] {
@@ -26,6 +39,8 @@ interface UiInput {
   name?: string
   type?: string
   link?: number | null
+  /** ComfyUI UI 导出里 widget 输入带 `widget: { name }`；老导出可能没有该元数据。 */
+  widget?: unknown
 }
 
 interface UiNode {
@@ -43,14 +58,34 @@ function probeUiFormat(nodes: UiNode[]): WorkflowSlot[] {
     if (/MarkdownNote|Note$/i.test(classType)) continue
     const widgets = node.widgets_values
     const firstString = Array.isArray(widgets) ? widgets.find((w) => typeof w === 'string') : undefined
+    const values = Array.isArray(widgets) ? widgets : []
+    // widgets_values 与「带 widget 元数据的 inputs」按顺序一一对应；没有 widget 元数据的纯数值输入
+    // 无法可靠定位（ComfyUI 旧版导出），这里直接跳过，避免把 width/height 之类误当成长度。
+    let widgetIndex = 0
     for (const input of node.inputs ?? []) {
       const name = input.name ?? ''
       const type = (input.type ?? '').toUpperCase()
-      if (input.link !== null && input.link !== undefined) continue
+      const widgetSlot = input.widget === undefined || input.widget === null ? -1 : widgetIndex++
       let mediaType: WorkflowSlot['mediaType'] = 'other'
       if (/loadaudio/i.test(classType) && name === 'audio') mediaType = 'audio'
       else if (/loadimage/i.test(classType) && name === 'image') mediaType = 'image'
       else if (type === 'STRING' && (name === 'prompt' || name === 'text')) mediaType = 'text'
+      if (mediaType === 'other' && widgetSlot >= 0 && (input.link ?? null) === null) {
+        const unit = durationUnitOf(name)
+        const raw = values[widgetSlot]
+        if (unit && typeof raw === 'number' && Number.isFinite(raw) && !NON_TIMING_NODE.test(classType)) {
+          slots.push({
+            nodeId: String(node.id ?? ''),
+            classType,
+            fieldName: name,
+            mediaType: 'duration',
+            unit,
+            currentValue: String(raw)
+          })
+          continue
+        }
+      }
+      if (input.link !== null && input.link !== undefined) continue
       if (mediaType === 'other') continue
       slots.push({
         nodeId: String(node.id ?? ''),
@@ -80,6 +115,14 @@ export function probeWorkflowSlots(graphJson: string): WorkflowSlot[] {
     const classType = node.class_type ?? ''
     const inputs = node.inputs ?? {}
     for (const [fieldName, value] of Object.entries(inputs)) {
+      // API 格式里时长/帧数是数值，先于字符串分支单独识别
+      if (typeof value === 'number') {
+        if (!Number.isFinite(value)) continue
+        const unit = durationUnitOf(fieldName)
+        if (!unit || NON_TIMING_NODE.test(classType)) continue
+        slots.push({ nodeId, classType, fieldName, mediaType: 'duration', unit, currentValue: String(value) })
+        continue
+      }
       if (typeof value !== 'string') continue
       const mediaType = mediaOf(classType, fieldName, value)
       if (mediaType === 'other') continue

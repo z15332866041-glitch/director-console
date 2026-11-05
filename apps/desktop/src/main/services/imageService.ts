@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { commitAll } from './workspaceService'
@@ -12,13 +12,89 @@ export interface ImageGenProvider {
   >
 }
 
+/** 生成结果落库时的资产类型；character/scene/prop 会归档到对应资产名下 */
+export type ImageAssetKind = 'generated' | 'character' | 'scene' | 'prop'
+
+/** 单次生图最多参考图张数（与 openai-images 适配器的上限一致） */
+export const MAX_IMAGE_REFERENCES = 9
+
+export interface ImageGenerateInput {
+  projectPath: string
+  prompt: string
+  segmentNo?: number
+  /** 显式参考图：项目相对路径或绝对路径，与 segment cast 参考图合并去重 */
+  references?: string[]
+  /** 资产类型，默认 generated */
+  kind?: ImageAssetKind
+  /** 资产名；character/scene/prop 命中同名资产时追加图片，否则新建 */
+  name?: string
+  provider: ImageGenProvider
+}
+
+export interface ImageGenerateResult {
+  assetId: string
+  path: string
+  sha256: string
+  references: number
+  referencesUsed: string[]
+}
+
 export interface ImageService {
-  generate(input: {
-    projectPath: string
-    prompt: string
-    segmentNo?: number
-    provider: ImageGenProvider
-  }): Promise<{ assetId: string; path: string; sha256: string; references: number }>
+  generate(input: ImageGenerateInput): Promise<ImageGenerateResult>
+}
+
+interface StoredImage {
+  path: string
+  sha256: string
+  bytes: number
+}
+
+function absoluteReference(projectPath: string, ref: string): string {
+  const trimmed = ref.trim()
+  return isAbsolute(trimmed) ? resolve(trimmed) : resolve(projectPath, trimmed)
+}
+
+function referenceKey(absolutePath: string): string {
+  const normalized = absolutePath.replace(/\\/g, '/')
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
+/**
+ * 按顺序合并多组参考图：绝对化 → 去重（Windows 忽略大小写）→ 截断到 max。
+ * 显式参考图排在前面，segment cast 派生图补在后面。
+ */
+export function mergeReferences(projectPath: string, groups: string[][], max = MAX_IMAGE_REFERENCES): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const group of groups) {
+    for (const ref of group) {
+      if (typeof ref !== 'string' || !ref.trim()) continue
+      const abs = absoluteReference(projectPath, ref)
+      const key = referenceKey(abs)
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(abs)
+      if (out.length >= max) return out
+    }
+  }
+  return out
+}
+
+/** segment cast 的隐式参考：每个 cast 资产取第一张图。 */
+function castReferences(db: DatabaseSync, projectPath: string, segmentNo: number): string[] {
+  const seg = db.prepare('SELECT id, "cast" FROM segment WHERE no = ?').get(segmentNo) as
+    | { id: string; cast: string | null }
+    | undefined
+  if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+  const cast = seg.cast ? (JSON.parse(seg.cast) as string[]) : []
+  const out: string[] = []
+  for (const id of cast) {
+    const a = db.prepare('SELECT images FROM asset WHERE id = ?').get(id) as { images: string | null } | undefined
+    const images = a?.images ? (JSON.parse(a.images) as StoredImage[]) : []
+    const first = images[0]
+    if (first) out.push(join(projectPath, first.path))
+  }
+  return out
 }
 
 export function createImageService(deps: {
@@ -26,29 +102,24 @@ export function createImageService(deps: {
   onUsage?: (info: { projectPath: string; assetId: string; provider: string; references: number }) => void
 }): ImageService {
   return {
-    async generate({ projectPath, prompt, segmentNo, provider }) {
+    async generate({ projectPath, prompt, segmentNo, references: explicit, kind = 'generated', name, provider }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
       const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
 
-      const references: string[] = []
-      if (segmentNo) {
-        const seg = db.prepare('SELECT id, "cast" FROM segment WHERE no = ?').get(segmentNo) as
-          | { id: string; cast: string | null }
-          | undefined
-        if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
-        const cast = seg.cast ? (JSON.parse(seg.cast) as string[]) : []
-        for (const id of cast) {
-          const a = db.prepare('SELECT images FROM asset WHERE id = ?').get(id) as { images: string | null } | undefined
-          const images = a?.images ? (JSON.parse(a.images) as { path: string }[]) : []
-          const first = images[0]
-          if (first) references.push(join(projectPath, first.path))
-        }
+      const explicitRefs = (explicit ?? []).map((r) => r.trim()).filter(Boolean)
+      for (const ref of explicitRefs) {
+        const abs = absoluteReference(projectPath, ref)
+        if (!existsSync(abs)) throw appError('validate', 'NOT_FOUND', `参考图不存在：${ref}`)
       }
 
-      const result = await provider.generate({ prompt, references })
+      // 显式参考图优先，segment cast 派生图补位；去重后最多 9 张
+      const implicit = segmentNo ? castReferences(db, projectPath, segmentNo) : []
+      const referencesUsed = mergeReferences(projectPath, [explicitRefs, implicit])
+
+      const result = await provider.generate({ prompt, references: referencesUsed })
       if (!result.ok) throw result.error
 
       const sha = createHash('sha256').update(result.data.bytes).digest('hex')
@@ -58,23 +129,38 @@ export function createImageService(deps: {
       const file = join(dir, `${sha.slice(0, 8)}${ext}`)
       writeFileSync(file, result.data.bytes)
 
-      const id = randomUUID()
       const rel = file.slice(projectPath.length + 1).replace(/\\/g, '/')
-      db.prepare(
-        'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-      ).run(
-        id,
-        project.id,
-        'generated',
-        `生成-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}`,
-        JSON.stringify([]),
-        JSON.stringify([{ path: rel, sha256: sha, bytes: result.data.bytes.length }]),
-        JSON.stringify({ prompt, provider: provider.id, references: references.length }),
-        'ready'
-      )
-      commitAll(projectPath, `[⑤资产] 生成: ${rel}（参考 ${references.length}）`)
-      deps.onUsage?.({ projectPath, assetId: id, provider: provider.id, references: references.length })
-      return { assetId: id, path: rel, sha256: sha, references: references.length }
+      const assetName = (name ?? '').trim() || (segmentNo ? `生成-第${segmentNo}段` : '生成图')
+      const existing = db
+        .prepare('SELECT id, images FROM asset WHERE project_id = ? AND kind = ? AND name = ?')
+        .get(project.id, kind, assetName) as { id: string; images: string | null } | undefined
+      const images: StoredImage[] = existing?.images ? (JSON.parse(existing.images) as StoredImage[]) : []
+      // 同名资产直接追加（角色三视图/特写挂到人设图；场景/道具按名字累积参考图）
+      images.push({ path: rel, sha256: sha, bytes: result.data.bytes.length })
+
+      const id = existing?.id ?? randomUUID()
+      const features = JSON.stringify({
+        prompt,
+        provider: provider.id,
+        references: referencesUsed.length,
+        kind,
+        ...(segmentNo ? { segmentNo } : {})
+      })
+      if (existing) {
+        db.prepare('UPDATE asset SET images = ?, features = ?, status = ? WHERE id = ?').run(
+          JSON.stringify(images),
+          features,
+          'ready',
+          id
+        )
+      } else {
+        db.prepare(
+          'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(id, project.id, kind, assetName, JSON.stringify([]), JSON.stringify(images), features, 'ready')
+      }
+      commitAll(projectPath, `[⑤资产] 生成: ${kind}/${assetName} ← ${rel}（参考 ${referencesUsed.length}）`)
+      deps.onUsage?.({ projectPath, assetId: id, provider: provider.id, references: referencesUsed.length })
+      return { assetId: id, path: rel, sha256: sha, references: referencesUsed.length, referencesUsed }
     }
   }
 }

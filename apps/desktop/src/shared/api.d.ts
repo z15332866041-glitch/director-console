@@ -103,6 +103,12 @@ export interface DcApi {
     list(input: { projectPath: string }): Promise<DcResultOrError<unknown[]>>
     upsert(input: { projectPath: string; name: string; importance?: 'lead' | 'support' | 'npc'; aliases?: string[]; notes?: string }): Promise<DcResultOrError<unknown>>
     setImportance(input: { projectPath: string; name: string; importance: 'lead' | 'support' | 'npc' }): Promise<DcResultOrError<unknown>>
+    generateViews(input: {
+      projectPath: string
+      name: string
+      variant: 'turnaround' | 'portrait'
+      references?: string[]
+    }): Promise<DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>>
     remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<unknown>>
   },
   agent: {
@@ -326,7 +332,7 @@ export interface DcApi {
           name: string
           provider: string
           workflowId: string
-          slots: { nodeId: string; classType: string; fieldName: string; mediaType: string }[]
+          slots: { nodeId: string; classType: string; fieldName: string; mediaType: string; unit?: 'frames' | 'seconds' }[]
           summary: { text: number; image: number; audio: number }
         }[]
       >
@@ -347,10 +353,18 @@ export interface DcApi {
       DcResultOrError<{ id: string; kind: string; name: string; status: string; images: { path: string; sha256: string; bytes: number }[] }[]>
     >
     upsert(input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResultOrError<unknown>>
+    pick(input: { multiple?: boolean }): Promise<DcResultOrError<string[]>>
     bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): Promise<DcResultOrError<unknown>>
     gap(input: { projectPath: string }): Promise<DcResultOrError<{ segmentNo: number; reason: string }[]>>
-    generate(input: { projectPath: string; prompt: string; segmentNo?: number }): Promise<
-      DcResultOrError<{ assetId: string; path: string; sha256: string; references: number }>
+    generate(input: {
+      projectPath: string
+      prompt: string
+      segmentNo?: number
+      references?: string[]
+      kind?: 'generated' | 'character' | 'scene' | 'prop'
+      name?: string
+    }): Promise<
+      DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>
     >
     manifest(input: { projectPath: string; segmentNo: number }): Promise<
       DcResultOrError<{ refs: { order: number; name: string; exists: boolean }[]; warnings: string[] }>

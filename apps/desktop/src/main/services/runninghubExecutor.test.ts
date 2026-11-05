@@ -175,3 +175,126 @@ describe('runninghub executor', () => {
     projects.close({ path: project.path })
   })
 })
+
+describe('runninghub executor duration', () => {
+  const durationGraph = JSON.stringify({
+    3: { class_type: 'CLIPTextEncode', inputs: { text: 'a' } },
+    33: { class_type: 'MiniMaxH3ReferenceToVideo', inputs: { prompt: '', length: 124 } }
+  })
+
+  interface Captured {
+    list: { nodeId: string; fieldName: string; fieldValue: string }[]
+  }
+
+  function fakeClient(captured: Captured) {
+    return {
+      upload: async () => ({ ok: true as const, data: 'api/x.png' }),
+      createTask: async (input: { nodeInfoList: Captured['list'] }) => {
+        captured.list = input.nodeInfoList
+        return { ok: true as const, data: 't1' }
+      },
+      queryTask: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const } }),
+      waitFor: async () => ({
+        ok: true as const,
+        data: { taskId: 't1', status: 'succeeded' as const, fileUrl: 'http://x/a.mp4' }
+      })
+    }
+  }
+
+  function durationSetup(contentSec: number, graphJson = durationGraph) {
+    const root = mkdtempSync(join(tmpdir(), 'dc-rhd-'))
+    const projects = createProjectService({ recentFile: join(root, 'recent.json') })
+    const project = projects.create({ name: '剧', path: join(root, 'proj') }).project
+    const db = projects.getDb(project.path)!
+    const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+    db.prepare(
+      "INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, content_sec, status, current_version) VALUES ('s1', ?, 1, 15, 362, 15.08, ?, 'pending', 0)"
+    ).run(pid, contentSec)
+    const wf = createWorkflowService({ getDb: (p) => projects.getDb(p) })
+    const profile = wf.importProfile({ projectPath: project.path, name: 'wf', workflowId: 'w1', graphJson })
+    const gen = createGenerationService({ getDb: (p) => projects.getDb(p) })
+    const task = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p', profileId: profile.id })
+    return { projects, project, profile, gen, task }
+  }
+
+  it('按段内容时长注入帧数（12.67 → 328），封顶 15s（20 → 360）', async () => {
+    const captured: Captured = { list: [] }
+    const a = durationSetup(12.67)
+    const execA = createRunningHubExecutor(a.project.path, {
+      getDb: (p) => a.projects.getDb(p),
+      client: fakeClient(captured),
+      download: async () => Buffer.from([1])
+    })
+    expect((await a.gen.runQueue({ projectPath: a.project.path, executor: execA })).failed).toBe(0)
+    expect(captured.list.find((n) => n.nodeId === '33' && n.fieldName === 'length')?.fieldValue).toBe('328')
+    a.projects.close({ path: a.project.path })
+
+    const b = durationSetup(20)
+    const execB = createRunningHubExecutor(b.project.path, {
+      getDb: (p) => b.projects.getDb(p),
+      client: fakeClient(captured),
+      download: async () => Buffer.from([1])
+    })
+    expect((await b.gen.runQueue({ projectPath: b.project.path, executor: execB })).failed).toBe(0)
+    expect(captured.list.find((n) => n.nodeId === '33' && n.fieldName === 'length')?.fieldValue).toBe('360')
+    b.projects.close({ path: b.project.path })
+  })
+
+  it('seconds 槽发送保留 1 位小数的秒数', async () => {
+    const captured: Captured = { list: [] }
+    const secondsGraph = JSON.stringify({
+      3: { class_type: 'CLIPTextEncode', inputs: { text: 'a' } },
+      40: { class_type: 'SomeVideoNode', inputs: { duration: 6 } }
+    })
+    const { projects, project, gen } = durationSetup(12.67, secondsGraph)
+    const exec = createRunningHubExecutor(project.path, {
+      getDb: (p) => projects.getDb(p),
+      client: fakeClient(captured),
+      download: async () => Buffer.from([1])
+    })
+    expect((await gen.runQueue({ projectPath: project.path, executor: exec })).failed).toBe(0)
+    expect(captured.list.find((n) => n.nodeId === '40' && n.fieldName === 'duration')?.fieldValue).toBe('13.7')
+    projects.close({ path: project.path })
+  })
+
+  it('没有时长槽时不发送时长项', async () => {
+    const captured: Captured = { list: [] }
+    const { projects, project, gen } = setup()
+    const exec = createRunningHubExecutor(project.path, {
+      getDb: (p) => projects.getDb(p),
+      client: fakeClient(captured),
+      download: async () => Buffer.from([1])
+    })
+    expect((await gen.runQueue({ projectPath: project.path, executor: exec })).failed).toBe(0)
+    expect(captured.list.map((n) => n.fieldName)).toEqual(['text'])
+    projects.close({ path: project.path })
+  })
+
+  it('旧档案缺时长槽时用 source_graph 补探测并写回，保留原有槽位', async () => {
+    const captured: Captured = { list: [] }
+    const { projects, project, profile, gen } = durationSetup(12.67)
+    const db = projects.getDb(project.path)!
+    const readMapping = (): { nodeId: string; classType: string; fieldName: string; mediaType: string }[] =>
+      JSON.parse(
+        (db.prepare('SELECT mapping FROM workflow_profile WHERE id = ?').get(profile.id) as { mapping: string }).mapping
+      ) as { nodeId: string; classType: string; fieldName: string; mediaType: string }[]
+    const full = readMapping()
+    const textOnly = full.filter((s) => s.mediaType !== 'duration')
+    expect(full.some((s) => s.mediaType === 'duration')).toBe(true)
+    // 模拟旧版探测结果：mapping 里只有文本/图片等槽，没有 duration
+    db.prepare('UPDATE workflow_profile SET mapping = ? WHERE id = ?').run(JSON.stringify(textOnly), profile.id)
+
+    const exec = createRunningHubExecutor(project.path, {
+      getDb: (p) => projects.getDb(p),
+      client: fakeClient(captured),
+      download: async () => Buffer.from([1])
+    })
+    expect((await gen.runQueue({ projectPath: project.path, executor: exec })).failed).toBe(0)
+    expect(captured.list.find((n) => n.nodeId === '33' && n.fieldName === 'length')?.fieldValue).toBe('328')
+
+    const after = readMapping()
+    expect(after.filter((s) => s.mediaType !== 'duration')).toEqual(textOnly)
+    expect(after.some((s) => s.mediaType === 'duration' && s.nodeId === '33' && s.fieldName === 'length')).toBe(true)
+    projects.close({ path: project.path })
+  })
+})

@@ -70,6 +70,7 @@ import { createProviderProbes } from './services/providerProbes'
 import { createWorkflowService } from './services/workflowService'
 import { createAssetService } from './services/assetService'
 import { createImageService } from './services/imageService'
+import { createCharacterViewService } from './services/characterViewService'
 import { createPromptService } from './services/promptService'
 
 const isDev = !app.isPackaged
@@ -571,7 +572,11 @@ if (!gotLock) {
     registerAssetChannels(assetService, imageService, getImageProvider)
 
     const characterService = createCharacterService({ getDb: (p) => projectService.getDb(p) })
-    registerCharacterChannels(characterService)
+    const characterViewService = createCharacterViewService({
+      getDb: (p) => projectService.getDb(p),
+      images: imageService
+    })
+    registerCharacterChannels(characterService, characterViewService, getImageProvider)
     registerAgentChannels(
       createAgentService({
         getDb: (p) => projectService.getDb(p),

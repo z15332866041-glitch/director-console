@@ -53,6 +53,38 @@ export function segmentSeconds(seg: SegmentLike): number {
   return seg.shots.reduce((a, s) => a + (Number(s.durSec) || 0), 0) || 15
 }
 
+/** 生成时长口径（与主进程 generationDuration 一致）：内容窗 + 前后各 0.5s 气口，封顶 15s。 */
+export const GEN_MAX_SEC = 15
+export const GEN_PADDING_SEC = 1
+
+export interface GenerationPlan {
+  targetSec: number
+  frames: number
+  capped: boolean
+}
+
+export function generationPlan(contentSec: number, fps = 24): GenerationPlan | null {
+  const content = Number(contentSec)
+  if (!Number.isFinite(content) || content <= 0) return null
+  const raw = content + GEN_PADDING_SEC
+  const targetSec = Math.min(GEN_MAX_SEC, Math.max(1, raw))
+  const safeFps = Number(fps) > 0 ? Number(fps) : 24
+  return {
+    targetSec: Math.round(targetSec * 100) / 100,
+    frames: Math.round(targetSec * safeFps),
+    capped: raw > GEN_MAX_SEC
+  }
+}
+
+/** 分镜段标题旁的一句话：生成 13.67s（12.67 + 前后 0.5s） */
+export function generationLabel(contentSec: number, fps = 24): string | null {
+  const plan = generationPlan(contentSec, fps)
+  if (!plan) return null
+  const content = Math.round(Number(contentSec) * 100) / 100
+  const cap = plan.capped ? `，封顶 ${GEN_MAX_SEC}s` : ''
+  return `生成 ${plan.targetSec}s（${content} + 前后 0.5s${cap}）`
+}
+
 /**
  * 镜头按时长成比例铺满 15s 轨道。
  * 镜头总时长超过容器时按总和归一，避免溢出；sum=0 时返回空数组（由页面显示空态）。

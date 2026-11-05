@@ -1,11 +1,23 @@
 import { BrowserWindow, dialog } from 'electron'
+import type { OpenDialogOptions } from 'electron'
 import { z } from 'zod'
 import { IPC, appError } from '@dc/contracts'
 import { register } from './register'
 import type { AssetKind, AssetService } from '../services/assetService'
+import { MAX_IMAGE_REFERENCES } from '../services/imageService'
 import type { ImageGenProvider, ImageService } from '../services/imageService'
 
 const project = z.object({ projectPath: z.string().min(1) })
+const imageKind = z.enum(['generated', 'character', 'scene', 'prop'])
+const imageReferences = z.array(z.string().min(1)).max(MAX_IMAGE_REFERENCES).optional()
+
+const IMAGE_FILTERS: OpenDialogOptions['filters'] = [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+
+async function showImageDialog(options: OpenDialogOptions): Promise<string[]> {
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+  return r.canceled ? [] : r.filePaths
+}
 
 export function registerAssetChannels(svc: AssetService, images: ImageService, getProvider: () => ImageGenProvider): void {
   register(IPC.asset.list, project, ({ projectPath }) => svc.list({ projectPath }))
@@ -19,18 +31,20 @@ export function registerAssetChannels(svc: AssetService, images: ImageService, g
     async ({ projectPath, kind, name, filePath }) => {
       let file = filePath
       if (!file) {
-        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-        const options = {
-          properties: ['openFile' as const],
-          filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
-        }
-        const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-        file = r.filePaths[0]
-        if (r.canceled || !file) throw appError('validate', 'VALIDATION', '未选择图片')
+        const picked = await showImageDialog({ properties: ['openFile'], filters: IMAGE_FILTERS })
+        file = picked[0]
+        if (!file) throw appError('validate', 'VALIDATION', '未选择图片')
       }
       return svc.upsert({ projectPath, kind: kind as AssetKind, name, filePath: file })
     }
   )
+  // 只选图不落库：给生图面板/角色卡当显式参考图用（返回绝对路径）
+  register(IPC.asset.pick, z.object({ multiple: z.boolean().optional() }), async ({ multiple }) => {
+    return showImageDialog({
+      properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'],
+      filters: IMAGE_FILTERS
+    })
+  })
   register(
     IPC.asset.bind,
     project.extend({ segmentNo: z.number().int().positive(), assetIds: z.array(z.string()) }),
@@ -45,7 +59,13 @@ export function registerAssetChannels(svc: AssetService, images: ImageService, g
   register(IPC.asset.consistency, project, ({ projectPath }) => svc.consistency({ projectPath }))
   register(
     IPC.asset.generate,
-    project.extend({ prompt: z.string().min(1), segmentNo: z.number().int().positive().optional() }),
+    project.extend({
+      prompt: z.string().min(1),
+      segmentNo: z.number().int().positive().optional(),
+      references: imageReferences,
+      kind: imageKind.optional(),
+      name: z.string().min(1).optional()
+    }),
     (input) => images.generate({ ...input, provider: getProvider() })
   )
 }

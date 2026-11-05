@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest'
-import { bubbleFits, colorVar, rulerTicks, segmentSeconds, speakerTone, statusLabel, trackLayout } from './visualTimeline'
+import { bubbleFits, colorVar, generationLabel, generationPlan, rulerTicks, segmentSeconds, speakerTone, statusLabel, trackLayout } from './visualTimeline'
 import { beforeTextFromDiff, diffStats, lineDiff, normalizeRevs, previousRev } from './promptDiff'
 import { knownRevs, recallRev, rememberRev, resetRevCache } from './promptRevs'
 import { characterColor, characterInitial, nameIndex, highlightText, dialogueKindLabel } from './scriptHighlight'
@@ -180,5 +180,19 @@ describe('scriptHighlight', () => {
     expect(dialogueKindLabel('vo')).toBe('画外')
     expect(dialogueKindLabel('action')).toBe('动作')
     expect(dialogueKindLabel('dialogue')).toBe('对白')
+  })
+})
+
+describe('generationLabel', () => {
+  it('内容窗 + 前后气口，封顶 15s', () => {
+    expect(generationLabel(12.67)).toBe('生成 13.67s（12.67 + 前后 0.5s）')
+    expect(generationLabel(20)).toBe('生成 15s（20 + 前后 0.5s，封顶 15s）')
+    expect(generationLabel(0)).toBeNull()
+  })
+
+  it('帧数按 fps 四舍五入', () => {
+    expect(generationPlan(12.67, 24)?.frames).toBe(328)
+    expect(generationPlan(20, 24)?.frames).toBe(360)
+    expect(generationPlan(12.67, 30)?.frames).toBe(410)
   })
 })

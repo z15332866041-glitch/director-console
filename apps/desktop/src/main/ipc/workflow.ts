@@ -10,8 +10,9 @@ const slot = z.object({
   nodeId: z.string(),
   classType: z.string(),
   fieldName: z.string(),
-  mediaType: z.enum(['text', 'image', 'audio', 'other']),
-  currentValue: z.string().optional()
+  mediaType: z.enum(['text', 'image', 'audio', 'duration', 'other']),
+  currentValue: z.string().optional(),
+  unit: z.enum(['frames', 'seconds']).optional()
 })
 
 export function registerWorkflowChannels(svc: WorkflowService, getClient?: () => RunningHubClient): void {

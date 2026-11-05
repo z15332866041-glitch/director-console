@@ -25,7 +25,7 @@ interface Profile {
   name: string
   provider: string
   workflowId: string
-  slots: { nodeId: string; classType: string; fieldName: string; mediaType: string }[]
+  slots: { nodeId: string; classType: string; fieldName: string; mediaType: string; unit?: 'frames' | 'seconds' }[]
   summary: { text: number; image: number; audio: number }
 }
 
@@ -701,7 +701,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               <ul>
                 {p.slots.map((s) => (
                   <li key={`${s.nodeId}-${s.fieldName}`}>
-                    #{s.nodeId} {s.classType} · {s.fieldName} → {s.mediaType}
+                    #{s.nodeId} {s.classType} · {s.fieldName} → {s.mediaType}{s.unit ? `(${s.unit})` : ''}
                   </li>
                 ))}
               </ul>

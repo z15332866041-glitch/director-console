@@ -26,6 +26,8 @@ interface Gap {
 }
 
 const PAGE_SIZES = [12, 24, 48]
+/** 与生图适配器保持一致的单次参考图上限 */
+const MAX_GEN_REFERENCES = 9
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = []
@@ -61,7 +63,17 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [prompt, setPrompt] = useState('')
   const [genSegment, setGenSegment] = useState('1')
-  const [lastGen, setLastGen] = useState<{ path: string; references: number } | null>(null)
+  const [genKind, setGenKind] = useState<'generated' | 'character' | 'scene' | 'prop'>('generated')
+  const [genName, setGenName] = useState('')
+  const [genRefIds, setGenRefIds] = useState<string[]>([])
+  const [genBusy, setGenBusy] = useState(false)
+  const [genResult, setGenResult] = useState<{
+    assetId: string
+    path: string
+    references: number
+    referencesUsed: string[]
+  } | null>(null)
+  const [bindSegment, setBindSegment] = useState('1')
   const [manifest, setManifest] = useState<{ refs: { order: number; name: string; exists: boolean }[]; warnings: string[] } | null>(null)
   const [issues, setIssues] = useState<{ level: string; code: string; message: string }[] | null>(null)
 
@@ -202,24 +214,50 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  /** 参考图多选：取每个资产的第一张图（与段参考图口径一致），最多 9 张。 */
+  const genReferencePaths = (): string[] =>
+    genRefIds
+      .map((id) => assets.find((a) => a.id === id)?.images[0]?.path ?? '')
+      .filter(Boolean)
+      .slice(0, MAX_GEN_REFERENCES)
+
   const generate = async (): Promise<void> => {
     if (!projectPath) return
     if (!prompt.trim()) {
       toast.warn('先填生图提示词')
       return
     }
-    setBusy(true)
+    const refs = genReferencePaths()
+    if (refs.length < genRefIds.length) {
+      toast.warn(`有 ${genRefIds.length - refs.length} 个资产没有图片，已跳过`)
+    }
+    setGenBusy(true)
     const r = await window.dc.asset.generate({
       projectPath,
       prompt: prompt.trim(),
-      segmentNo: Number(genSegment) || undefined
+      segmentNo: Number(genSegment) || undefined,
+      references: refs,
+      kind: genKind,
+      name: genName.trim() || undefined
     })
-    setBusy(false)
+    setGenBusy(false)
     if (r.ok) {
-      setLastGen({ path: r.data.path, references: r.data.references })
-      toast.ok(`已生成：${r.data.path}（参考 ${r.data.references}）`)
+      setGenResult({
+        assetId: r.data.assetId,
+        path: r.data.path,
+        references: r.data.references,
+        referencesUsed: r.data.referencesUsed
+      })
+      toast.ok(`已生成：${r.data.path}（参考 ${r.data.references} 张）`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const toggleGenRef = (ids: string[]): void => {
+    if (ids.length > MAX_GEN_REFERENCES) {
+      toast.warn(`最多 ${MAX_GEN_REFERENCES} 张参考图，已保留前 ${MAX_GEN_REFERENCES} 个`)
+    }
+    setGenRefIds(ids.slice(0, MAX_GEN_REFERENCES))
   }
 
   if (!project) {
@@ -318,8 +356,104 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
         )}
       </section>
 
+      <section className="panel">
+        <h2>AI 生图</h2>
+        <p className="subtitle">
+          提示词 + 参考图 → 资产图。类型选「角色/场景/物品」并填同名资产时，生成的图会追加到该资产的人设图/参考图里。
+        </p>
+
+        <div className="row row-tight">
+          <Select
+            value={genKind}
+            onChange={(e) => setGenKind(e.target.value as typeof genKind)}
+            aria-label="生图类型"
+          >
+            <option value="generated">生成图</option>
+            <option value="character">角色</option>
+            <option value="scene">场景</option>
+            <option value="prop">物品</option>
+          </Select>
+          <Input
+            placeholder="资产名（空=按段号自动命名）"
+            value={genName}
+            onChange={(e) => setGenName(e.target.value)}
+            style={{ maxWidth: 240 }}
+          />
+          <Input value={genSegment} onChange={(e) => setGenSegment(e.target.value)} style={{ maxWidth: 90 }} aria-label="生图段号" placeholder="段号" />
+          <span className="inline-note">段号可选：填了会按该段 cast 补参考图</span>
+        </div>
+
+        <div className="row" style={{ alignItems: 'flex-start' }}>
+          <div className="gen-field">
+            <div className="section-title">
+              参考图（{genRefIds.length}/{MAX_GEN_REFERENCES}，取每个资产的第一张图）
+            </div>
+            <Select
+              multiple
+              value={genRefIds}
+              onChange={(e) => toggleGenRef(Array.from(e.target.selectedOptions).map((o) => o.value))}
+              style={{ minWidth: 240, minHeight: 96 }}
+              aria-label="参考图资产"
+            >
+              {assets.map((a) => (
+                <option key={a.id} value={a.id} disabled={a.images.length === 0 && !genRefIds.includes(a.id)}>
+                  {a.name}（{kindLabel(a.kind)}）{a.images.length ? ` · ${a.images.length} 图` : ' · 缺图'}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="gen-field">
+            <div className="section-title">提示词</div>
+            <Input
+              placeholder="生图提示词（可写 @图片1 等）"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="row row-tight">
+          <Button type="button" variant="primary" onClick={() => void generate()} disabled={genBusy}>
+            {genBusy ? '生成中…' : '生成'}
+          </Button>
+          <span className="inline-note">参考图最多 9 张；生图供应商沿用设置页的图片供应商。</span>
+        </div>
+
+        {genResult ? (
+          <div className="gen-result">
+            <div className="gen-result-thumb">
+              <img src={mediaUrl(genResult.path)} alt="生成结果" />
+            </div>
+            <div className="gen-result-body">
+              <div className="section-title">本次结果（参考 {genResult.references} 张）</div>
+              <div className="row row-tight">
+                <Input value={bindSegment} onChange={(e) => setBindSegment(e.target.value)} style={{ maxWidth: 90 }} aria-label="绑定段号" />
+                <Button
+                  type="button"
+                  onClick={() => void bindAsset(genResult.assetId, Number(bindSegment) || 1)}
+                  disabled={busy || !usage}
+                >
+                  绑定到该段
+                </Button>
+                <span className="inline-note" title={genResult.path}>
+                  {baseName(genResult.path)}
+                </span>
+              </div>
+              {genResult.referencesUsed.length ? (
+                <p className="inline-note" title={genResult.referencesUsed.join('\n')}>
+                  参考：{genResult.referencesUsed.map((p) => baseName(p)).join('、')}
+                </p>
+              ) : null}
+              <p className="inline-note">
+                {usage ? '绑定会追加到该段已有参考图之后（最多 9 张）。' : '引用统计读取中，稍后再绑定到段。'}
+              </p>
+            </div>
+          </div>
+        ) : null}
+      </section>
+
       <details className="panel details-panel">
-        <summary>参考清单 / 生成参考图 / 缺图段（{gaps.length}）</summary>
+        <summary>参考清单 / 缺图段（{gaps.length}）</summary>
         <h3 className="subtitle">按段批量绑定（保留旧操作）</h3>
         <div className="row">
           <Input value={segmentNo} onChange={(e) => setSegmentNo(e.target.value)} style={{ maxWidth: 90 }} aria-label="段号" />
@@ -343,14 +477,6 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
             查看参考清单
           </Button>
         </div>
-        <h3 className="subtitle">生成参考图</h3>
-        <div className="row">
-          <Input value={genSegment} onChange={(e) => setGenSegment(e.target.value)} style={{ maxWidth: 90 }} aria-label="生图段号" />
-          <Input placeholder="生图提示词（含 @图片1 等）" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-          <Button type="button" onClick={() => void generate()} disabled={busy}>
-            生成参考图
-          </Button>
-        </div>
         {manifest ? (
           <div className="panel-inner">
             <h3>第 {segmentNo} 段参考清单</h3>
@@ -368,11 +494,6 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
               </p>
             ))}
           </div>
-        ) : null}
-        {lastGen ? (
-          <p className="muted">
-            最近生成：{lastGen.path}（参考 {lastGen.references} 张）
-          </p>
         ) : null}
         {issues ? (
           <div className="panel-inner">

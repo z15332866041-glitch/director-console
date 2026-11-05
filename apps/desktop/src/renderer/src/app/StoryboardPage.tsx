@@ -11,6 +11,7 @@ import { firstExistingRef, useSegmentRefs } from '../ui/segmentRefs'
 import {
   bubbleFits,
   colorVar,
+  generationLabel,
   round4,
   rulerTicks,
   segmentSeconds,
@@ -386,6 +387,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
           <div className="vis-tl">
             {visibleSegments.map((seg) => {
               const total = segmentSeconds(seg)
+              const genLabel = generationLabel(Number(seg.timing?.contentSec), project.fps)
               const blocks = trackLayout(seg.shots, total)
               const ref = firstExistingRef(refsByNo[seg.no])
               return (
@@ -393,6 +395,11 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
                   <div className="vis-tl-head">
                     <strong>第 {seg.no} 段</strong>
                     <span className={`tag ${STATUS_TAG[statusTone(seg.status)] ?? 'tag'}`}>{statusLabel(seg.status)}</span>
+                    {genLabel ? (
+                      <span className="muted" title="生成时长 = 本段内容时长 + 前后各 0.5s 气口，封顶 15s；工作流没有时长槽时以工作流默认值为准">
+                        {genLabel}
+                      </span>
+                    ) : null}
                     <span className="muted">
                       {seg.shots.length} 镜 · v{seg.version}
                       {seg.timing?.contentSec ? ` · 内容窗 ${Number(seg.timing.contentSec).toFixed(2)}s` : ''}

@@ -53,6 +53,12 @@ const api = {
       invoke(IPC.character.upsert, input),
     setImportance: (input: { projectPath: string; name: string; importance: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.character.setImportance, input),
+    generateViews: (input: {
+      projectPath: string
+      name: string
+      variant: 'turnaround' | 'portrait'
+      references?: string[]
+    }): Promise<DcResult<unknown>> => invoke(IPC.character.generateViews, input),
     remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.character.remove, input)
   },
   agent: {
@@ -167,8 +173,15 @@ const api = {
     bind: (input: { projectPath: string; segmentNo: number; assetIds: string[] }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.bind, input),
     gap: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.asset.gap, input),
-    generate: (input: { projectPath: string; prompt: string; segmentNo?: number }): Promise<DcResult<unknown>> =>
-      invoke(IPC.asset.generate, input),
+    pick: (input: { multiple?: boolean }): Promise<DcResult<unknown>> => invoke(IPC.asset.pick, input),
+    generate: (input: {
+      projectPath: string
+      prompt: string
+      segmentNo?: number
+      references?: string[]
+      kind?: 'generated' | 'character' | 'scene' | 'prop'
+      name?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.asset.generate, input),
     manifest: (input: { projectPath: string; segmentNo: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.manifest, input),
     consistency: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
