@@ -106,7 +106,8 @@ body {
 .layout {
   display: grid;
   grid-template-columns: 200px 1fr;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
 }
 
 .sidebar {
@@ -145,6 +146,8 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .topbar,
@@ -177,6 +180,7 @@ body {
 
 .content {
   flex: 1;
+  min-height: 0;
   padding: 16px 18px 24px;
   max-width: 1200px;
   width: 100%;
@@ -1548,3 +1552,10 @@ textarea.prompt-editor:focus {
   font-size: 12px;
   color: var(--bad-fg);
 }
+
+
+/* 左侧导航固定，只让右侧内容滚动 */
+html, body, #root { height: 100%; }
+body { overflow: hidden; }
+.sidebar { overflow-y: auto; }
+.sidebar::-webkit-scrollbar { width: 6px; }

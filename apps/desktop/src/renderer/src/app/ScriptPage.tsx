@@ -20,6 +20,23 @@ interface SceneLike {
   text: string
 }
 
+const META_LINE = /^(标题|集数|时长|场景|人物|音效|时间|地点|道具|备注)[：:]/
+const DIALOGUE_LINE =
+  /^(?:[（(][^）)]{1,12}[）)]\s*)?[\u4e00-\u9fa5A-Za-z0-9_·]{1,12}(?:\s*[（(][^）)]{1,12}[）)])?\s*[：:]\s*\S/
+
+/** 按「名字：台词」数一遍，跳过场景/人物/音效等元信息行 */
+function countDialogueLines(structured: ScriptStructured): number {
+  let n = 0
+  for (const scene of structured.scenes) {
+    for (const line of scene.text.split(/\r?\n/)) {
+      const t = line.trim()
+      if (!t || META_LINE.test(t)) continue
+      if (DIALOGUE_LINE.test(t)) n += 1
+    }
+  }
+  return n
+}
+
 export function ScriptPage({ project }: { project: Project | null }): React.JSX.Element {
   const [data, setData] = useState<ScriptStructured | null>(null)
   const [encoding, setEncoding] = useState<string>('')
@@ -86,6 +103,23 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
       setEncoding(r.data.encoding)
       setFocus(null)
       toast.ok(`已导入：${r.data.structured.stats.scenes} 场 / ${r.data.structured.stats.chars} 字（${r.data.encoding}）`)
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const seedDemo = async (): Promise<void> => {
+    if (!project) return
+    setBusy(true)
+    const r = await window.dc.script.seedDemo({ projectPath: project.path })
+    setBusy(false)
+    if (r.ok) {
+      setData(r.data.structured)
+      setDraft(r.data.structured.extraction ?? null)
+      setEncoding(r.data.encoding)
+      setFocus(null)
+      await load()
+      toast.ok(
+        `已载入测试剧本：${r.data.structured.stats.scenes} 场 / ${countDialogueLines(r.data.structured)} 句台词`
+      )
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -177,6 +211,9 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
           <Button type="button" onClick={() => void importScript()} disabled={busy}>
             {busy ? '处理中…' : '导入剧本'}
           </Button>
+          <Button type="button" variant="ghost" onClick={() => void seedDemo()} disabled={busy}>
+            载入内置测试剧本
+          </Button>
           <Button type="button" onClick={() => void extract()} disabled={busy || !data}>
             结构化抽取
           </Button>
@@ -187,7 +224,15 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
       </div>
 
       {!data ? (
-        <EmptyState title="还没有剧本" hint="导入 txt / md / docx / pdf，系统会识别编码、切分场景并落库。" />
+        <EmptyState
+          title="还没有剧本"
+          hint="导入 txt / md / docx / pdf，系统会识别编码、切分场景并落库。"
+          action={
+            <Button type="button" onClick={() => void seedDemo()} disabled={busy}>
+              载入内置测试剧本
+            </Button>
+          }
+        />
       ) : (
         <>
           <div className="vis-stats">

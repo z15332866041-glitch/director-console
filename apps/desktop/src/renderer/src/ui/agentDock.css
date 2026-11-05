@@ -1,0 +1,465 @@
+/* ==========================================================================
+   导演台助手浮窗（全局 FAB + 右侧竖屏对话面板）
+   只使用 styles.css 里的主题 token：--accent / --panel / --line / --shadow
+   ========================================================================== */
+
+/* ---------- 圆形 FAB ---------- */
+.agent-dock-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 22px;
+  z-index: 46;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 21px;
+  line-height: 1;
+  color: #fff;
+  background: var(--accent);
+  box-shadow: var(--shadow-lift);
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.agent-dock-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lift), 0 0 0 6px var(--accent-weak);
+}
+
+.agent-dock-fab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.agent-dock-fab.is-open {
+  color: var(--accent);
+  background: var(--panel);
+  border-color: var(--line);
+  font-size: 15px;
+  box-shadow: var(--shadow);
+}
+
+/* 悬停 tooltip（title 之外再给一个可读标签） */
+.agent-dock-fab::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.agent-dock-fab:hover::after,
+.agent-dock-fab:focus-visible::after {
+  opacity: 1;
+}
+
+/* ---------- 面板 ---------- */
+.agent-dock-panel {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 45;
+  width: 392px;
+  max-width: calc(100vw - 32px);
+  height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lift);
+  overflow: hidden;
+  animation: agent-dock-in 0.18s ease-out;
+}
+
+@keyframes agent-dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.agent-dock-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.agent-dock-spark {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 16px;
+}
+
+.agent-dock-titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.agent-dock-titles strong {
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.agent-dock-project {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-dock-project.is-empty {
+  color: var(--muted);
+}
+
+.agent-dock-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.agent-dock-close:hover {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.agent-dock-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---------- 消息区 ---------- */
+.agent-dock-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.agent-dock-bubble {
+  max-width: 84%;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.agent-dock-bubble.assistant {
+  align-self: flex-start;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-bottom-left-radius: 4px;
+  color: var(--text);
+}
+
+.agent-dock-bubble.user {
+  align-self: flex-end;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-bottom-right-radius: 4px;
+  color: #fff;
+}
+
+.agent-dock-bubble.is-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.agent-dock-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.agent-dock-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: agent-dock-blink 1s infinite ease-in-out;
+}
+
+.agent-dock-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.agent-dock-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes agent-dock-blink {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+/* ---------- 空态 / 提示 ---------- */
+.agent-dock-empty {
+  margin: auto;
+  width: 100%;
+  padding: 20px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.agent-dock-empty-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.agent-dock-empty-hint {
+  margin: 0;
+  max-width: 260px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.agent-dock-examples {
+  width: 100%;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-dock-examples li {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+
+.agent-dock-note {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--wait-fg) 35%, transparent);
+  border-radius: var(--radius-xs);
+  background: var(--wait-bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ---------- 提议 / 计划卡片 ---------- */
+.agent-dock-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  font-size: 12.5px;
+}
+
+.agent-dock-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.agent-dock-card-head code {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.agent-dock-card-text {
+  margin: 0;
+  color: var(--text);
+  line-height: 1.6;
+}
+
+.agent-dock-args {
+  color: var(--muted);
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.agent-dock-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.6;
+}
+
+.agent-dock-steps code {
+  color: var(--accent);
+}
+
+.agent-dock-step-reason {
+  margin-left: 6px;
+  color: var(--muted);
+}
+
+.agent-dock-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agent-dock-results li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.55;
+}
+
+.agent-dock-result-mark {
+  flex: none;
+  font-weight: 700;
+}
+
+.agent-dock-results li.is-ok .agent-dock-result-mark {
+  color: var(--ok-fg);
+}
+
+.agent-dock-results li.is-fail .agent-dock-result-mark {
+  color: var(--bad-fg);
+}
+
+.agent-dock-result-text {
+  color: var(--text);
+  word-break: break-word;
+}
+
+.agent-dock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-dock-actions .btn {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+/* ---------- 输入区 ---------- */
+.agent-dock-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 14px 6px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.agent-dock-input {
+  flex: 1;
+  min-width: 0;
+  height: 60px;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+}
+
+.agent-dock-input::placeholder {
+  color: var(--muted);
+}
+
+.agent-dock-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+
+.agent-dock-send {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+}
+
+/* 底部留白正好给右下角 FAB：面板贴底 16px，FAB 48px 落在 22–70px 之间 */
+.agent-dock-foot {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  height: 56px;
+  padding: 0 80px 0 16px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-dock-panel,
+  .agent-dock-fab,
+  .agent-dock-dots i {
+    animation: none;
+    transition: none;
+  }
+}

@@ -1,3 +1,4 @@
+import { net } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
@@ -125,7 +126,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
 }
 
 async function defaultDownload(url: string): Promise<Buffer> {
-  const res = await fetch(url)
+  const res = await net.fetch(url)
   if (!res.ok) throw new Error(`下载失败（${res.status}）`)
   return Buffer.from(await res.arrayBuffer())
 }

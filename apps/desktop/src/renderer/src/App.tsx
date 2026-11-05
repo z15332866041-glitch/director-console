@@ -19,6 +19,7 @@ import { parseHash, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
 import Settings from './Settings'
 import { ConfirmHost, ToastHost } from './ui/feedback'
+import { AgentDock } from './ui/AgentDock'
 import { PlaceholderPage } from './app/pages'
 
 export default function App(): React.JSX.Element {
@@ -88,6 +89,7 @@ export default function App(): React.JSX.Element {
       <Layout route={route} version={version} hasProject={project !== null} onNavigate={navigate}>
         {body}
       </Layout>
+      <AgentDock project={project} onNavigate={navigate} />
       <ToastHost />
       <ConfirmHost />
     </>

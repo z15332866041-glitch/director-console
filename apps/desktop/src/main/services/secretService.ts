@@ -119,7 +119,7 @@ export function createSecretService(opts: {
       if (!key) return { ok: false, message: '尚未保存该供应商的 Key' }
       const probe = opts.probes?.[provider]
       if (!probe) {
-        return { ok: false, message: '连通性测试将在 025/028 接入供应商后启用（当前仅校验格式）' }
+        return { ok: false, message: '该供应商没有可用的在线连通性测试（本地导入型）' }
       }
       const started = Date.now()
       const r = await probe(key)

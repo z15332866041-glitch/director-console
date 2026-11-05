@@ -62,6 +62,6 @@ describe('secretService', () => {
     svc.set('openai', 'sk-abcdefgh')
     const r = await svc.test('openai')
     expect(r.ok).toBe(false)
-    expect(r.message).toContain('025/028')
+    expect(r.message).toContain('没有可用的在线连通性测试')
   })
 })

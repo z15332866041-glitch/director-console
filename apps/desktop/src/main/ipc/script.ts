@@ -1,4 +1,6 @@
-import { BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { z } from 'zod'
 import { IPC, ScriptExtractionSchema, appError } from '@dc/contracts'
 import { register } from './register'
@@ -7,6 +9,18 @@ import type { ReconcileService } from '../services/reconcileService'
 import type { AsrService } from '../services/asrService'
 
 const projectSchema = z.object({ projectPath: z.string().min(1) })
+
+const DEMO_TEMPLATE_NAME = '测试剧本-导演台.md'
+
+/** 内置测试剧本：打包后在 resources/templates，开发态回落到仓库根 templates */
+function findDemoTemplate(): string | null {
+  const candidates = [
+    join(process.resourcesPath, 'templates', DEMO_TEMPLATE_NAME),
+    join(app.getAppPath(), '..', '..', 'templates', DEMO_TEMPLATE_NAME),
+    join(app.getAppPath(), 'templates', DEMO_TEMPLATE_NAME)
+  ]
+  return candidates.find((c) => existsSync(c)) ?? null
+}
 
 export function registerScriptChannels(
   svc: ScriptService,
@@ -30,6 +44,14 @@ export function registerScriptChannels(
     z.object({ projectPath: z.string().min(1), sourcePath: z.string().min(1) }),
     ({ projectPath, sourcePath }) => svc.importScript({ projectPath, sourcePath })
   )
+  register(IPC.script.seedDemo, projectSchema, ({ projectPath }) => {
+    const template = findDemoTemplate()
+    if (!template) throw appError('validate', 'NOT_FOUND', '模板缺失：templates/测试剧本-导演台.md')
+    mkdirSync(join(projectPath, '剧本'), { recursive: true })
+    const target = join(projectPath, '剧本', DEMO_TEMPLATE_NAME)
+    writeFileSync(target, readFileSync(template))
+    return svc.importScript({ projectPath, sourcePath: target })
+  })
   register(IPC.script.get, projectSchema, ({ projectPath }) => svc.get({ projectPath }))
   register(
     IPC.script.reconcile,

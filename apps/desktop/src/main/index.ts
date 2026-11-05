@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { app, BrowserWindow, protocol, safeStorage } from 'electron'
+import { app, BrowserWindow, Menu, dialog, net, protocol, safeStorage, session, shell } from 'electron'
 import { appError } from '@dc/contracts'
 import { existsSync , readFileSync } from 'node:fs'
 import { join, isAbsolute, extname } from 'node:path'
@@ -73,6 +73,85 @@ process.on('unhandledRejection', (reason) => {
   log('error', 'unhandledRejection', { reason: String(reason) })
 })
 
+
+
+function applyProxy(proxy?: string): void {
+  const rules = (proxy ?? '').trim()
+  try {
+    if (rules) void session.defaultSession.setProxy({ proxyRules: rules })
+    else void session.defaultSession.setProxy({ mode: 'system' })
+  } catch {
+    // 代理设置失败不阻塞启动
+  }
+}
+
+function installChineseMenu(): void {
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: '文件',
+      submenu: [
+        { label: '关闭窗口', role: 'close' },
+        { type: 'separator' },
+        { label: '退出导演台', role: 'quit' }
+      ]
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { label: '撤销', role: 'undo' },
+        { label: '重做', role: 'redo' },
+        { type: 'separator' },
+        { label: '剪切', role: 'cut' },
+        { label: '复制', role: 'copy' },
+        { label: '粘贴', role: 'paste' },
+        { label: '全选', role: 'selectAll' }
+      ]
+    },
+    {
+      label: '视图',
+      submenu: [
+        { label: '重新加载', role: 'reload' },
+        { label: '强制重新加载', role: 'forceReload' },
+        { type: 'separator' },
+        { label: '实际大小', role: 'resetZoom' },
+        { label: '放大', role: 'zoomIn' },
+        { label: '缩小', role: 'zoomOut' },
+        { type: 'separator' },
+        { label: '全屏', role: 'togglefullscreen' },
+        { label: '开发者工具', role: 'toggleDevTools' }
+      ]
+    },
+    {
+      label: '窗口',
+      submenu: [{ label: '最小化', role: 'minimize' }, { label: '关闭', role: 'close' }]
+    },
+    {
+      label: '帮助',
+      submenu: [
+        {
+          label: '关于导演台',
+          click: () => {
+            void dialog.showMessageBox({
+              type: 'info',
+              title: '关于导演台',
+              message: `导演台 ${app.getVersion()}`,
+              detail: 'AI 短剧本地生产操作系统\n本地运行，密钥只保存在本机。',
+              buttons: ['好']
+            })
+          }
+        },
+        {
+          label: '打开数据目录',
+          click: () => {
+            void shell.openPath(app.getPath('userData'))
+          }
+        }
+      ]
+    }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1440,
@@ -117,6 +196,7 @@ if (!gotLock) {
 
   void app.whenReady().then(() => {
     initLogger()
+    installChineseMenu()
     log('info', 'app ready', { version: app.getVersion(), isDev })
     registerAppChannels(() => app.getVersion(), () => isDev)
     const projectService = createProjectService({
@@ -136,7 +216,7 @@ if (!gotLock) {
         agnes: async (key) => {
           const started = Date.now()
           try {
-            const res = await fetch('https://apihub.agnes-ai.com/v1/models', {
+            const res = await net.fetch('https://apihub.agnes-ai.com/v1/models', {
               headers: { authorization: `Bearer ${key}` }
             })
             return {
@@ -147,7 +227,51 @@ if (!gotLock) {
           } catch (e) {
             return { ok: false, message: `Agnes 网络错误：${e instanceof Error ? e.message : String(e)}` }
           }
-        }
+        },
+        openai: async (key) => {
+          const started = Date.now()
+          const cfg = llmConfigService.get()
+          try {
+            const res = await net.fetch(`${cfg.baseUrl.replace(/\/$/, '')}/models`, {
+              headers: {
+                authorization: `Bearer ${key}`,
+                ...(cfg.headers ?? {}),
+                ...(cfg.baseUrl.includes('opencode.ai') ? { 'x-opencode-session': randomUUID() } : {})
+              }
+            })
+            return {
+              ok: res.ok,
+              message: res.ok ? `LLM 鉴权通过（${cfg.model}）` : `LLM 鉴权失败（${res.status}）`,
+              latencyMs: Date.now() - started
+            }
+          } catch (e) {
+            return { ok: false, message: `LLM 网络错误：${e instanceof Error ? e.message : String(e)}` }
+          }
+        },
+        runninghub: async (key) => {
+          const started = Date.now()
+          try {
+            const res = await net.fetch('https://www.runninghub.cn/task/openapi/status', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ apiKey: key, taskId: '0' })
+            })
+            return {
+              ok: res.status === 200 || res.status === 401 ? res.status === 200 : false,
+              message:
+                res.status === 200
+                  ? 'RunningHub 鉴权通过'
+                  : res.status === 401 || res.status === 403
+                    ? 'RunningHub Key 无效'
+                    : `RunningHub 返回 ${res.status}`,
+              latencyMs: Date.now() - started
+            }
+          } catch (e) {
+            return { ok: false, message: `RunningHub 网络错误：${e instanceof Error ? e.message : String(e)}` }
+          }
+        },
+        jimeng: async () => ({ ok: false, message: '即梦暂未接入在线 API：视频在本机导入，无需 Key' }),
+        seedance: async () => ({ ok: false, message: 'Seedance 暂未接入在线 API：视频在本机导入，无需 Key' })
       }
     })
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
@@ -213,7 +337,10 @@ if (!gotLock) {
       }
     })
     llmConfigHolder.get = () => llmConfigService.get()
-    registerSettingsChannels(secretService, llmConfigService)
+    registerSettingsChannels(secretService, llmConfigService, (cfg) => {
+      applyProxy(cfg.proxy)
+    })
+    applyProxy(llmConfigService.get().proxy)
 
     const llmSessionId = randomUUID()
     const getLlm = (): ReturnType<typeof createOpenAiLlm> => {
@@ -226,6 +353,7 @@ if (!gotLock) {
         baseUrl: cfg.baseUrl,
         model: cfg.model,
         apiKey: key,
+        fetchImpl: net.fetch as unknown as typeof fetch,
         headers: cfg.headers,
         sessionId: llmSessionId,
         onUsage: (u) => {
@@ -272,7 +400,8 @@ if (!gotLock) {
       return createOpenAiImage({
         baseUrl: process.env['DC_IMAGE_BASE_URL'] ?? 'https://apihub.agnes-ai.com/v1',
         apiKey: key,
-        model: process.env['DC_IMAGE_MODEL'] ?? 'agnes-image-2.1-flash'
+        model: process.env['DC_IMAGE_MODEL'] ?? 'agnes-image-2.1-flash',
+        fetchImpl: net.fetch as unknown as typeof fetch
       })
     }
     registerWorkflowChannels(createWorkflowService({ getDb: (p) => projectService.getDb(p) }), () => getRunningHub())
@@ -281,7 +410,8 @@ if (!gotLock) {
       if (!key) throw appError('auth', 'AUTH', '未配置 RunningHub Key：请到设置页填写')
       return createRunningHubClient({
         ...(process.env['DC_RUNNINGHUB_BASE'] ? { baseUrl: process.env['DC_RUNNINGHUB_BASE'] } : {}),
-        apiKey: key
+        apiKey: key,
+        fetchImpl: net.fetch as unknown as typeof fetch
       })
     }
     registerAppFileChannels()
@@ -327,7 +457,7 @@ if (!gotLock) {
           const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
           parts.push({ type: 'image_url', image_url: { url: `data:${mime};base64,${readFileSync(abs).toString('base64')}` } })
         }
-        const resp = await fetch(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+        const resp = await net.fetch(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
           method: 'POST',
           headers: {
             'content-type': 'application/json',

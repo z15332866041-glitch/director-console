@@ -206,6 +206,7 @@ const api = {
     import: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.import, input),
     importPath: (input: { projectPath: string; sourcePath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.script.importPath, input),
+    seedDemo: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.seedDemo, input),
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.get, input),
     extract: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.extract, input),
     reconcile: (input: { projectPath: string; transcript: string }): Promise<DcResult<unknown>> =>

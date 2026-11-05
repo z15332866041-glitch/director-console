@@ -348,6 +348,7 @@ export interface DcApi {
   }
   script: {
     importPath(input: { projectPath: string; sourcePath: string }): Promise<DcResultOrError<{ chars: number }>>
+    seedDemo(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>
     import(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>
     get(input: { projectPath: string }): Promise<DcResultOrError<unknown>>
     extract(input: { projectPath: string }): Promise<DcResultOrError<ScriptExtraction>>
@@ -381,7 +382,7 @@ export interface DcApi {
         }[]
       >
     >
-    setLlm(input: { provider?: ProviderId; baseUrl?: string; model?: string; headers?: Record<string, string> }): Promise<
+    setLlm(input: { provider?: ProviderId; baseUrl?: string; model?: string; headers?: Record<string, string>; proxy?: string }): Promise<
       DcResultOrError<{ provider: ProviderId; baseUrl: string; model: string; headers: Record<string, string> }>
     >
   }
