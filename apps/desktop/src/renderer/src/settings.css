@@ -248,6 +248,7 @@
 
 /* 开关：checkbox 负责语义与键盘操作，视觉由 track/thumb 呈现。 */
 .settings-switch {
+  position: relative; /* 让下面 1px 的 checkbox 以开关自身为包含块 */
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -258,10 +259,17 @@
   user-select: none;
 }
 
+/* checkbox 视觉隐藏但保留可聚焦。必须显式定位在开关内部：
+   否则绝对定位元素会以初始包含块为参照，跑到页面底部，撑出 document 的可滚动溢出，
+   点击开关时浏览器的 focus 滚动就会把整个页面顶上去（底部露灰）。 */
 .settings-switch input {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
+  margin: 0;
+  padding: 0;
   opacity: 0;
 }
 

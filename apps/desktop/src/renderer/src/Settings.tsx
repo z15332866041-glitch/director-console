@@ -92,7 +92,8 @@ export default function Settings({ project }: { project: Project | null }): Reac
   const [llmBaseUrl, setLlmBaseUrl] = useState('')
   const [llmModel, setLlmModel] = useState('')
   const [llmHeaders, setLlmHeaders] = useState('{}')
-  const [showHeaders, setShowHeaders] = useState(false)
+  // 请求头控件默认完全隐藏：只有「预设自带 headers」或「已保存配置里的 headers 非空」才渲染。
+  const [savedHeaders, setSavedHeaders] = useState<Record<string, string>>({})
   const [textKey, setTextKey] = useState('')
   const [showTextKey, setShowTextKey] = useState(false)
   const [llmStatus, setLlmStatus] = useState<InlineStatus | null>(null)
@@ -149,7 +150,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
         setLlmBaseUrl(config.baseUrl)
         setLlmModel(config.model)
         setLlmHeaders(JSON.stringify(config.headers ?? {}, null, 2))
-        setShowHeaders(Object.keys(config.headers ?? {}).length > 0)
+        setSavedHeaders(config.headers ?? {})
         setProxy((config as { proxy?: string }).proxy ?? '')
         const matched = loadedPresets.find(
           (p) => p.provider === config.provider && p.baseUrl.length > 0 && p.baseUrl === config.baseUrl
@@ -171,6 +172,10 @@ export default function Settings({ project }: { project: Project | null }): Reac
   }
 
   const activePreset = presets.find((p) => p.id === presetId)
+  // 请求头区块只在这两种情况下出现：选中预设自带 headers，或已保存配置里 headers 非空。
+  // 没有手动展开入口，其余情况下这一行完全不渲染（不占位、不留链接）。
+  const showHeaders =
+    Object.keys(activePreset?.headers ?? {}).length > 0 || Object.keys(savedHeaders).length > 0
 
   const savedTail = (provider: ProviderId): string | null =>
     keys.find((entry) => entry.provider === provider)?.tail4 ?? null
@@ -189,7 +194,6 @@ export default function Settings({ project }: { project: Project | null }): Reac
     if (preset.baseUrl) setLlmBaseUrl(preset.baseUrl)
     if (preset.models[0]) setLlmModel(preset.models[0])
     setLlmHeaders(JSON.stringify(preset.headers ?? {}, null, 2))
-    setShowHeaders(Object.keys(preset.headers ?? {}).length > 0)
   }
 
   const parseHeaders = (): Record<string, string> | null => {
@@ -247,6 +251,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
     })
     setLlmSaving(false)
     if (result.ok) {
+      setSavedHeaders(headers)
       setLlmStatus({ ok: true, text: '已保存' })
     } else {
       setLlmStatus(errorText(result.error.code, result.error.message))
@@ -539,21 +544,9 @@ export default function Settings({ project }: { project: Project | null }): Reac
                   spellCheck={false}
                   placeholder={'{\n  "x-api-key": "..."\n}'}
                 />
-                <button type="button" className="settings-link" onClick={() => setShowHeaders(false)}>
-                  收起
-                </button>
               </div>
             </div>
-          ) : (
-            <div className="settings-row">
-              <span />
-              <div className="settings-control">
-                <button type="button" className="settings-link" onClick={() => setShowHeaders(true)}>
-                  自定义请求头（仅少数网关需要）
-                </button>
-              </div>
-            </div>
-          )}
+          ) : null}
         </div>
 
         <footer className="settings-actions">

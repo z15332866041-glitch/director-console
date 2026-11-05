@@ -1554,8 +1554,12 @@ textarea.prompt-editor:focus {
 }
 
 
-/* 左侧导航固定，只让右侧内容滚动 */
+/* 应用外壳固定：左侧导航不动，只让右侧 .content 独立滚动。
+   1) #root 固定到视口，文档本身不再是可滚动区域 —— 任何 focus / scrollIntoView
+      都改不动 document.scrollingElement.scrollTop，不会把整页（含导航）顶上去；
+   2) body 兜底 overflow: hidden，避免出现第二条滚动条。 */
 html, body, #root { height: 100%; }
-body { overflow: hidden; }
+html, body { overflow: hidden; }
+#root { position: fixed; inset: 0; }
 .sidebar { overflow-y: auto; }
 .sidebar::-webkit-scrollbar { width: 6px; }
