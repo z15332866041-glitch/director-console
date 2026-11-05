@@ -92,6 +92,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
   const [llmBaseUrl, setLlmBaseUrl] = useState('')
   const [llmModel, setLlmModel] = useState('')
   const [llmHeaders, setLlmHeaders] = useState('{}')
+  const [showHeaders, setShowHeaders] = useState(false)
   const [textKey, setTextKey] = useState('')
   const [showTextKey, setShowTextKey] = useState(false)
   const [llmStatus, setLlmStatus] = useState<InlineStatus | null>(null)
@@ -148,6 +149,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
         setLlmBaseUrl(config.baseUrl)
         setLlmModel(config.model)
         setLlmHeaders(JSON.stringify(config.headers ?? {}, null, 2))
+        setShowHeaders(Object.keys(config.headers ?? {}).length > 0)
         setProxy((config as { proxy?: string }).proxy ?? '')
         const matched = loadedPresets.find(
           (p) => p.provider === config.provider && p.baseUrl.length > 0 && p.baseUrl === config.baseUrl
@@ -187,6 +189,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
     if (preset.baseUrl) setLlmBaseUrl(preset.baseUrl)
     if (preset.models[0]) setLlmModel(preset.models[0])
     setLlmHeaders(JSON.stringify(preset.headers ?? {}, null, 2))
+    setShowHeaders(Object.keys(preset.headers ?? {}).length > 0)
   }
 
   const parseHeaders = (): Record<string, string> | null => {
@@ -518,26 +521,39 @@ export default function Settings({ project }: { project: Project | null }): Reac
             </div>
           </div>
 
-          <div className="settings-row">
-            <label className="settings-label" htmlFor="llm-headers">
-              额外请求头
-            </label>
-            <div className="settings-control">
-              <textarea
-                id="llm-headers"
-                className="settings-json"
-                rows={2}
-                value={llmHeaders}
-                onChange={(e) => {
-                  setLlmHeaders(e.target.value)
-                  setLlmStatus(null)
-                }}
-                spellCheck={false}
-                placeholder={'{\n  "x-api-key": "..."\n}'}
-              />
-              <p className="settings-hint">JSON，可留空</p>
+          {showHeaders ? (
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="llm-headers">
+                请求头
+              </label>
+              <div className="settings-control">
+                <textarea
+                  id="llm-headers"
+                  className="settings-json"
+                  rows={2}
+                  value={llmHeaders}
+                  onChange={(e) => {
+                    setLlmHeaders(e.target.value)
+                    setLlmStatus(null)
+                  }}
+                  spellCheck={false}
+                  placeholder={'{\n  "x-api-key": "..."\n}'}
+                />
+                <button type="button" className="settings-link" onClick={() => setShowHeaders(false)}>
+                  收起
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="settings-row">
+              <span />
+              <div className="settings-control">
+                <button type="button" className="settings-link" onClick={() => setShowHeaders(true)}>
+                  自定义请求头（仅少数网关需要）
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <footer className="settings-actions">
@@ -692,6 +708,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
                     setProxyStatus(null)
                   }}
                   placeholder="http://127.0.0.1:7897（留空跟随系统）"
+                  style={{ minWidth: 340 }}
                 />
                 <Button type="button" variant="ghost" onClick={() => void saveProxy()} disabled={proxySaving}>
                   {proxySaving ? '保存中…' : '保存'}
@@ -742,6 +759,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
                 </span>
                 <span>{vlmEnabled ? '已开启' : '已关闭'}</span>
               </label>
+              <span style={{ color: 'var(--muted)', fontSize: 12 }}>对比成片与人设图，查换脸、服装冲突</span>
             </div>
           </div>
 
