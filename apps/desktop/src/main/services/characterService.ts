@@ -10,6 +10,8 @@ export interface CharacterRow {
   name: string
   aliases: string[]
   importance: CharacterImportance
+  /** 外形提示词（剧本抽取生成 / 手动编辑）：生成角色设定图时优先使用 */
+  appearance: string | null
   notes: string | null
   stats: { segments: number; shots: number; lines: number }
   samples: { id: string; path: string; durationSec: number; isLead: boolean; priority: number }[]
@@ -17,7 +19,14 @@ export interface CharacterRow {
 
 export interface CharacterService {
   list(input: { projectPath: string }): CharacterRow[]
-  upsert(input: { projectPath: string; name: string; importance?: CharacterImportance; aliases?: string[]; notes?: string }): CharacterRow
+  upsert(input: {
+    projectPath: string
+    name: string
+    importance?: CharacterImportance
+    aliases?: string[]
+    appearance?: string
+    notes?: string
+  }): CharacterRow
   setImportance(input: { projectPath: string; name: string; importance: CharacterImportance }): CharacterRow
   remove(input: { projectPath: string; id: string }): void
 }
@@ -81,8 +90,10 @@ export function createCharacterService(deps: { getDb: (path: string) => Database
 
   function rowOf(projectPath: string, db: DatabaseSync, name: string): CharacterRow {
     const c = db
-      .prepare('SELECT id, name, aliases, importance, notes FROM character WHERE name = ?')
-      .get(name) as { id: string; name: string; aliases: string | null; importance: string; notes: string | null } | undefined
+      .prepare('SELECT id, name, aliases, importance, appearance, notes FROM character WHERE name = ?')
+      .get(name) as
+      | { id: string; name: string; aliases: string | null; importance: string; appearance: string | null; notes: string | null }
+      | undefined
     if (!c) throw appError('validate', 'NOT_FOUND', `找不到角色：${name}`)
     const shots = db
       .prepare('SELECT COUNT(*) AS c, COUNT(DISTINCT segment_id) AS segs FROM shot WHERE speaker = ?')
@@ -98,6 +109,7 @@ export function createCharacterService(deps: { getDb: (path: string) => Database
       name: c.name,
       aliases: parseAliases(c.aliases),
       importance: (c.importance as CharacterImportance) ?? 'support',
+      appearance: c.appearance,
       notes: c.notes,
       stats: { segments: Number(shots.segs), shots: Number(shots.c), lines: Number(lines.c) },
       samples: samples
@@ -120,25 +132,31 @@ export function createCharacterService(deps: { getDb: (path: string) => Database
       return rows.map((r) => rowOf(projectPath, db, r.name))
     },
 
-    upsert({ projectPath, name, importance, aliases, notes }) {
+    upsert({ projectPath, name, importance, aliases, appearance, notes }) {
       const db = dbOf(deps.getDb(projectPath))
       const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!project) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const exists = db.prepare('SELECT id FROM character WHERE name = ?').get(name) as { id: string } | undefined
       if (exists) {
-        db.prepare('UPDATE character SET importance = COALESCE(?, importance), aliases = COALESCE(?, aliases), notes = COALESCE(?, notes) WHERE id = ?').run(
+        db.prepare(
+          'UPDATE character SET importance = COALESCE(?, importance), aliases = COALESCE(?, aliases), appearance = COALESCE(?, appearance), notes = COALESCE(?, notes) WHERE id = ?'
+        ).run(
           importance ?? null,
           aliases ? JSON.stringify(aliases) : null,
+          appearance ?? null,
           notes ?? null,
           exists.id
         )
       } else {
-        db.prepare('INSERT INTO character (id, project_id, name, aliases, importance, notes) VALUES (?, ?, ?, ?, ?, ?)').run(
+        db.prepare(
+          'INSERT INTO character (id, project_id, name, aliases, importance, appearance, notes) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).run(
           randomUUID(),
           project.id,
           name,
           JSON.stringify(aliases ?? []),
           importance ?? 'support',
+          appearance ?? null,
           notes ?? null
         )
       }
@@ -161,4 +179,40 @@ export function createCharacterService(deps: { getDb: (path: string) => Database
       commitAll(projectPath, `[④角色] 删除: ${id}`)
     }
   }
+}
+
+export interface ExtractedCharacterInput {
+  name: string
+  aliases?: string[]
+  appearance?: string
+}
+
+/**
+ * 把剧本抽取里的角色写回角色表：已有角色只补别名 / 外形（不动用户选的重要度），
+ * 没有的角色按配角插入。返回写入条数，供 saveExtraction 汇报。
+ */
+export function applyExtractedCharacters(db: DatabaseSync, characters: ExtractedCharacterInput[]): number {
+  const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
+  if (!project) return 0
+  let written = 0
+  for (const c of characters) {
+    const name = String(c.name ?? '').trim()
+    if (!name) continue
+    const aliases = Array.isArray(c.aliases)
+      ? c.aliases.map((a) => String(a).trim()).filter(Boolean)
+      : []
+    const appearance = typeof c.appearance === 'string' ? c.appearance.trim() : ''
+    const existing = db.prepare('SELECT id FROM character WHERE name = ?').get(name) as { id: string } | undefined
+    if (existing) {
+      db.prepare(
+        'UPDATE character SET aliases = COALESCE(?, aliases), appearance = COALESCE(?, appearance) WHERE id = ?'
+      ).run(aliases.length ? JSON.stringify(aliases) : null, appearance || null, existing.id)
+    } else {
+      db.prepare(
+        'INSERT INTO character (id, project_id, name, aliases, importance, appearance) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(randomUUID(), project.id, name, JSON.stringify(aliases), 'support', appearance || null)
+    }
+    written++
+  }
+  return written
 }

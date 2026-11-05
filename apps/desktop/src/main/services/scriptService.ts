@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError, ScriptExtractionSchema, ScriptStructuredSchema } from '@dc/contracts'
 import type { LlmRequest, Result, ScriptDoc, ScriptExtraction, ScriptStructured } from '@dc/contracts'
 import { commitAll } from './workspaceService'
+import { applyExtractedCharacters } from './characterService'
 import { parseScript, parseText } from './scriptParser'
 import { buildExtractionRequest, parseDialogueFallback, parseExtraction } from './scriptStructure'
 import { extOf, extractDocxText, extractPdfText } from './scriptExtract'
@@ -99,9 +100,11 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       const merged: ScriptStructured = { ...structured, extraction }
       db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), row.id)
       writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')
+      // 抽取即把外形提示词写进角色表，角色库能直接看到并继续手改
+      const appearanceWritten = applyExtractedCharacters(db, extraction.characters)
       commitAll(
         projectPath,
-        `[②剧本] 结构化: ${extraction.docType}，角色 ${extraction.characters.length} / 场景 ${extraction.scenes.length} / 台词 ${extraction.dialogue.length}`
+        `[②剧本] 结构化: ${extraction.docType}，角色 ${extraction.characters.length} / 场景 ${extraction.scenes.length} / 台词 ${extraction.dialogue.length}（外形 ${appearanceWritten}）`
       )
       return extraction
     },
@@ -118,9 +121,11 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       const merged: ScriptStructured = { ...structured, extraction: parsed }
       db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), row.id)
       writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')
+      // 角色表同步：已有角色只补别名/外形，不覆盖用户选的重要度
+      const appearanceWritten = applyExtractedCharacters(db, parsed.characters)
       commitAll(
         projectPath,
-        `[②剧本] 编辑: 角色 ${parsed.characters.length} / 场景 ${parsed.scenes.length} / 台词 ${parsed.dialogue.length}`
+        `[②剧本] 编辑: 角色 ${parsed.characters.length} / 场景 ${parsed.scenes.length} / 台词 ${parsed.dialogue.length}（外形 ${appearanceWritten}）`
       )
       return parsed
     },

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { createScriptService } from './scriptService'
+import { createCharacterService } from './characterService'
 import { appError } from '@dc/contracts'
 
 function setup() {
@@ -82,6 +83,59 @@ describe('scriptService', () => {
       structured: { extraction?: { characters: { name: string }[] } }
     }
     expect(got.structured.extraction?.characters[0]?.name).toBe('小明改')
+    svc.close({ path: project.path })
+  })
+
+  it('persists extracted appearance into the character table without touching importance', async () => {
+    const { root, svc, project } = setup()
+    const src = join(root, 'a.txt')
+    writeFileSync(src, '第1场 客厅\n小明：走。', 'utf-8')
+    const script = createScriptService({ getDb: (p) => svc.getDb(p) })
+    const characters = createCharacterService({ getDb: (p) => svc.getDb(p) })
+    await script.importScript({ projectPath: project.path, sourcePath: src })
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({
+          docType: 'prose',
+          characters: [
+            { name: '小明', aliases: ['明明'], appearance: '30 岁男性，方脸，短寸头，深灰夹克' },
+            { name: '保安', aliases: [], appearance: '50 岁男性，圆脸，秃顶，蓝色制服' }
+          ],
+          scenes: [{ name: '客厅' }],
+          dialogue: [],
+          suggestions: []
+        })
+      })
+    }
+    await script.extract({ projectPath: project.path, llm })
+    // 抽取即写入角色表
+    const afterExtract = characters.list({ projectPath: project.path })
+    expect(afterExtract.find((c) => c.name === '小明')?.appearance).toBe('30 岁男性，方脸，短寸头，深灰夹克')
+    expect(afterExtract.find((c) => c.name === '保安')?.appearance).toBe('50 岁男性，圆脸，秃顶，蓝色制服')
+
+    // 用户把保安标成 NPC 后，再保存抽取结果只更新外形，不覆盖重要度
+    characters.setImportance({ projectPath: project.path, name: '保安', importance: 'npc' })
+    script.saveExtraction({
+      projectPath: project.path,
+      extraction: {
+        docType: 'prose',
+        characters: [
+          { name: '小明', aliases: ['明明'], appearance: '31 岁男性，方脸，短寸头，黑色风衣' },
+          { name: '保安', aliases: [], appearance: '52 岁男性，圆脸，秃顶，洗旧的蓝色制服' },
+          { name: '新角色', aliases: [], appearance: '18 岁女性，鹅蛋脸，马尾，白 T 恤' }
+        ],
+        scenes: [{ name: '客厅' }],
+        dialogue: [],
+        suggestions: []
+      }
+    })
+    const afterSave = characters.list({ projectPath: project.path })
+    const security = afterSave.find((c) => c.name === '保安')
+    expect(security?.importance).toBe('npc')
+    expect(security?.appearance).toBe('52 岁男性，圆脸，秃顶，洗旧的蓝色制服')
+    expect(afterSave.find((c) => c.name === '小明')?.appearance).toBe('31 岁男性，方脸，短寸头，黑色风衣')
+    expect(afterSave.find((c) => c.name === '新角色')?.appearance).toBe('18 岁女性，鹅蛋脸，马尾，白 T 恤')
     svc.close({ path: project.path })
   })
 

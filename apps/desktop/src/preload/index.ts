@@ -49,14 +49,20 @@ const api = {
   },
   character: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.character.list, input),
-    upsert: (input: { projectPath: string; name: string; importance?: string; aliases?: string[]; notes?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.character.upsert, input),
+    upsert: (input: {
+      projectPath: string
+      name: string
+      importance?: string
+      aliases?: string[]
+      appearance?: string
+      notes?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.character.upsert, input),
     setImportance: (input: { projectPath: string; name: string; importance: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.character.setImportance, input),
     generateViews: (input: {
       projectPath: string
       name: string
-      variant: 'turnaround' | 'portrait'
+      variant: 'sheet'
       references?: string[]
     }): Promise<DcResult<unknown>> => invoke(IPC.character.generateViews, input),
     remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.character.remove, input)

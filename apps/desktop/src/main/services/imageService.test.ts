@@ -180,6 +180,27 @@ describe('imageService', () => {
     projects.close({ path: project.path })
   })
 
+  it('passes the requested size and ratio through to the provider', async () => {
+    const { projects, project, images } = await setup()
+    let seen: { size?: string; ratio?: string } = {}
+    const provider = {
+      id: 'fake',
+      generate: async (req: { prompt: string; references?: string[]; size?: string; ratio?: string }) => {
+        seen = { size: req.size, ratio: req.ratio }
+        return { ok: true as const, data: { bytes: Buffer.from([3, 3, 3]), mime: 'image/png' } }
+      }
+    }
+    await images.generate({
+      projectPath: project.path,
+      prompt: '竖版角色设定图',
+      size: '1024x1536',
+      ratio: '2:3',
+      provider
+    })
+    expect(seen).toEqual({ size: '1024x1536', ratio: '2:3' })
+    projects.close({ path: project.path })
+  })
+
   it('rejects explicit references that do not exist', async () => {
     const { projects, project, images } = await setup()
     const provider = {

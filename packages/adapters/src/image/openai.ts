@@ -7,6 +7,8 @@ export interface ImageRequest {
   prompt: string
   references?: string[]
   size?: string
+  /** 宽高比回退参数（如 2:3）：显式 size 被供应商拒绝时改用 */
+  ratio?: string
 }
 
 export interface ImageProvider {
@@ -26,43 +28,77 @@ export interface OpenAiImageOptions {
   fetchImpl?: typeof fetch
 }
 
+interface BuiltRequest {
+  url: string
+  body: BodyInit
+  headers: Record<string, string>
+}
+
 export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
   const fetchImpl = opts.fetchImpl ?? fetch
-  const extraHeaders = opts.headers ?? {}
+
+  /**
+   * 拼请求体。size 与 ratio 至少给一个：
+   * - 默认按精确尺寸发（size）；
+   * - 供应商不认这个尺寸时，回退成「档位/默认尺寸 + 宽高比」再发一次。
+   */
+  function buildRequest(refs: string[], prompt: string, size: string | undefined, ratio: string | undefined): BuiltRequest {
+    const base = opts.baseUrl.replace(/\/$/, '')
+    const headers: Record<string, string> = { authorization: `Bearer ${opts.apiKey}`, ...(opts.headers ?? {}) }
+    if (refs.length > 0) {
+      const form = new FormData()
+      form.append('model', opts.model)
+      form.append('prompt', prompt)
+      form.append('n', '1')
+      if (size) form.append('size', size)
+      if (ratio) form.append('ratio', ratio)
+      form.append('response_format', 'b64_json')
+      for (const ref of refs.slice(0, 9)) {
+        form.append('image[]', new Blob([readFileSync(ref)], { type: 'image/png' }), basename(ref))
+      }
+      return { url: `${base}/images/edits`, body: form, headers }
+    }
+    headers['content-type'] = 'application/json'
+    return {
+      url: `${base}/images/generations`,
+      body: JSON.stringify({
+        model: opts.model,
+        prompt,
+        n: 1,
+        ...(size ? { size } : {}),
+        ...(ratio ? { ratio } : {}),
+        response_format: 'b64_json'
+      }),
+      headers
+    }
+  }
+
   return {
     id: opts.id ?? 'openai-images',
     async generate(req) {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 120_000)
       try {
-        const base = opts.baseUrl.replace(/\/$/, '')
         const refs = req.references ?? []
-        let url = `${base}/images/generations`
-        let body: BodyInit
-        const headers: Record<string, string> = { authorization: `Bearer ${opts.apiKey}`, ...extraHeaders }
-        if (refs.length > 0) {
-          url = `${base}/images/edits`
-          const form = new FormData()
-          form.append('model', opts.model)
-          form.append('prompt', req.prompt)
-          form.append('n', '1')
-          form.append('size', req.size ?? opts.size ?? '1024x1024')
-          form.append('response_format', 'b64_json')
-          for (const ref of refs.slice(0, 9)) {
-            form.append('image[]', new Blob([readFileSync(ref)], { type: 'image/png' }), basename(ref))
-          }
-          body = form
-        } else {
-          headers['content-type'] = 'application/json'
-          body = JSON.stringify({
-            model: opts.model,
-            prompt: req.prompt,
-            n: 1,
-            size: req.size ?? opts.size ?? '1024x1024',
-            response_format: 'b64_json'
+        const explicitSize = Boolean(req.size)
+        let request = buildRequest(refs, req.prompt, req.size ?? opts.size ?? '1024x1024', undefined)
+        let res = await fetchImpl(request.url, {
+          method: 'POST',
+          headers: request.headers,
+          body: request.body,
+          signal: controller.signal
+        })
+        // 供应商不支持这个精确尺寸（400）时回退到 2:3 比例参数，只重试一次
+        if (!res.ok && res.status === 400 && explicitSize && req.ratio) {
+          await res.text().catch(() => '')
+          request = buildRequest(refs, req.prompt, opts.size, req.ratio)
+          res = await fetchImpl(request.url, {
+            method: 'POST',
+            headers: request.headers,
+            body: request.body,
+            signal: controller.signal
           })
         }
-        const res = await fetchImpl(url, { method: 'POST', headers, body, signal: controller.signal })
         if (!res.ok) {
           const body = await res.text().catch(() => '')
           if (res.status === 401 || res.status === 403) {

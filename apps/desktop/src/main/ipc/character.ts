@@ -7,7 +7,8 @@ import { MAX_IMAGE_REFERENCES } from '../services/imageService'
 import type { ImageGenProvider } from '../services/imageService'
 
 const importance = z.enum(['lead', 'support', 'npc'])
-const viewVariant = z.enum(['turnaround', 'portrait'])
+/** 只产出一张角色设定图；旧客户端发来的 turnaround/portrait 一并映射成 sheet */
+const viewVariant = z.enum(['sheet', 'turnaround', 'portrait'])
 
 export function registerCharacterChannels(
   svc: CharacterService,
@@ -22,6 +23,7 @@ export function registerCharacterChannels(
       name: z.string().min(1),
       importance: importance.optional(),
       aliases: z.array(z.string()).optional(),
+      appearance: z.string().optional(),
       notes: z.string().optional()
     }),
     (input) => svc.upsert(input)
@@ -39,7 +41,7 @@ export function registerCharacterChannels(
       variant: viewVariant,
       references: z.array(z.string().min(1)).max(MAX_IMAGE_REFERENCES).optional()
     }),
-    (input) => views.generate({ ...input, provider: getProvider() })
+    (input) => views.generate({ ...input, variant: 'sheet', provider: getProvider() })
   )
   register(IPC.character.remove, z.object({ projectPath: z.string().min(1), id: z.string().min(1) }), (input) => svc.remove(input))
 }

@@ -8,6 +8,8 @@ export interface CharacterLike {
   name: string
   importance: Importance
   aliases: string[]
+  /** 外形提示词（抽取生成 / 抽屉里手改），生成设定图时优先用它 */
+  appearance?: string | null
   stats: { segments: number; shots: number; lines: number }
   samples: { id: string; path: string; durationSec: number; isLead: boolean }[]
 }
@@ -86,4 +88,12 @@ export function maxSegmentsOf(list: CharacterLike[]): number {
 
 export function characterStateLabel(c: CharacterLike): string {
   return c.importance === 'lead' ? '主角' : c.importance === 'support' ? '配角' : 'NPC'
+}
+
+/**
+ * 「一键生成 NPC 人设图」的候选：只挑重要度是 NPC、且该角色还没有人设图的角色。
+ * 传入的 list 一般已经排好序（主角 → 配角 → NPC），这里保持原顺序串行生成。
+ */
+export function npcWithoutSheet(list: CharacterLike[], hasImage: (name: string) => boolean): CharacterLike[] {
+  return list.filter((c) => c.importance === 'npc' && !hasImage(c.name))
 }

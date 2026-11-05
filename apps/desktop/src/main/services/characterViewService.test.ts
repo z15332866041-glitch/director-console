@@ -40,7 +40,25 @@ function setup() {
   const project = projects.create({ name: '剧', path: join(root, 'proj') }).project
   const getDb = (p: string): ReturnType<typeof projects.getDb> => projects.getDb(p)
   const characters = createCharacterService({ getDb })
-  characters.upsert({ projectPath: project.path, name: '小明', importance: 'lead', aliases: ['明明', '明哥'] })
+  characters.upsert({
+    projectPath: project.path,
+    name: '小明',
+    importance: 'lead',
+    aliases: ['明明', '明哥'],
+    appearance: '30 岁男性，瘦长脸，短寸头，黑色头发，身材高瘦，深灰夹克，眼神冷'
+  })
+  characters.upsert({
+    projectPath: project.path,
+    name: '路人甲',
+    importance: 'npc',
+    appearance: '50 岁男性，圆脸，秃顶，微胖，旧蓝制服'
+  })
+  characters.upsert({
+    projectPath: project.path,
+    name: '保安',
+    importance: 'npc',
+    appearance: '20 岁女性，鹅蛋脸，马尾，偏瘦，黑西装'
+  })
   const assets = createAssetService({ getDb })
   const imageFiles: string[] = []
   for (let i = 0; i < 4; i++) {
@@ -51,21 +69,27 @@ function setup() {
   }
   const fake = fakeImages()
   const views = createCharacterViewService({ getDb, images: fake.service })
-  return { root, projects, project, assets, imageFiles, views, ...fake }
+  return { root, projects, project, assets, characters, imageFiles, views, ...fake }
 }
 
 describe('characterViewService', () => {
-  it('generates a turnaround prompt from the character row and default images', async () => {
+  it('generates a single sheet prompt with the character appearance, 1024x1536 and 2:3 fallback', async () => {
     const { projects, project, views, calls, provider } = setup()
-    const r = await views.generate({ projectPath: project.path, name: '小明', variant: 'turnaround', provider })
+    const r = await views.generate({ projectPath: project.path, name: '小明', variant: 'sheet', provider })
     const call = calls[0]
     expect(call?.kind).toBe('character')
     expect(call?.name).toBe('小明')
+    expect(call?.prompt).toContain('上半')
+    expect(call?.prompt).toContain('下半')
     expect(call?.prompt).toContain('三视图')
     expect(call?.prompt).toContain('白底')
     expect(call?.prompt).toContain('不含任何文字')
+    // 外形提示词优先于模板默认
+    expect(call?.prompt).toContain('角色外形：30 岁男性，瘦长脸')
     expect(call?.prompt).toContain('明明')
     expect(call?.prompt).toContain('主角')
+    expect(call?.size).toBe('1024x1536')
+    expect(call?.ratio).toBe('2:3')
     // 默认只取该角色前 3 张已有图当参考
     expect(call?.references).toHaveLength(MAX_DEFAULT_CHARACTER_REFERENCES)
     expect(call?.references?.[0]).toContain('资产')
@@ -74,19 +98,19 @@ describe('characterViewService', () => {
     projects.close({ path: project.path })
   })
 
-  it('puts user-picked references first and keeps the portrait template', async () => {
+  it('puts user-picked references first and still keeps the sheet template', async () => {
     const { root, projects, project, views, calls, provider } = setup()
     const picked = join(root, 'picked.png')
     writeFileSync(picked, Buffer.from([42]))
     await views.generate({
       projectPath: project.path,
       name: '小明',
-      variant: 'portrait',
+      variant: 'sheet',
       references: [picked],
       provider
     })
     const call = calls[0]
-    expect(call?.prompt).toContain('面部特写')
+    expect(call?.prompt).toContain('面部大特写')
     expect(call?.prompt).toContain('中性表情')
     expect(call?.references?.[0]).toBe(picked)
     expect(call?.references).toHaveLength(MAX_DEFAULT_CHARACTER_REFERENCES + 1)
@@ -95,10 +119,21 @@ describe('characterViewService', () => {
     projects.close({ path: project.path })
   })
 
+  it('gives each NPC its own appearance text so the generated prompts differ', async () => {
+    const { projects, project, views, calls, provider } = setup()
+    await views.generate({ projectPath: project.path, name: '路人甲', variant: 'sheet', provider })
+    await views.generate({ projectPath: project.path, name: '保安', variant: 'sheet', provider })
+    expect(calls[0]?.prompt).toContain('角色外形：50 岁男性，圆脸，秃顶')
+    expect(calls[1]?.prompt).toContain('角色外形：20 岁女性，鹅蛋脸，马尾')
+    expect(calls[0]?.prompt).not.toBe(calls[1]?.prompt)
+    expect(calls[0]?.prompt).toContain('群众角色')
+    projects.close({ path: project.path })
+  })
+
   it('rejects unknown characters', async () => {
     const { projects, project, views, provider } = setup()
     await expect(
-      views.generate({ projectPath: project.path, name: '不存在', variant: 'turnaround', provider })
+      views.generate({ projectPath: project.path, name: '不存在', variant: 'sheet', provider })
     ).rejects.toThrowError(/找不到角色/)
     projects.close({ path: project.path })
   })

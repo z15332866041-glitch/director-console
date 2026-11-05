@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
-import { buildCharacterViewPrompt } from './characterViewPrompt'
+import { CHARACTER_SHEET_RATIO, CHARACTER_SHEET_SIZE, buildCharacterViewPrompt } from './characterViewPrompt'
 import type { CharacterViewVariant } from './characterViewPrompt'
 import type { ImageGenProvider, ImageGenerateResult, ImageService } from './imageService'
 
@@ -27,6 +27,7 @@ interface CharacterRow {
   name: string
   aliases: string | null
   importance: string | null
+  appearance: string | null
 }
 
 interface StoredImage {
@@ -44,8 +45,8 @@ function parseJsonArray<T>(raw: string | null): T[] {
 }
 
 /**
- * 角色库「生成三视图 / 面部特写」：
- * 读 character 表补别名与定位，读 asset(character) 的已有图当默认参考，
+ * 角色库「生成角色设定图」：
+ * 读 character 表补别名/定位/外形提示词，读 asset(character) 的已有图当默认参考，
  * 再用集中维护的提示词模板调 imageService（kind=character，name=角色名）。
  */
 export function createCharacterViewService(deps: {
@@ -68,7 +69,7 @@ export function createCharacterViewService(deps: {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const character = db
-        .prepare('SELECT name, aliases, importance FROM character WHERE name = ?')
+        .prepare('SELECT name, aliases, importance, appearance FROM character WHERE name = ?')
         .get(name) as CharacterRow | undefined
       if (!character) throw appError('validate', 'NOT_FOUND', `找不到角色：${name}`)
 
@@ -82,6 +83,7 @@ export function createCharacterViewService(deps: {
         variant,
         aliases,
         importance: character.importance ?? 'support',
+        appearance: character.appearance ?? '',
         hasReferences: merged.length > 0
       })
 
@@ -91,6 +93,8 @@ export function createCharacterViewService(deps: {
         kind: 'character',
         name: character.name,
         references: merged,
+        size: CHARACTER_SHEET_SIZE,
+        ratio: CHARACTER_SHEET_RATIO,
         provider
       })
     }

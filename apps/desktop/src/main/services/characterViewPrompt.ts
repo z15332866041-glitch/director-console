@@ -1,32 +1,34 @@
 /**
- * 角色人设图（三视图 / 面部特写）的提示词模板。
+ * 角色人设图（设定图）的提示词模板。
  * 提示词只在这个常量模块里维护：UI、IPC、服务层都不写死文案，改词只改这里。
  */
 
-export type CharacterViewVariant = 'turnaround' | 'portrait'
+export type CharacterViewVariant = 'sheet'
 
-export const CHARACTER_VIEW_VARIANTS: readonly CharacterViewVariant[] = ['turnaround', 'portrait']
+export const CHARACTER_VIEW_VARIANTS: readonly CharacterViewVariant[] = ['sheet']
+
+/** 目标尺寸：竖版 2:3（1024×1536）。供应商不支持该尺寸时回退到 2:3 比例参数。 */
+export const CHARACTER_SHEET_SIZE = '1024x1536'
+export const CHARACTER_SHEET_RATIO = '2:3'
 
 /** 按钮/提示用的短标签，UI 只引用这里，避免各处各写一套说法 */
 export const CHARACTER_VIEW_LABELS: Record<CharacterViewVariant, string> = {
-  turnaround: '三视图',
-  portrait: '面部特写'
+  sheet: '角色设定图'
 }
 
 /**
- * 三视图：同一角色正面 / 左侧面 / 背面全身，白底，服装发型一致，不含文字。
- * 面部特写：同一角色正脸、中性表情、五官清晰，白底。
+ * 角色设定图（单张竖版 2:3，上下两半）：
+ * 上半 = 同一角色面部大特写（正脸 / 中性表情 / 五官清晰 / 白底）；
+ * 下半 = 同一角色正面 / 侧面 / 背面三视图全身（等距排列 / 白底）。
+ * 上下必须是同一个人的年龄、发型、发色、脸型、服装，画面不含文字水印边框。
  */
 export const CHARACTER_VIEW_TEMPLATES: Record<CharacterViewVariant, string> = {
-  turnaround: [
-    '同一角色的三视图角色设定图：从左到右依次为正面全身、左侧面全身、背面全身三个视角，',
-    '同一角色、同一套服装、同一发型，站姿自然，三视图人物比例一致。',
-    '纯白底，柔和均匀的光照，不要场景、不要背景道具、不要投影，',
-    '画面中不含任何文字、水印、标注、分栏线或边框。'
-  ].join(''),
-  portrait: [
-    '同一角色的面部特写：正脸朝向镜头，中性表情，五官清晰完整，能看到完整的头部与肩部，皮肤与发丝细节真实。',
-    '纯白底，柔和均匀的面部光照，不要场景、不要背景道具，',
+  sheet: [
+    '竖版 2:3 角色设定图，画面从中间 1/2 处水平分开：上、下各占一半，两半内容不重叠。',
+    '上半：同一角色的面部大特写，正脸朝向镜头，中性表情，五官清晰完整，能看到完整头部与肩部，纯白底。',
+    '下半：同一角色正面、侧面、背面三视图全身，三个视角从左到右等距排列、大小一致，站姿自然，纯白底。',
+    '上下两半必须是同一个人：年龄、发型、发色、脸型、服装完全一致，人物比例一致，不要画成两个人。',
+    '纯白背景，柔和均匀的光照，不要场景、不要背景道具、不要投影，不要分栏线与画框；',
     '画面中不含任何文字、水印、标注或边框。'
   ].join('')
 }
@@ -42,18 +44,30 @@ export interface CharacterViewPromptInput {
   variant: CharacterViewVariant
   aliases?: string[]
   importance?: string
+  /** character.appearance：抽取或手填的外形提示词，优先于模板默认描述 */
+  appearance?: string
   /** 是否带了参考图：决定提示词要求「保持一致」还是「按设定构建」 */
   hasReferences?: boolean
 }
 
-/** 拼接最终提示词：模板 + 角色名/别名/定位 + 参考图约束。 */
+/** NPC 没填外形时也要有区分度：至少要求与同剧其他 NPC 明显不同。 */
+const NPC_DIFFERENTIATION = '该角色是群众角色，年龄、脸型、体型、发型、服装要与其他 NPC 明显区分，不要共用同一张脸。'
+
+/** 拼接最终提示词：模板 + 角色名/别名/定位 + 外形 + 参考图约束。 */
 export function buildCharacterViewPrompt(input: CharacterViewPromptInput): string {
   const aliases = (input.aliases ?? []).map((a) => a.trim()).filter(Boolean)
   const who = aliases.length ? `「${input.name}」（别名：${aliases.join('、')}）` : `「${input.name}」`
   const role = IMPORTANCE_TEXT[input.importance ?? ''] ?? ''
+  const appearance = (input.appearance ?? '').trim()
+  const appearanceLine = appearance
+    ? `角色外形：${appearance}。`
+    : input.importance === 'npc'
+      ? `角色外形：${NPC_DIFFERENTIATION}`
+      : ''
   return [
     CHARACTER_VIEW_TEMPLATES[input.variant],
     `角色：${who}${role ? `，定位为${role}` : ''}。`,
+    appearanceLine,
     input.hasReferences
       ? '参考图是同一角色的既有形象，请保持面部特征、发型、服装与体型与参考图一致，不要改换人物。'
       : '没有参考图时按角色设定构建形象，保持统一的写实短剧人物风格。'

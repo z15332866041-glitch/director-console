@@ -225,9 +225,14 @@ CREATE INDEX IF NOT EXISTS idx_usage_at ON usage_log(at);
 CREATE INDEX IF NOT EXISTS idx_usage_kind ON usage_log(kind);
 `
 
+const CHARACTER_APPEARANCE_SQL = `
+ALTER TABLE character ADD COLUMN appearance TEXT;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
   { version: 3, name: 'generation_error_message', sql: ERROR_MSG_SQL },
-  { version: 4, name: 'character_library', sql: CHARACTER_SQL }
+  { version: 4, name: 'character_library', sql: CHARACTER_SQL },
+  { version: 5, name: 'character_appearance', sql: CHARACTER_APPEARANCE_SQL }
 ]

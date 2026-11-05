@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { MIGRATIONS } from './schema'
 import { openDatabase } from './database'
@@ -14,6 +15,9 @@ describe('openDatabase', () => {
     expect(tables).toContain('project')
     expect(tables).toContain('segment')
     expect(tables).toContain('voice_profile')
+    expect(tables).toContain('character')
+    const characterColumns = (db.prepare('PRAGMA table_info(character)').all() as { name: string }[]).map((r) => r.name)
+    expect(characterColumns).toContain('appearance')
     const v = db.prepare('PRAGMA user_version').get() as { user_version: number }
     expect(v.user_version).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
     db.close()
@@ -26,6 +30,24 @@ describe('openDatabase', () => {
     const db = openDatabase(dbPath)
     const v = db.prepare('PRAGMA user_version').get() as { user_version: number }
     expect(v.user_version).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
+    db.close()
+  })
+
+  it('upgrades an existing v4 character library to v5 with appearance', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dc-db-'))
+    const dbPath = join(dir, 'app.db')
+    const old = new DatabaseSync(dbPath)
+    for (const m of MIGRATIONS.filter((migration) => migration.version <= 4)) {
+      old.exec(m.sql)
+      old.exec(`PRAGMA user_version = ${m.version}`)
+    }
+    old.close()
+
+    const db = openDatabase(dbPath)
+    const v = db.prepare('PRAGMA user_version').get() as { user_version: number }
+    expect(v.user_version).toBe(5)
+    const columns = (db.prepare('PRAGMA table_info(character)').all() as { name: string }[]).map((r) => r.name)
+    expect(columns).toContain('appearance')
     db.close()
   })
 })

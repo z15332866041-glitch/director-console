@@ -7,7 +7,7 @@ import { commitAll } from './workspaceService'
 
 export interface ImageGenProvider {
   id: string
-  generate(req: { prompt: string; references?: string[]; size?: string }): Promise<
+  generate(req: { prompt: string; references?: string[]; size?: string; ratio?: string }): Promise<
     { ok: true; data: { bytes: Buffer; mime: string } } | { ok: false; error: unknown }
   >
 }
@@ -28,6 +28,10 @@ export interface ImageGenerateInput {
   kind?: ImageAssetKind
   /** 资产名；character/scene/prop 命中同名资产时追加图片，否则新建 */
   name?: string
+  /** 目标尺寸（如 1024x1536）；由供应商适配器决定是否直接使用 */
+  size?: string
+  /** 宽高比回退（如 2:3）：供应商不支持上面的尺寸时使用 */
+  ratio?: string
   provider: ImageGenProvider
 }
 
@@ -102,7 +106,7 @@ export function createImageService(deps: {
   onUsage?: (info: { projectPath: string; assetId: string; provider: string; references: number }) => void
 }): ImageService {
   return {
-    async generate({ projectPath, prompt, segmentNo, references: explicit, kind = 'generated', name, provider }) {
+    async generate({ projectPath, prompt, segmentNo, references: explicit, kind = 'generated', name, size, ratio, provider }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
@@ -119,7 +123,12 @@ export function createImageService(deps: {
       const implicit = segmentNo ? castReferences(db, projectPath, segmentNo) : []
       const referencesUsed = mergeReferences(projectPath, [explicitRefs, implicit])
 
-      const result = await provider.generate({ prompt, references: referencesUsed })
+      const result = await provider.generate({
+        prompt,
+        references: referencesUsed,
+        ...(size ? { size } : {}),
+        ...(ratio ? { ratio } : {})
+      })
       if (!result.ok) throw result.error
 
       const sha = createHash('sha256').update(result.data.bytes).digest('hex')
@@ -135,7 +144,7 @@ export function createImageService(deps: {
         .prepare('SELECT id, images FROM asset WHERE project_id = ? AND kind = ? AND name = ?')
         .get(project.id, kind, assetName) as { id: string; images: string | null } | undefined
       const images: StoredImage[] = existing?.images ? (JSON.parse(existing.images) as StoredImage[]) : []
-      // 同名资产直接追加（角色三视图/特写挂到人设图；场景/道具按名字累积参考图）
+      // 同名资产直接追加（角色设定图挂到人设图；场景/道具按名字累积参考图）
       images.push({ path: rel, sha256: sha, bytes: result.data.bytes.length })
 
       const id = existing?.id ?? randomUUID()
@@ -144,7 +153,9 @@ export function createImageService(deps: {
         provider: provider.id,
         references: referencesUsed.length,
         kind,
-        ...(segmentNo ? { segmentNo } : {})
+        ...(segmentNo ? { segmentNo } : {}),
+        ...(size ? { size } : {}),
+        ...(ratio ? { ratio } : {})
       })
       if (existing) {
         db.prepare('UPDATE asset SET images = ?, features = ?, status = ? WHERE id = ?').run(

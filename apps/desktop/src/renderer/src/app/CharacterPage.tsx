@@ -13,6 +13,7 @@ import {
   characterSummary,
   filterCharacters,
   maxSegmentsOf,
+  npcWithoutSheet,
   presencePercent,
   sampleValid,
   sortCharacters,
@@ -66,12 +67,15 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
   const segRequested = useRef(false)
 
   const [aliasDraft, setAliasDraft] = useState('')
+  const [appearanceDraft, setAppearanceDraft] = useState('')
   const [voicePath, setVoicePath] = useState('')
   const [voiceDuration, setVoiceDuration] = useState(String(VOICE_TARGET_SEC))
   const [voicePanel, setVoicePanel] = useState(false)
 
-  /** 生成三视图/面部特写：正在生成的 variant，非空时按钮转 loading */
-  const [viewBusy, setViewBusy] = useState<'turnaround' | 'portrait' | null>(null)
+  /** 生成角色设定图（单张竖版 2:3）：生成中按钮转 loading */
+  const [viewBusy, setViewBusy] = useState<'sheet' | null>(null)
+  /** 一键生成 NPC 人设图的串行进度；null 表示没在跑 */
+  const [npcRun, setNpcRun] = useState<{ total: number; done: number; failed: string[] } | null>(null)
   const [refPicker, setRefPicker] = useState(false)
   /** 勾选的该角色现有图（项目相对路径） */
   const [pickedRefs, setPickedRefs] = useState<string[]>([])
@@ -135,6 +139,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
   const openDrawer = (row: CharacterLike): void => {
     setOpenName(row.name)
     setAliasDraft(row.aliases.join('、'))
+    setAppearanceDraft(row.appearance ?? '')
     setVoicePanel(false)
     setVoicePath('')
     setVoiceDuration(String(VOICE_TARGET_SEC))
@@ -180,20 +185,56 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
-  const generateView = async (row: CharacterLike, variant: 'turnaround' | 'portrait'): Promise<void> => {
-    if (viewBusy) return
-    const label = variant === 'turnaround' ? '三视图' : '面部特写'
-    setViewBusy(variant)
+  const generateSheet = async (row: CharacterLike): Promise<void> => {
+    if (viewBusy || npcRun) return
+    setViewBusy('sheet')
     // 勾选的现有图 + 本地选的图都是「显式参考图」，服务端会与角色默认参考图合并去重
     const r = await window.dc.character.generateViews({
       projectPath,
       name: row.name,
-      variant,
+      variant: 'sheet',
       references: [...pickedRefs, ...localRefs]
     })
     setViewBusy(null)
     if (r.ok) {
-      toast.ok(`已生成「${row.name}」${label}（参考 ${r.data.references} 张），已挂到人设图`)
+      toast.ok(`已生成「${row.name}」角色设定图（参考 ${r.data.references} 张），已挂到人设图`)
+      await load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  /**
+   * 一键生成 NPC 人设图：只挑 importance=npc 且还没有图的角色，逐个串行生成，
+   * 单个失败不中断，最后汇总成功/失败；每个 NPC 的提示词由服务端拼自己的外观。
+   */
+  const generateNpcSheets = async (): Promise<void> => {
+    if (npcRun || viewBusy) return
+    const hasImage = (name: string): boolean => (assetOf(name)?.images.length ?? 0) > 0
+    const targets = npcWithoutSheet(sorted, hasImage)
+    if (targets.length === 0) {
+      toast.ok('没有待生成的 NPC：NPC 都已有人设图')
+      return
+    }
+    setNpcRun({ total: targets.length, done: 0, failed: [] })
+    const failed: string[] = []
+    for (let i = 0; i < targets.length; i++) {
+      const row = targets[i]!
+      const r = await window.dc.character.generateViews({ projectPath, name: row.name, variant: 'sheet', references: [] })
+      if (!r.ok) failed.push(`${row.name}（${r.error.code}）`)
+      setNpcRun({ total: targets.length, done: i + 1, failed: [...failed] })
+    }
+    setNpcRun(null)
+    await load()
+    if (failed.length > 0) {
+      toast.error(`NPC 人设图：成功 ${targets.length - failed.length} / 失败 ${failed.length}：${failed.join('、')}`)
+    } else {
+      toast.ok(`已为 ${targets.length} 个 NPC 生成人设图`)
+    }
+  }
+
+  const saveAppearance = async (row: CharacterLike): Promise<void> => {
+    const r = await window.dc.character.upsert({ projectPath, name: row.name, appearance: appearanceDraft.trim() })
+    if (r.ok) {
+      toast.ok(`已保存「${row.name}」的外形提示词`)
       await load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -314,11 +355,22 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
           <Button type="button" variant="ghost" onClick={() => void load()} disabled={busy}>
             从剧本补角色
           </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => void generateNpcSheets()}
+            disabled={busy || npcRun !== null || viewBusy !== null}
+            title="只生成 importance=NPC 且还没人设图的角色，逐个串行"
+          >
+            {npcRun ? `生成中 ${npcRun.done}/${npcRun.total}` : '一键生成 NPC 人设图'}
+          </Button>
           <Button type="button" variant="primary" onClick={() => void add()} disabled={busy || !name.trim()}>
             ＋ 新建角色
           </Button>
           <span className="wall-summary">
             {summary.total} 个角色 · 主角 {summary.lead} · 配角 {summary.support} · NPC {summary.npc}
+            {npcRun ? ` · NPC 进度 ${npcRun.done}/${npcRun.total}` : ''}
+            {npcRun && npcRun.failed.length > 0 ? ` · 失败 ${npcRun.failed.length}` : ''}
           </span>
         </div>
 
@@ -445,25 +497,28 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
             </div>
 
             <div>
-              <div className="section-title">生成人设图（图生图）</div>
+              <div className="section-title">生成角色设定图（竖版 2:3，上特写 / 下三视图）</div>
               <div className="row row-tight">
                 <Button
                   type="button"
                   variant="primary"
-                  onClick={() => void generateView(openRow, 'turnaround')}
-                  disabled={viewBusy !== null}
+                  onClick={() => void generateSheet(openRow)}
+                  disabled={viewBusy !== null || npcRun !== null}
                 >
-                  {viewBusy === 'turnaround' ? '生成三视图中…' : '生成三视图'}
+                  {viewBusy === 'sheet' ? '生成设定图中…' : '生成角色设定图'}
                 </Button>
-                <Button type="button" onClick={() => void generateView(openRow, 'portrait')} disabled={viewBusy !== null}>
-                  {viewBusy === 'portrait' ? '生成面部特写中…' : '生成面部特写'}
-                </Button>
-                <Button type="button" variant="ghost" onClick={() => setRefPicker((v) => !v)} disabled={viewBusy !== null}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setRefPicker((v) => !v)}
+                  disabled={viewBusy !== null || npcRun !== null}
+                >
                   附加参考图（{pickedRefs.length + localRefs.length}）
                 </Button>
               </div>
               <p className="inline-note" style={{ marginTop: 6 }}>
-                不勾选时默认用该角色前 3 张人设图当参考；生成结果会自动追加到人设图，最多 9 张参考图。
+                一张图上下两半：上半面部大特写，下半正面 / 侧面 / 背面三视图，白底且上下同一人。优先用外形提示词；不勾选参考图时默认用该角色前 3
+                张人设图，生成结果自动追加到人设图，最多 9 张参考图。
               </p>
               {refPicker ? (
                 <div className="ref-picker">
@@ -585,6 +640,31 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
               <dt>出场</dt>
               <dd>
                 {openRow.stats.segments} 段 / {openRow.stats.shots} 镜 / {openRow.stats.lines} 句
+              </dd>
+              <dt>外形提示词</dt>
+              <dd>
+                <textarea
+                  className="prompt-editor"
+                  rows={3}
+                  value={appearanceDraft}
+                  onChange={(e) => setAppearanceDraft(e.target.value)}
+                  placeholder="剧本抽取生成，可手动修改；生成角色设定图时优先使用这段外形"
+                  aria-label="外形提示词"
+                />
+                <div className="row row-tight">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => void saveAppearance(openRow)}
+                    disabled={busy || appearanceDraft.trim() === (openRow.appearance ?? '')}
+                  >
+                    保存外形提示词
+                  </Button>
+                  <span className="inline-note">{appearanceDraft.trim().length} 字</span>
+                </div>
+                <div className="inline-note" style={{ marginTop: 4 }}>
+                  不填则用模板默认描述；填写后会拼进设定图提示词（主角 40–80 字 / 配角 25–50 字 / NPC 15–30 字且要有区分度）。
+                </div>
               </dd>
               <dt>别名</dt>
               <dd>

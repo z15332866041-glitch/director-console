@@ -47,6 +47,27 @@ describe('openai image adapter', () => {
     expect(images).toBe(1)
   })
 
+  it('falls back to the ratio parameter when the exact size is rejected', async () => {
+    let calls = 0
+    const bodies: Record<string, unknown>[] = []
+    const provider = createOpenAiImage({
+      ...base,
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        calls++
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        if (calls === 1) return json({ error: { message: 'invalid size' } }, 400)
+        return json({ data: [{ b64_json: Buffer.from('ok').toString('base64') }] })
+      }) as unknown as typeof fetch
+    })
+    const r = await provider.generate({ prompt: '角色设定图', size: '1024x1536', ratio: '2:3' })
+    expect(r.ok).toBe(true)
+    expect(calls).toBe(2)
+    expect(bodies[0]).toMatchObject({ size: '1024x1536' })
+    expect(bodies[0]?.['ratio']).toBeUndefined()
+    expect(bodies[1]).toMatchObject({ ratio: '2:3' })
+    expect(bodies[1]?.['size']).toBeUndefined()
+  })
+
   it('maps 401 to AUTH', async () => {
     const provider = createOpenAiImage({ ...base, fetchImpl: (async () => json({}, 401)) as unknown as typeof fetch })
     const r = await provider.generate({ prompt: 'x' })

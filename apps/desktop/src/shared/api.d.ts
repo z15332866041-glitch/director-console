@@ -101,12 +101,19 @@ export interface DcApi {
   }
   character: {
     list(input: { projectPath: string }): Promise<DcResultOrError<unknown[]>>
-    upsert(input: { projectPath: string; name: string; importance?: 'lead' | 'support' | 'npc'; aliases?: string[]; notes?: string }): Promise<DcResultOrError<unknown>>
+    upsert(input: {
+      projectPath: string
+      name: string
+      importance?: 'lead' | 'support' | 'npc'
+      aliases?: string[]
+      appearance?: string
+      notes?: string
+    }): Promise<DcResultOrError<unknown>>
     setImportance(input: { projectPath: string; name: string; importance: 'lead' | 'support' | 'npc' }): Promise<DcResultOrError<unknown>>
     generateViews(input: {
       projectPath: string
       name: string
-      variant: 'turnaround' | 'portrait'
+      variant: 'sheet'
       references?: string[]
     }): Promise<DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>>
     remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<unknown>>

@@ -4,6 +4,7 @@ import {
   characterSummary,
   filterCharacters,
   maxSegmentsOf,
+  npcWithoutSheet,
   presencePercent,
   sampleValid,
   sortCharacters,
@@ -121,5 +122,24 @@ describe('characterStateLabel', () => {
     expect(characterStateLabel(CHARACTER_STUB[0]!)).toBe('主角')
     expect(characterStateLabel(CHARACTER_STUB[3]!)).toBe('配角')
     expect(characterStateLabel(CHARACTER_STUB[8]!)).toBe('NPC')
+  })
+})
+
+describe('npcWithoutSheet', () => {
+  it('只挑 NPC 且还没有人设图的角色', () => {
+    const withImage = new Set(['保安'])
+    const targets = npcWithoutSheet(CHARACTER_STUB, (name) => withImage.has(name))
+    expect(targets.map((c) => c.name)).toEqual(['路人甲', '服务员', '司机'])
+    expect(targets.every((c) => c.importance === 'npc')).toBe(true)
+  })
+
+  it('没有任何 NPC 缺图时返回空数组', () => {
+    expect(npcWithoutSheet(CHARACTER_STUB, () => true)).toEqual([])
+  })
+
+  it('保持传入顺序（角色墙已按主角 → 配角 → NPC 排好）', () => {
+    const shuffled = sortCharacters(CHARACTER_STUB)
+    const targets = npcWithoutSheet(shuffled, () => false)
+    expect(targets.map((c) => c.name)).toEqual(['路人甲', '保安', '服务员', '司机'])
   })
 })
