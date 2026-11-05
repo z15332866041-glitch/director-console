@@ -382,7 +382,7 @@ export interface DcApi {
         }[]
       >
     >
-    setLlm(input: { provider?: ProviderId; baseUrl?: string; model?: string; headers?: Record<string, string>; proxy?: string }): Promise<
+    setLlm(input: { provider?: ProviderId; baseUrl?: string; model?: string; headers?: Record<string, string>; proxy?: string; imageModel?: string; imageBaseUrl?: string }): Promise<
       DcResultOrError<{ provider: ProviderId; baseUrl: string; model: string; headers: Record<string, string> }>
     >
   }

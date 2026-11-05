@@ -38,11 +38,6 @@ const PROVIDER_NAME: Record<ProviderId, string> = {
 
 const PROVIDER_ORDER: ProviderId[] = ['openai', 'agnes', 'runninghub', 'seedance', 'jimeng']
 
-const TEXT_PROVIDERS: { id: ProviderId; name: string }[] = [
-  { id: 'openai', name: 'OpenAI' },
-  { id: 'agnes', name: 'Agnes' }
-]
-
 const IMAGE_MODEL = 'agnes-image-2.1-flash'
 
 const KEY_EMPTY_PLACEHOLDER = '粘贴 Key（至少 8 位）'
@@ -101,6 +96,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
   const [llmTesting, setLlmTesting] = useState(false)
 
   const [imageKey, setImageKey] = useState('')
+  const [imageModel, setImageModel] = useState(IMAGE_MODEL)
   const [showImageKey, setShowImageKey] = useState(false)
   const [imageStatus, setImageStatus] = useState<InlineStatus | null>(null)
   const [imageSaving, setImageSaving] = useState(false)
@@ -151,6 +147,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
         setLlmModel(config.model)
         setLlmHeaders(JSON.stringify(config.headers ?? {}, null, 2))
         setSavedHeaders(config.headers ?? {})
+        setImageModel(((config as { imageModel?: string }).imageModel ?? '') || IMAGE_MODEL)
         setProxy((config as { proxy?: string }).proxy ?? '')
         const matched = loadedPresets.find(
           (p) => p.provider === config.provider && p.baseUrl.length > 0 && p.baseUrl === config.baseUrl
@@ -269,13 +266,23 @@ export default function Settings({ project }: { project: Project | null }): Reac
 
   const saveImageKey = async (): Promise<void> => {
     const key = imageKey.trim()
-    if (key.length < 8) {
+    if (key && key.length < 8) {
       setImageStatus({ ok: false, text: 'Key 至少 8 位' })
       return
     }
     setImageSaving(true)
     setImageStatus(null)
-    const result = await window.dc.settings.setKey({ provider: 'agnes', key })
+    const result = key
+      ? await window.dc.settings.setKey({ provider: 'agnes', key })
+      : ({ ok: true } as { ok: true })
+    if (result.ok && imageModel.trim()) {
+      const saved = await window.dc.settings.setLlm({ imageModel: imageModel.trim() })
+      if (!saved.ok) {
+        setImageSaving(false)
+        setImageStatus(errorText(saved.error.code, saved.error.message))
+        return
+      }
+    }
     setImageSaving(false)
     if (result.ok) {
       setImageKey('')
@@ -423,28 +430,6 @@ export default function Settings({ project }: { project: Project | null }): Reac
 
         <div className="settings-rows">
           <div className="settings-row">
-            <label className="settings-label" htmlFor="llm-provider">
-              供应商
-            </label>
-            <div className="settings-control">
-              <Select
-                id="llm-provider"
-                value={llmProvider}
-                onChange={(e) => {
-                  setLlmProvider(e.target.value as ProviderId)
-                  setLlmStatus(null)
-                }}
-              >
-                {TEXT_PROVIDERS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </div>
-
-          <div className="settings-row">
             <label className="settings-label" htmlFor="llm-key">
               API Key
             </label>
@@ -576,9 +561,19 @@ export default function Settings({ project }: { project: Project | null }): Reac
           </div>
 
           <div className="settings-row">
-            <span className="settings-label">模型</span>
+            <label className="settings-label" htmlFor="image-model">
+              模型
+            </label>
             <div className="settings-control">
-              <span className="settings-value">{IMAGE_MODEL}</span>
+              <Input
+                id="image-model"
+                value={imageModel}
+                onChange={(e) => {
+                  setImageModel(e.target.value)
+                  setImageStatus(null)
+                }}
+                placeholder="agnes-image-2.1-flash"
+              />
             </div>
           </div>
 
@@ -615,7 +610,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
             type="button"
             variant="primary"
             onClick={() => void saveImageKey()}
-            disabled={imageSaving || imageTesting || imageKey.trim().length < 8}
+            disabled={imageSaving || imageTesting || (imageKey.trim().length > 0 && imageKey.trim().length < 8)}
           >
             {imageSaving ? '保存中…' : '保存'}
           </Button>

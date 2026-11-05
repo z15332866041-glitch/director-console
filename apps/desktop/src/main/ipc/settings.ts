@@ -29,7 +29,9 @@ export function registerSettingsChannels(
       baseUrl: z.string().min(1).optional(),
       model: z.string().min(1).optional(),
       headers: z.record(z.string(), z.string()).optional(),
-      proxy: z.string().optional()
+      proxy: z.string().optional(),
+      imageModel: z.string().optional(),
+      imageBaseUrl: z.string().optional()
     }),
     (input) => {
       const saved = llmConfig!.set(input)

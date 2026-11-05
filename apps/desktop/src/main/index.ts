@@ -397,10 +397,11 @@ if (!gotLock) {
     const getImageProvider = (): ReturnType<typeof createOpenAiImage> => {
       const key = secretService.get('agnes') ?? secretService.get('openai')
       if (!key) throw appError('auth', 'AUTH', '未配置生图 Key：请到设置页填写 Agnes 或 OpenAI')
+      const imageCfg = llmConfigService.get()
       return createOpenAiImage({
-        baseUrl: process.env['DC_IMAGE_BASE_URL'] ?? 'https://apihub.agnes-ai.com/v1',
+        baseUrl: imageCfg.imageBaseUrl ?? process.env['DC_IMAGE_BASE_URL'] ?? 'https://apihub.agnes-ai.com/v1',
         apiKey: key,
-        model: process.env['DC_IMAGE_MODEL'] ?? 'agnes-image-2.1-flash',
+        model: imageCfg.imageModel ?? process.env['DC_IMAGE_MODEL'] ?? 'agnes-image-2.1-flash',
         fetchImpl: net.fetch as unknown as typeof fetch
       })
     }

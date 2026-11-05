@@ -10,6 +10,8 @@ export interface LlmConfig {
   model: string
   headers: Record<string, string>
   proxy?: string
+  imageModel?: string
+  imageBaseUrl?: string
 }
 
 export interface LlmConfigService {
@@ -42,6 +44,8 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
         baseUrl: typeof raw.baseUrl === 'string' && raw.baseUrl ? raw.baseUrl : DEFAULTS.baseUrl,
         model: typeof raw.model === 'string' && raw.model ? raw.model : DEFAULTS.model,
         ...(typeof raw.proxy === 'string' && raw.proxy ? { proxy: raw.proxy } : {}),
+        ...(typeof raw.imageModel === 'string' && raw.imageModel ? { imageModel: raw.imageModel } : {}),
+        ...(typeof raw.imageBaseUrl === 'string' && raw.imageBaseUrl ? { imageBaseUrl: raw.imageBaseUrl } : {}),
         headers
       }
     } catch {
@@ -57,7 +61,15 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
     if (Object.keys(cfg.headers).length && !headersCipher) {
       throw appError('local', 'SECRET_STORAGE_UNAVAILABLE', '系统加密不可用，拒绝明文保存请求头')
     }
-    const stored = { provider: cfg.provider, baseUrl: cfg.baseUrl, model: cfg.model, proxy: cfg.proxy ?? '', headersCipher }
+    const stored = {
+      provider: cfg.provider,
+      baseUrl: cfg.baseUrl,
+      model: cfg.model,
+      proxy: cfg.proxy ?? '',
+      imageModel: cfg.imageModel ?? '',
+      imageBaseUrl: cfg.imageBaseUrl ?? '',
+      headersCipher
+    }
     const tmp = `${opts.filePath}.tmp`
     writeFileSync(tmp, JSON.stringify(stored, null, 2), 'utf-8')
     renameSync(tmp, opts.filePath)

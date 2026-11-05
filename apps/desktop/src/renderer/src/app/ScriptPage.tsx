@@ -43,6 +43,8 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   const [draft, setDraft] = useState<Draft | null>(null)
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
+  const [extracting, setExtracting] = useState(false)
+  const [extractError, setExtractError] = useState<string | null>(null)
   const [transcript, setTranscript] = useState('')
   const [mediaPath, setMediaPath] = useState('')
   const [focus, setFocus] = useState<number | null>(null)
@@ -126,14 +128,21 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   const extract = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
+    setExtracting(true)
+    setExtractError(null)
     const r = await window.dc.script.extract({ projectPath: project.path })
     setBusy(false)
+    setExtracting(false)
     if (r.ok) {
       setDraft(r.data)
       setChecked({})
       setFocus(null)
       toast.ok(`抽取完成：角色 ${r.data.characters.length} / 场景 ${r.data.scenes.length} / 台词 ${r.data.dialogue.length}`)
-    } else toast.error(`${r.error.code}: ${r.error.message}`)
+    } else {
+      const msg = `${r.error.code}: ${r.error.message}`
+      setExtractError(msg)
+      toast.error(msg)
+    }
   }
 
   const save = async (): Promise<void> => {
@@ -215,12 +224,18 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
             载入内置测试剧本
           </Button>
           <Button type="button" onClick={() => void extract()} disabled={busy || !data}>
-            结构化抽取
+            {extracting ? '抽取中…（最长 60 秒）' : '结构化抽取'}
           </Button>
           <Button type="button" variant="ghost" onClick={() => void save()} disabled={busy || !draft}>
             保存修改
           </Button>
         </div>
+        {extractError ? (
+          <p className="notice notice-warn" role="alert">
+            抽取失败：{extractError}
+            <span className="muted">（检查 设置 → 网络代理，或模型 Key）</span>
+          </p>
+        ) : null}
       </div>
 
       {!data ? (
