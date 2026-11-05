@@ -143,3 +143,36 @@ describe('npcWithoutSheet', () => {
     expect(targets.map((c) => c.name)).toEqual(['路人甲', '保安', '服务员', '司机'])
   })
 })
+
+describe('旁白', () => {
+  const narrator: CharacterLike = {
+    ...one('旁白', 'npc', ['叙述者'], 6),
+    isNarrator: true
+  }
+  const WITH_NARRATOR: CharacterLike[] = [narrator, ...CHARACTER_STUB]
+
+  it('旁白固定置顶', () => {
+    expect(sortCharacters(WITH_NARRATOR)[0]?.name).toBe('旁白')
+  })
+
+  it('只出现在「全部」，不混进主角/配角/NPC 筛选', () => {
+    expect(filterCharacters(WITH_NARRATOR, 'all', '').some((c) => c.isNarrator)).toBe(true)
+    expect(filterCharacters(WITH_NARRATOR, 'lead', '').some((c) => c.isNarrator)).toBe(false)
+    expect(filterCharacters(WITH_NARRATOR, 'support', '').some((c) => c.isNarrator)).toBe(false)
+    expect(filterCharacters(WITH_NARRATOR, 'npc', '').some((c) => c.isNarrator)).toBe(false)
+  })
+
+  it('统计不计入主角/配角/NPC，但总数包含', () => {
+    const s = characterSummary(WITH_NARRATOR)
+    expect(s.total).toBe(13)
+    expect(s.lead).toBe(3)
+    expect(s.support).toBe(5)
+    expect(s.npc).toBe(4)
+  })
+
+  it('NPC 一键生成永远不含旁白（即使重要度被误设成 npc）', () => {
+    const targets = npcWithoutSheet(sortCharacters(WITH_NARRATOR), () => false)
+    expect(targets.some((c) => c.isNarrator)).toBe(false)
+    expect(targets.map((c) => c.name)).toEqual(['路人甲', '保安', '服务员', '司机'])
+  })
+})

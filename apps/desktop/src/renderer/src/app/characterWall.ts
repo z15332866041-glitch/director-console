@@ -10,6 +10,10 @@ export interface CharacterLike {
   aliases: string[]
   /** 外形提示词（抽取生成 / 抽屉里手改），生成设定图时优先用它 */
   appearance?: string | null
+  /** 固定旁白条目：只给音色，不出人设图 */
+  isNarrator?: boolean
+  /** 旁白专用：「旁白使用主角音色」 */
+  narratorUseLead?: boolean
   stats: { segments: number; shots: number; lines: number }
   samples: { id: string; path: string; durationSec: number; isLead: boolean }[]
 }
@@ -23,10 +27,11 @@ export const CHAR_FILTERS: { key: CharFilter; label: string }[] = [
 
 const IMPORTANCE_RANK: Record<Importance, number> = { lead: 0, support: 1, npc: 2 }
 
-/** 角色墙排序：主角 → 配角 → NPC；同档按出场段数降序，再按名字。 */
+/** 角色墙排序：旁白固定置顶；其余主角 → 配角 → NPC，同档按出场段数降序，再按名字。 */
 export function sortCharacters(list: CharacterLike[]): CharacterLike[] {
   return [...list].sort(
     (a, b) =>
+      Number(Boolean(b.isNarrator)) - Number(Boolean(a.isNarrator)) ||
       IMPORTANCE_RANK[a.importance] - IMPORTANCE_RANK[b.importance] ||
       b.stats.segments - a.stats.segments ||
       a.name.localeCompare(b.name, 'zh-Hans-CN')
@@ -36,18 +41,21 @@ export function sortCharacters(list: CharacterLike[]): CharacterLike[] {
 export function filterCharacters(list: CharacterLike[], filter: CharFilter, query: string): CharacterLike[] {
   const q = query.trim()
   return list.filter((c) => {
-    if (filter !== 'all' && c.importance !== filter) return false
+    // 旁白不是 cast 角色：只出现在「全部」，不参与主角/配角/NPC 筛选
+    if (filter !== 'all' && (c.isNarrator || c.importance !== filter)) return false
     if (!q) return true
     return c.name.includes(q) || c.aliases.some((a) => a.includes(q))
   })
 }
 
 export function characterSummary(list: CharacterLike[]): { total: number; lead: number; support: number; npc: number } {
+  // 主角/配角/NPC 只统计 cast 角色；旁白单列（总数仍含旁白，页面额外显示「旁白 1」）
+  const cast = list.filter((c) => !c.isNarrator)
   return {
     total: list.length,
-    lead: list.filter((c) => c.importance === 'lead').length,
-    support: list.filter((c) => c.importance === 'support').length,
-    npc: list.filter((c) => c.importance === 'npc').length
+    lead: cast.filter((c) => c.importance === 'lead').length,
+    support: cast.filter((c) => c.importance === 'support').length,
+    npc: cast.filter((c) => c.importance === 'npc').length
   }
 }
 
@@ -92,8 +100,9 @@ export function characterStateLabel(c: CharacterLike): string {
 
 /**
  * 「一键生成 NPC 人设图」的候选：只挑重要度是 NPC、且该角色还没有人设图的角色。
+ * 旁白只给音色、不出人设图，永远不进这个批量。
  * 传入的 list 一般已经排好序（主角 → 配角 → NPC），这里保持原顺序串行生成。
  */
 export function npcWithoutSheet(list: CharacterLike[], hasImage: (name: string) => boolean): CharacterLike[] {
-  return list.filter((c) => c.importance === 'npc' && !hasImage(c.name))
+  return list.filter((c) => !c.isNarrator && c.importance === 'npc' && !hasImage(c.name))
 }

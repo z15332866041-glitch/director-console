@@ -229,10 +229,21 @@ const CHARACTER_APPEARANCE_SQL = `
 ALTER TABLE character ADD COLUMN appearance TEXT;
 `
 
+/**
+ * 旁白：每个项目固定一条，只给音色、不出人设图。
+ * narrator_use_lead = 「旁白使用主角音色」开关；部分唯一索引兜住“每项目一条”。
+ */
+const CHARACTER_NARRATOR_SQL = `
+ALTER TABLE character ADD COLUMN is_narrator INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE character ADD COLUMN narrator_use_lead INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_character_narrator ON character(project_id) WHERE is_narrator = 1;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
   { version: 3, name: 'generation_error_message', sql: ERROR_MSG_SQL },
   { version: 4, name: 'character_library', sql: CHARACTER_SQL },
-  { version: 5, name: 'character_appearance', sql: CHARACTER_APPEARANCE_SQL }
+  { version: 5, name: 'character_appearance', sql: CHARACTER_APPEARANCE_SQL },
+  { version: 6, name: 'character_narrator', sql: CHARACTER_NARRATOR_SQL }
 ]

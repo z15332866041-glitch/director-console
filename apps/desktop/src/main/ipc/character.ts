@@ -34,6 +34,11 @@ export function registerCharacterChannels(
     (input) => svc.setImportance(input)
   )
   register(
+    IPC.character.setNarrator,
+    z.object({ projectPath: z.string().min(1), useLead: z.boolean() }),
+    (input) => svc.setNarratorUseLead(input)
+  )
+  register(
     IPC.character.generateViews,
     z.object({
       projectPath: z.string().min(1),

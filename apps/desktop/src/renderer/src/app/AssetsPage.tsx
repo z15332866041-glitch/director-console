@@ -78,6 +78,15 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     warnings: string[]
   } | null>(null)
   const [issues, setIssues] = useState<{ level: string; code: string; message: string }[] | null>(null)
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkProgress, setBulkProgress] = useState<{ index: number; total: number; name: string } | null>(null)
+  const [bulkSummary, setBulkSummary] = useState<{
+    total: number
+    generated: number
+    failed: number
+    skipped: number
+    items: { name: string; kind: string; variant: string; status: string; message?: string }[]
+  } | null>(null)
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
@@ -127,6 +136,15 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     if (!projectPath) return
     setUsage(null)
     void loadUsage()
+  }, [projectPath])
+
+  // 一键生成进度：主进程逐张推送（只认资产页的 progress scope）
+  useEffect(() => {
+    if (!projectPath) return
+    return window.dc.asset.onProgress((progress) => {
+      if (progress.scope !== 'assetImages') return
+      setBulkProgress({ index: progress.index, total: progress.total, name: progress.name })
+    })
   }, [projectPath])
 
   const cards = useMemo(() => buildAssetCards(assets, usage ?? { byAsset: {}, bySegment: {} }), [assets, usage])
@@ -222,6 +240,35 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const generateMissing = async (): Promise<void> => {
+    if (!projectPath) return
+    setBulkBusy(true)
+    setBulkProgress(null)
+    setBulkSummary(null)
+    const r = await window.dc.asset.generateMissing({ projectPath })
+    setBulkBusy(false)
+    if (r.ok) {
+      setBulkSummary({
+        total: r.data.total,
+        generated: r.data.generated,
+        failed: r.data.failed,
+        skipped: r.data.skipped,
+        items: r.data.items
+      })
+      toast.ok(`一键生成完成：成功 ${r.data.generated}，失败 ${r.data.failed}`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const savePrompt = async (assetId: string, prompt: string): Promise<void> => {
+    if (!projectPath) return
+    const r = await window.dc.asset.updatePrompt({ projectPath, assetId, prompt })
+    if (r.ok) {
+      toast.ok('提示词已保存')
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const importGenRefs = async (): Promise<void> => {
     if (!projectPath) return
     const r = await window.dc.asset.pick({ multiple: true })
@@ -313,8 +360,42 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
           <Button type="button" variant="ghost" onClick={() => void checkConsistency()}>
             一致性检查
           </Button>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => void generateMissing()}
+            disabled={bulkBusy}
+          >
+            {bulkBusy ? '生成缺失图中…' : '一键生成缺失场景/物品图'}
+          </Button>
           <span className="muted small">同名重复添加会给该资产再追加一张图。</span>
         </div>
+
+        {bulkBusy ? (
+          <p className="inline-note">
+            {bulkProgress
+              ? `一键生成中 ${bulkProgress.index}/${bulkProgress.total}：${bulkProgress.name}`
+              : '准备生成缺失场景/物品图…'}
+          </p>
+        ) : null}
+        {bulkSummary ? (
+          <div className="panel-inner">
+            <h3>
+              一键生成结果：成功 {bulkSummary.generated} · 失败 {bulkSummary.failed} · 跳过 {bulkSummary.skipped}
+            </h3>
+            {bulkSummary.failed > 0 ? (
+              <ul className="issue-list">
+                {bulkSummary.items
+                  .filter((item) => item.status === 'failed')
+                  .map((item) => (
+                    <li key={item.name} className="issue-warn">
+                      {item.name}（{kindLabel(item.kind)}）：{item.message ?? '生成失败'}
+                    </li>
+                  ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
 
         {assets.length === 0 ? (
           <EmptyState title="还没有资产" hint="先添加角色/场景参考图，再绑定到分镜段。" />
@@ -534,6 +615,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
           onClose={() => setOpenId(null)}
           onBind={(toSegment) => void bindAsset(openCard.asset.id, toSegment)}
           onUnbind={(fromSegment) => void unbindAsset(openCard.asset.id, fromSegment)}
+          onSavePrompt={(prompt) => void savePrompt(openCard.asset.id, prompt)}
         />
       ) : null}
     </>
@@ -583,7 +665,8 @@ function AssetLightbox({
   busy,
   onClose,
   onBind,
-  onUnbind
+  onUnbind,
+  onSavePrompt
 }: {
   card: AssetCard
   usage: AssetUsage | null
@@ -591,11 +674,15 @@ function AssetLightbox({
   onClose: () => void
   onBind: (segmentNo: number) => void
   onUnbind: (segmentNo: number) => void
+  onSavePrompt: (prompt: string) => void
 }): React.JSX.Element {
   const [index, setIndex] = useState(0)
   const [target, setTarget] = useState('1')
+  const initialPrompt = typeof card.asset.features?.['prompt'] === 'string' ? (card.asset.features['prompt'] as string) : ''
+  const [promptDraft, setPromptDraft] = useState(initialPrompt)
   const images = card.asset.images
   const current = images[Math.min(index, Math.max(0, images.length - 1))]
+  const editablePrompt = card.asset.kind === 'scene' || card.asset.kind === 'prop'
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -650,6 +737,29 @@ function AssetLightbox({
                   <img src={mediaUrl(img.path)} alt={`${card.asset.name} 缩略图 ${i + 1}`} loading="lazy" />
                 </button>
               ))}
+            </div>
+          ) : null}
+
+          {editablePrompt ? (
+            <div>
+              <div className="section-title">提示词</div>
+              <textarea
+                className="prompt-editor"
+                rows={3}
+                value={promptDraft}
+                onChange={(e) => setPromptDraft(e.target.value)}
+                aria-label="提示词"
+              />
+              <div className="row row-tight">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => onSavePrompt(promptDraft)}
+                  disabled={busy || promptDraft.trim() === initialPrompt.trim()}
+                >
+                  保存提示词
+                </Button>
+              </div>
             </div>
           ) : null}
 

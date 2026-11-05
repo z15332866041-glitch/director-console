@@ -96,10 +96,28 @@ function setPrompt(projects: Projects, project: { path: string }, text: string, 
   ).run(`auto-prompt-${segmentNo}-${rev}`, seg, rev, text)
 }
 
-function image(root: string, name: string): string {
-  const file = join(root, `${name}.png`)
-  writeFileSync(file, Buffer.from(name))
-  return file
+/** 直接写库 + 写项目内的图，跳过 upsert 的 Git 提交，让 manifest 用例保持毫秒级。 */
+function seedAsset(
+  projects: Projects,
+  project: { path: string },
+  kind: 'character' | 'scene' | 'prop',
+  name: string,
+  files: string[] = [name]
+): { id: string; images: string[] } {
+  const dir = join(project.path, '资产', kind)
+  mkdirSync(dir, { recursive: true })
+  const images = files.map((file, i) => {
+    const rel = `资产/${kind}/${name}-${i}.png`
+    writeFileSync(join(project.path, rel), Buffer.from(file))
+    return { path: rel, sha256: '0'.repeat(64), bytes: Buffer.byteLength(file) }
+  })
+  const id = `asset-${kind}-${name}`
+  dbOf(projects, project)
+    .prepare(
+      'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, (SELECT id FROM project LIMIT 1), ?, ?, ?, ?, ?, ?)'
+    )
+    .run(id, kind, name, '[]', JSON.stringify(images), '{}', images.length ? 'ready' : 'missing')
+  return { id, images: images.map((x) => x.path) }
 }
 
 describe('assetService', () => {
@@ -115,10 +133,10 @@ describe('assetService', () => {
   })
 
   it('auto-resolves character, scene and prop references with source labels', async () => {
-    const { root, projects, project, assets } = await setup()
-    assets.upsert({ projectPath: project.path, kind: 'character', name: '赵建飞', filePath: image(root, 'zhao') })
-    assets.upsert({ projectPath: project.path, kind: 'scene', name: '便利店门口', filePath: image(root, 'store') })
-    assets.upsert({ projectPath: project.path, kind: 'prop', name: '牛皮纸袋', filePath: image(root, 'bag') })
+    const { projects, project, assets } = await setup()
+    seedAsset(projects, project, 'character', '赵建飞')
+    seedAsset(projects, project, 'scene', '便利店门口')
+    seedAsset(projects, project, 'prop', '牛皮纸袋')
     setScene(projects, project, '便利店门口')
     addShot(projects, project, '赵建飞', 2)
     setPrompt(projects, project, '赵建飞拿起牛皮纸袋，走出便利店门口。')
@@ -133,44 +151,38 @@ describe('assetService', () => {
   })
 
   it('keeps manual cast first and dedupes it against auto references', async () => {
-    const { root, projects, project, assets } = await setup()
-    const xiao = assets.upsert({ projectPath: project.path, kind: 'character', name: '小明', filePath: image(root, 'xiao') })
+    const { projects, project, assets } = await setup()
+    const xiao = seedAsset(projects, project, 'character', '小明')
     assets.bind({ projectPath: project.path, segmentNo: 1, assetIds: [xiao.id] })
     addShot(projects, project, '小明', 2)
-    assets.upsert({ projectPath: project.path, kind: 'scene', name: '客厅', filePath: image(root, 'living') })
+    seedAsset(projects, project, 'scene', '客厅')
     setScene(projects, project, '客厅')
-    assets.upsert({ projectPath: project.path, kind: 'prop', name: '手机', filePath: image(root, 'phone') })
+    seedAsset(projects, project, 'prop', '手机')
     setPrompt(projects, project, '小明拿起手机。')
 
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
     expect(m.refs.map((r) => r.source)).toEqual(['手动', '场景:客厅', '道具:手机'])
     expect(m.refs[0]?.manual).toBe(true)
     // 手动图和自动图是同一张时只保留手动那条
-    expect(m.refs.filter((r) => r.path === xiao.images[0]?.path)).toHaveLength(1)
+    expect(m.refs.filter((r) => r.path === xiao.images[0])).toHaveLength(1)
     projects.close({ path: project.path })
   })
 
   it('uses the latest character portrait when the same character has multiple images', async () => {
-    const { root, projects, project, assets } = await setup()
-    assets.upsert({ projectPath: project.path, kind: 'character', name: '小明', filePath: image(root, 'xiao-1') })
-    const second = assets.upsert({
-      projectPath: project.path,
-      kind: 'character',
-      name: '小明',
-      filePath: image(root, 'xiao-2')
-    })
+    const { projects, project, assets } = await setup()
+    const second = seedAsset(projects, project, 'character', '小明', ['xiao-1', 'xiao-2'])
     addShot(projects, project, '小明', 2)
 
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
     expect(m.refs).toHaveLength(1)
-    expect(m.refs[0]?.path).toBe(second.images[second.images.length - 1]?.path)
-    expect(m.refs[0]?.path).not.toBe(second.images[0]?.path)
+    expect(m.refs[0]?.path).toBe(second.images[second.images.length - 1])
+    expect(m.refs[0]?.path).not.toBe(second.images[0])
     projects.close({ path: project.path })
   })
 
   it('matches scene assets by containment when names are not identical', async () => {
-    const { root, projects, project, assets } = await setup()
-    assets.upsert({ projectPath: project.path, kind: 'scene', name: '便利店门口-白天', filePath: image(root, 'store-day') })
+    const { projects, project, assets } = await setup()
+    seedAsset(projects, project, 'scene', '便利店门口-白天')
     setScene(projects, project, '便利店门口')
 
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
@@ -181,8 +193,8 @@ describe('assetService', () => {
   })
 
   it('adds a prop only when its name appears in the prompt text', async () => {
-    const { root, projects, project, assets } = await setup()
-    assets.upsert({ projectPath: project.path, kind: 'prop', name: '牛皮纸袋', filePath: image(root, 'bag') })
+    const { projects, project, assets } = await setup()
+    seedAsset(projects, project, 'prop', '牛皮纸袋')
 
     const empty = assets.manifest({ projectPath: project.path, segmentNo: 1 })
     expect(empty.refs).toEqual([])
@@ -198,9 +210,9 @@ describe('assetService', () => {
   })
 
   it('skips narration and unknown speakers', async () => {
-    const { root, projects, project, assets } = await setup()
-    assets.upsert({ projectPath: project.path, kind: 'character', name: '旁白', filePath: image(root, 'narrator') })
-    assets.upsert({ projectPath: project.path, kind: 'character', name: '未知', filePath: image(root, 'unknown') })
+    const { projects, project, assets } = await setup()
+    seedAsset(projects, project, 'character', '旁白')
+    seedAsset(projects, project, 'character', '未知')
     addShot(projects, project, '旁白', 2)
     addShot(projects, project, '未知', 3)
     addShot(projects, project, null, 4)
@@ -211,9 +223,9 @@ describe('assetService', () => {
   })
 
   it('puts lead characters before supporting characters', async () => {
-    const { root, projects, project, assets } = await setup()
-    assets.upsert({ projectPath: project.path, kind: 'character', name: '张敏', filePath: image(root, 'zhang') })
-    assets.upsert({ projectPath: project.path, kind: 'character', name: '赵建飞', filePath: image(root, 'zhao') })
+    const { projects, project, assets } = await setup()
+    seedAsset(projects, project, 'character', '张敏')
+    seedAsset(projects, project, 'character', '赵建飞')
     const db = dbOf(projects, project)
     const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
     db.prepare('INSERT INTO character (id, project_id, name, aliases, importance) VALUES (?, ?, ?, ?, ?)').run(
@@ -239,10 +251,10 @@ describe('assetService', () => {
   })
 
   it('caps the merged reference list at nine images', async () => {
-    const { root, projects, project, assets } = await setup()
+    const { projects, project, assets } = await setup()
     for (let i = 1; i <= 12; i++) {
       const name = `角色${i}`
-      assets.upsert({ projectPath: project.path, kind: 'character', name, filePath: image(root, `c-${i}`) })
+      seedAsset(projects, project, 'character', name)
       addShot(projects, project, name, i + 1)
     }
 

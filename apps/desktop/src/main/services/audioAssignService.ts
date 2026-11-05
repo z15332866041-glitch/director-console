@@ -5,6 +5,7 @@ import { appError } from '@dc/contracts'
 import { AUDIO_LIMITS, allocateAudioRefs, validateAudioPlan } from '@dc/core'
 import type { AudioAllocation, AudioTarget, VoiceSample } from '@dc/core'
 import { commitAll } from './workspaceService'
+import { readNarrator } from './narrator'
 
 export interface SegmentAllocation extends AudioAllocation {
   segmentNo: number
@@ -53,11 +54,14 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
         r.importance as 'lead' | 'support' | 'npc'
       ])
     )
+    // 旁白：优先旁白自己的 10s 样本；勾了使用主角音色 / 无有效样本才回退主角
+    const narrator = readNarrator(db)
     const allocation = allocateAudioRefs(speakers, samplesOf(db), {
       maxClips: limits.maxClips,
       maxTotalSec: limits.maxTotalSec,
       perClipMax: limits.perClipMax,
-      importance
+      importance,
+      narrator: narrator ? { name: narrator.name, aliases: narrator.aliases, useLead: narrator.useLead } : undefined
     })
     const check = validateAudioPlan(target, {
       clipCount: allocation.clips.length,

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { createAudioAssignService } from './audioAssignService'
 import { createVoiceService } from './voiceService'
+import { createCharacterService } from './characterService'
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), 'dc-assign-'))
@@ -22,7 +23,15 @@ function setup() {
   const voice = createVoiceService({ getDb: (p) => projects.getDb(p) })
   voice.add({ projectPath: project.path, character: '小明', sourcePath: src, durationSec: 10, isLead: true })
   voice.add({ projectPath: project.path, character: '小红', sourcePath: src, durationSec: 5 })
-  return { projects, project, assign: createAudioAssignService({ getDb: (p) => projects.getDb(p) }) }
+  return {
+    projects,
+    project,
+    db,
+    src,
+    voice,
+    characters: createCharacterService({ getDb: (p) => projects.getDb(p) }),
+    assign: createAudioAssignService({ getDb: (p) => projects.getDb(p) })
+  }
 }
 
 describe('audioAssignService', () => {
@@ -58,6 +67,59 @@ describe('audioAssignService', () => {
     const { projects, project, assign } = setup()
     const all = assign.allocateAll({ projectPath: project.path })
     expect(all).toHaveLength(1)
+    projects.close({ path: project.path })
+  })
+})
+
+describe('audioAssignService 旁白', () => {
+  it('段里有旁白时优先旁白样本（即使主角也在场）', () => {
+    const { projects, project, db, src, voice, assign } = setup()
+    db.prepare("UPDATE shot SET speaker = '旁白' WHERE id = 'h2'").run()
+    voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 10 })
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
+    expect(r.speakers).toEqual(['小明', '旁白'])
+    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
+    expect(r.totalSec).toBe(10)
+    projects.close({ path: project.path })
+  })
+
+  it('勾选「旁白使用主角音色」后回退主角的 10s 样本', () => {
+    const { projects, project, db, src, voice, characters, assign } = setup()
+    db.prepare("UPDATE shot SET speaker = '旁白' WHERE id = 'h2'").run()
+    voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 10 })
+    characters.setNarratorUseLead({ projectPath: project.path, useLead: true })
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
+    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
+    expect(r.note).toContain('主角音色')
+    projects.close({ path: project.path })
+  })
+
+  it('旁白没有有效样本时回退主角', () => {
+    const { projects, project, db, src, voice, assign } = setup()
+    db.prepare("UPDATE shot SET speaker = '旁白' WHERE id = 'h2'").run()
+    voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 5 })
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
+    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
+    expect(r.note).toContain('回退主角')
+    projects.close({ path: project.path })
+  })
+
+  it('旁白和主角都没有 10s 样本 → 本段不分配', () => {
+    const { projects, project, db, assign } = setup()
+    db.prepare("DELETE FROM voice_profile WHERE character_id = '小明'").run()
+    db.prepare("UPDATE shot SET speaker = '旁白' WHERE id = 'h1'").run()
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
+    expect(r.clips).toHaveLength(0)
+    expect(r.note).toContain('都没有 ≥10s')
+    projects.close({ path: project.path })
+  })
+
+  it('抽取出的叙述者说话时也用旁白样本', () => {
+    const { projects, project, db, src, voice, assign } = setup()
+    db.prepare("UPDATE shot SET speaker = '叙述者' WHERE id = 'h2'").run()
+    voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 10 })
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
+    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
     projects.close({ path: project.path })
   })
 })

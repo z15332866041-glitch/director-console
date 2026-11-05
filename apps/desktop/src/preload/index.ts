@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { IpcRendererEvent } from 'electron'
 import { IPC } from '@dc/contracts/channels'
 
 type DcResult<T> =
@@ -59,6 +60,8 @@ const api = {
     }): Promise<DcResult<unknown>> => invoke(IPC.character.upsert, input),
     setImportance: (input: { projectPath: string; name: string; importance: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.character.setImportance, input),
+    setNarrator: (input: { projectPath: string; useLead: boolean }): Promise<DcResult<unknown>> =>
+      invoke(IPC.character.setNarrator, input),
     generateViews: (input: {
       projectPath: string
       name: string
@@ -194,6 +197,17 @@ const api = {
       kind?: 'generated' | 'character' | 'scene' | 'prop'
       name?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.generate, input),
+    generateMissing: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.asset.generateMissing, input),
+    updatePrompt: (input: { projectPath: string; assetId: string; prompt: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.asset.updatePrompt, input),
+    onProgress: (handler: (payload: unknown) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, payload: unknown): void => handler(payload)
+      ipcRenderer.on(IPC.event.progress, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC.event.progress, listener)
+      }
+    },
     manifest: (input: { projectPath: string; segmentNo: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.manifest, input),
     consistency: (input: { projectPath: string }): Promise<DcResult<unknown>> =>

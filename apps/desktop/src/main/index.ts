@@ -71,6 +71,7 @@ import {
 import { createProviderProbes } from './services/providerProbes'
 import { createWorkflowService } from './services/workflowService'
 import { createAssetService } from './services/assetService'
+import { createAssetImageGenerationService } from './services/assetImageGeneration'
 import { createImageService } from './services/imageService'
 import { createCharacterViewService } from './services/characterViewService'
 import { createPromptService } from './services/promptService'
@@ -571,7 +572,12 @@ if (!gotLock) {
         })
       }
     })
-    registerAssetChannels(assetService, imageService, getImageProvider)
+    registerAssetChannels(
+      assetService,
+      imageService,
+      getImageProvider,
+      createAssetImageGenerationService({ getDb: (p) => projectService.getDb(p), images: imageService })
+    )
 
     const characterService = createCharacterService({ getDb: (p) => projectService.getDb(p) })
     const storySettingService = createStorySettingService({ getDb: (p) => projectService.getDb(p) })

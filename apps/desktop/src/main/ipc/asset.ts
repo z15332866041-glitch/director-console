@@ -6,6 +6,7 @@ import { register } from './register'
 import type { AssetKind, AssetService } from '../services/assetService'
 import { MAX_IMAGE_REFERENCES } from '../services/imageService'
 import type { ImageGenProvider, ImageService } from '../services/imageService'
+import type { AssetImageGenerationService } from '../services/assetImageGeneration'
 
 const project = z.object({ projectPath: z.string().min(1) })
 const imageKind = z.enum(['generated', 'character', 'scene', 'prop'])
@@ -19,7 +20,12 @@ async function showImageDialog(options: OpenDialogOptions): Promise<string[]> {
   return r.canceled ? [] : r.filePaths
 }
 
-export function registerAssetChannels(svc: AssetService, images: ImageService, getProvider: () => ImageGenProvider): void {
+export function registerAssetChannels(
+  svc: AssetService,
+  images: ImageService,
+  getProvider: () => ImageGenProvider,
+  assetImages: AssetImageGenerationService
+): void {
   register(IPC.asset.list, project, ({ projectPath }) => svc.list({ projectPath }))
   register(
     IPC.asset.upsert,
@@ -68,4 +74,20 @@ export function registerAssetChannels(svc: AssetService, images: ImageService, g
     }),
     (input) => images.generate({ ...input, provider: getProvider() })
   )
+  register(
+    IPC.asset.updatePrompt,
+    project.extend({ assetId: z.string().min(1), prompt: z.string() }),
+    (input) => svc.setPrompt(input)
+  )
+  // 一键生成缺失场景/物品图：串行、失败不中断；进度通过 dc:event:progress 推给渲染层
+  register(IPC.asset.generateMissing, project, ({ projectPath }) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    return assetImages.generateMissing({
+      projectPath,
+      provider: getProvider(),
+      onProgress: (progress) => {
+        win?.webContents.send(IPC.event.progress, { scope: 'assetImages', ...progress })
+      }
+    })
+  })
 }

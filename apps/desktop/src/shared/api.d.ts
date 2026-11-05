@@ -71,6 +71,42 @@ export interface SetLlmInput {
   videoKeyProvider?: ProviderId
 }
 
+export interface AssetImageView {
+  id: string
+  kind: string
+  name: string
+  status: string
+  images: { path: string; sha256: string; bytes: number }[]
+  /** 场景/道具提示词、夜图变体信息等 */
+  features?: Record<string, unknown>
+}
+
+export interface AssetImageProgress {
+  scope: 'assetImages'
+  index: number
+  total: number
+  name: string
+  kind: 'scene' | 'prop'
+  variant: 'day' | 'night' | 'prop'
+  status: 'generated' | 'failed'
+}
+
+export interface AssetImageGenerationSummary {
+  total: number
+  generated: number
+  failed: number
+  skipped: number
+  items: {
+    assetId: string
+    name: string
+    kind: 'scene' | 'prop'
+    variant: 'day' | 'night' | 'prop'
+    status: 'generated' | 'failed' | 'skipped'
+    path?: string
+    message?: string
+  }[]
+}
+
 export interface DcApi {
   app: {
     getVersion(): Promise<DcResultOrError<string>>
@@ -110,6 +146,7 @@ export interface DcApi {
       notes?: string
     }): Promise<DcResultOrError<unknown>>
     setImportance(input: { projectPath: string; name: string; importance: 'lead' | 'support' | 'npc' }): Promise<DcResultOrError<unknown>>
+    setNarrator(input: { projectPath: string; useLead: boolean }): Promise<DcResultOrError<unknown>>
     generateViews(input: {
       projectPath: string
       name: string
@@ -361,10 +398,11 @@ export interface DcApi {
     update(input: { projectPath: string; id: string; slots: unknown[] }): Promise<DcResultOrError<unknown>>
   }
   asset: {
-    list(input: { projectPath: string }): Promise<
-      DcResultOrError<{ id: string; kind: string; name: string; status: string; images: { path: string; sha256: string; bytes: number }[] }[]>
-    >
+    list(input: { projectPath: string }): Promise<DcResultOrError<AssetImageView[]>>
     upsert(input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResultOrError<unknown>>
+    updatePrompt(input: { projectPath: string; assetId: string; prompt: string }): Promise<DcResultOrError<AssetImageView>>
+    generateMissing(input: { projectPath: string }): Promise<DcResultOrError<AssetImageGenerationSummary>>
+    onProgress(handler: (progress: AssetImageProgress) => void): () => void
     pick(input: { multiple?: boolean }): Promise<DcResultOrError<string[]>>
     bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): Promise<DcResultOrError<unknown>>
     gap(input: { projectPath: string }): Promise<DcResultOrError<{ segmentNo: number; reason: string }[]>>

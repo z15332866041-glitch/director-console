@@ -137,7 +137,9 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
       setDraft(r.data)
       setChecked({})
       setFocus(null)
-      toast.ok(`抽取完成：角色 ${r.data.characters.length} / 场景 ${r.data.scenes.length} / 台词 ${r.data.dialogue.length}`)
+      toast.ok(
+        `抽取完成：角色 ${r.data.characters.length} / 场景 ${r.data.scenes.length} / 道具 ${(r.data.props ?? []).length} / 台词 ${r.data.dialogue.length}`
+      )
     } else {
       const msg = `${r.error.code}: ${r.error.message}`
       setExtractError(msg)

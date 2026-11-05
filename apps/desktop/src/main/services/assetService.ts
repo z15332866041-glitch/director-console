@@ -2,8 +2,19 @@ import { createHash, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { appError, ScriptStructuredSchema } from '@dc/contracts'
+import {
+  appError,
+  ScriptStructuredSchema,
+  isNightSceneName,
+  isNightTimeValue,
+  nightSceneName,
+  sceneBaseName,
+  sceneIsNightOnly,
+  sceneTimeOfDay
+} from '@dc/contracts'
+import type { ScriptScene } from '@dc/contracts'
 import { commitAll } from './workspaceService'
+import { parseAssetFeatures } from './extractionAssetSync'
 
 export type AssetKind = 'character' | 'scene' | 'prop' | 'generated'
 
@@ -19,6 +30,8 @@ export interface AssetInfo {
   name: string
   status: string
   images: AssetImage[]
+  /** 资产特征：场景/道具的提示词、夜图变体信息等。 */
+  features: Record<string, unknown>
 }
 
 /** 参考图来源：手动绑定，或按角色/场景/道具自动解析。 */
@@ -37,6 +50,7 @@ export interface ManifestRef {
 export interface AssetService {
   list(input: { projectPath: string }): AssetInfo[]
   upsert(input: { projectPath: string; kind: AssetKind; name: string; filePath?: string }): AssetInfo
+  setPrompt(input: { projectPath: string; assetId: string; prompt: string }): AssetInfo
   bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): { segmentNo: number; cast: string[] }
   gap(input: { projectPath: string }): { segmentNo: number; reason: string }[]
   manifest(input: { projectPath: string; segmentNo: number }): { refs: ManifestRef[]; warnings: string[] }
@@ -54,6 +68,7 @@ interface AssetRow {
   name: string
   aliases: string[]
   images: AssetImage[]
+  features: Record<string, unknown>
 }
 
 interface ImageEntry {
@@ -90,6 +105,35 @@ function pathKey(projectPath: string, path: string): string {
   return process.platform === 'win32' ? abs.toLowerCase() : abs
 }
 
+/** 提示词里出现这些词时按夜景处理（场景 timeOfDay 只有「白天+夜晚」两可时用）。 */
+const NIGHT_PROMPT_RE = /夜晚|夜里|深夜|夜幕|入夜|晚上/
+
+/** 读取抽取结果里的场景表；旧数据/坏数据返回空数组，不影响 manifest。 */
+function extractionScenes(db: DatabaseSync): ScriptScene[] {
+  try {
+    const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
+      | { structured: string }
+      | undefined
+    if (!row) return []
+    const parsed = ScriptStructuredSchema.safeParse(JSON.parse(row.structured))
+    return parsed.success ? (parsed.data.extraction?.scenes ?? []) : []
+  } catch {
+    return []
+  }
+}
+
+/** 段场景是否夜戏：`场景名·夜` 后缀、抽取时段只有夜、或提示词明确写夜景。 */
+function isNightSceneSegment(scene: string, scenes: ScriptScene[], prompt: string): boolean {
+  if (isNightSceneName(scene)) return true
+  const base = sceneBaseName(scene)
+  const matched = scenes.find((item) => item.name.trim() === base)
+  if (matched && sceneIsNightOnly(matched)) return true
+  if (matched && sceneTimeOfDay(matched).some((value) => isNightTimeValue(value)) && NIGHT_PROMPT_RE.test(prompt)) {
+    return true
+  }
+  return NIGHT_PROMPT_RE.test(prompt)
+}
+
 export function createAssetService(deps: { getDb: (path: string) => DatabaseSync | null }): AssetService {
   function projectId(db: DatabaseSync): string {
     const row = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
@@ -103,12 +147,13 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       kind: String(row['kind']) as AssetKind,
       name: String(row['name']),
       status: String(row['status']),
-      images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : []
+      images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : [],
+      features: parseAssetFeatures(row['features'])
     }
   }
 
   function assetsOf(db: DatabaseSync): AssetRow[] {
-    const rows = db.prepare('SELECT id, kind, name, aliases, images FROM asset ORDER BY rowid').all() as Record<
+    const rows = db.prepare('SELECT id, kind, name, aliases, images, features FROM asset ORDER BY rowid').all() as Record<
       string,
       unknown
     >[]
@@ -117,7 +162,8 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       kind: String(row['kind']) as AssetKind,
       name: String(row['name']),
       aliases: parseAliases(row['aliases']),
-      images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : []
+      images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : [],
+      features: parseAssetFeatures(row['features'])
     }))
   }
 
@@ -198,32 +244,41 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       }
     }
 
-    // c. 段场景字段 → 最新一张场景图（先精确匹配，再允许包含匹配）
-    const scene = (seg.scene ?? '').trim()
-    if (scene) {
-      const sceneAssets = assets.filter((a) => a.kind === 'scene')
-      const names = [...new Set(sceneAssets.map((a) => a.name))]
-      let bestName: string | null = null
-      let bestScore = 0
-      for (const name of names) {
-        const score = name === scene ? 2 : name.includes(scene) || scene.includes(name) ? 1 : 0
-        if (score === 0) continue
-        if (bestName === null || score > bestScore || (score === bestScore && name.length < bestName.length)) {
-          bestName = name
-          bestScore = score
-        }
-      }
-      if (bestName) {
-        const entry = latestEntry(sceneAssets.filter((a) => a.name === bestName))
-        if (entry) add(entry.asset.id, entry.asset.name, entry.image, `场景:${scene}`, false)
-      }
-    }
-
-    // c. 提示词正文里出现的道具名，按首次出现位置排序
+    // 提示词正文：夜戏判定与道具自动匹配共用
     const promptRow = db
       .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
       .get(seg.id) as { text: string } | undefined
     const prompt = promptRow?.text ?? ''
+
+    // c. 段场景字段 → 场景图：夜戏优先 `场景名·夜`，没有夜图则回落基准图
+    const scene = (seg.scene ?? '').trim()
+    if (scene) {
+      const sceneAssets = assets.filter((a) => a.kind === 'scene')
+      const baseName = sceneBaseName(scene)
+      const dayAssets = sceneAssets.filter((a) => !isNightSceneName(a.name) && a.features['variant'] !== 'night')
+      const exact = (name: string): ImageEntry | null => latestEntry(sceneAssets.filter((a) => a.name === name))
+      const containment = (rows: AssetRow[], target: string): ImageEntry | null => {
+        const names = [...new Set(rows.map((a) => a.name))]
+        let bestName: string | null = null
+        let bestScore = 0
+        for (const name of names) {
+          const score = name === target ? 2 : name.includes(target) || target.includes(name) ? 1 : 0
+          if (score === 0) continue
+          if (bestName === null || score > bestScore || (score === bestScore && name.length < bestName.length)) {
+            bestName = name
+            bestScore = score
+          }
+        }
+        return bestName ? latestEntry(rows.filter((a) => a.name === bestName)) : null
+      }
+      const night = isNightSceneSegment(scene, extractionScenes(db), prompt)
+      const entry = night
+        ? exact(nightSceneName(baseName)) ?? exact(baseName) ?? containment(dayAssets, baseName)
+        : exact(baseName) ?? containment(dayAssets, scene)
+      if (entry) add(entry.asset.id, entry.asset.name, entry.image, `场景:${scene}`, false)
+    }
+
+    // c. 提示词正文里出现的道具名，按首次出现位置排序
     if (prompt) {
       const propAssets = assets.filter((a) => a.kind === 'prop')
       const names = [...new Set(propAssets.map((a) => a.name))]
@@ -305,7 +360,25 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
         )
       }
       commitAll(projectPath, `[⑤资产] 更新: ${kind}/${name}${filePath ? `（${basename(filePath)}）` : ''}`)
-      return { id, kind, name: name.trim(), status: images.length ? 'ready' : 'missing', images }
+      return {
+        id,
+        kind,
+        name: name.trim(),
+        status: images.length ? 'ready' : 'missing',
+        images,
+        features: parseAssetFeatures(existing?.['features'])
+      }
+    },
+
+    setPrompt({ projectPath, assetId, prompt }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db.prepare('SELECT * FROM asset WHERE id = ?').get(assetId) as Record<string, unknown> | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '找不到资产')
+      const features = { ...parseAssetFeatures(row['features']), prompt }
+      db.prepare('UPDATE asset SET features = ? WHERE id = ?').run(JSON.stringify(features), assetId)
+      commitAll(projectPath, `[⑤资产] 提示词: ${String(row['kind'])}/${String(row['name'])}`)
+      return rowToInfo({ ...row, features: JSON.stringify(features) })
     },
 
     bind({ projectPath, segmentNo, assetIds }) {

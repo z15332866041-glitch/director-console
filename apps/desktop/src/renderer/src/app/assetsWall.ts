@@ -12,6 +12,8 @@ export interface AssetLike {
   name: string
   status: string
   images: AssetImageLike[]
+  /** 场景/道具提示词、夜图变体信息等（旧数据可能没有） */
+  features?: Record<string, unknown>
 }
 
 /** manifest 运行时会带 assetId（共享声明里没列），这里按运行时形状取。 */

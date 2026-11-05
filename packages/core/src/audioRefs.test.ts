@@ -121,3 +121,94 @@ describe('角色重要度', () => {
     expect(r.clips).toHaveLength(0)
   })
 })
+
+describe('旁白', () => {
+  const n = (character: string, durationSec = 10, isLead = false) => ({
+    character,
+    path: `${character}-${durationSec}.wav`,
+    durationSec,
+    isLead
+  })
+
+  it('旁白自己的 10s 样本优先', () => {
+    const r = allocateAudioRefs(['旁白'], [n('旁白'), n('小明', 10, true)], {
+      narrator: { useLead: false },
+      importance: { 小明: 'lead' }
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
+    expect(r.totalSec).toBe(10)
+    expect(r.note).toContain('旁白优先')
+  })
+
+  it('旁白与主角同段时仍优先旁白（旁白不出人设图，不参与三人同框规则）', () => {
+    const r = allocateAudioRefs(['旁白', '小明', '小红'], [n('旁白'), n('小明', 10, true), n('小红')], {
+      narrator: { useLead: false },
+      importance: { 小明: 'lead', 小红: 'support' }
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
+    expect(r.missing).toEqual(['小明', '小红'])
+  })
+
+  it('勾选「旁白使用主角音色」后回退主角的 10s 样本', () => {
+    const r = allocateAudioRefs(['旁白'], [n('旁白'), n('小明', 10, true)], {
+      narrator: { useLead: true },
+      importance: { 小明: 'lead' }
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
+    expect(r.totalSec).toBe(10)
+    expect(r.note).toContain('主角音色')
+  })
+
+  it('旁白没有有效样本（<10s）时回退主角', () => {
+    const r = allocateAudioRefs(['旁白'], [n('旁白', 5), n('小明', 10, true)], {
+      narrator: { useLead: false },
+      importance: { 小明: 'lead' }
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
+    expect(r.note).toContain('回退主角')
+  })
+
+  it('叙述者 / 画外音别名按旁白处理，并使用旁白样本', () => {
+    for (const alias of ['叙述者', '画外音']) {
+      const r = allocateAudioRefs([alias], [n('旁白'), n('小明', 10, true)], {
+        narrator: { aliases: ['叙述者', '画外音'], useLead: false },
+        importance: { 小明: 'lead' }
+      })
+      expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
+    }
+  })
+
+  it('自定义别名也按旁白处理', () => {
+    const r = allocateAudioRefs(['老旁'], [n('旁白'), n('小明', 10, true)], {
+      narrator: { aliases: ['老旁'], useLead: false },
+      importance: { 小明: 'lead' }
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
+  })
+
+  it('旁白和主角都没有 10s → 不分配', () => {
+    const r = allocateAudioRefs(['旁白'], [n('旁白', 5), n('小明', 5, true)], {
+      narrator: { useLead: false },
+      importance: { 小明: 'lead' }
+    })
+    expect(r.clips).toHaveLength(0)
+    expect(r.note).toContain('都没有 ≥10s')
+  })
+
+  it('勾了使用主角音色但主角没有 10s → 不拿旁白样本顶替', () => {
+    const r = allocateAudioRefs(['旁白'], [n('旁白'), n('小明', 5, true)], {
+      narrator: { useLead: true },
+      importance: { 小明: 'lead' }
+    })
+    expect(r.clips).toHaveLength(0)
+    expect(r.note).toContain('主角没有')
+  })
+
+  it('没有旁白 speaker 时仍走原有规则', () => {
+    const r = allocateAudioRefs(['小明', '小红'], [n('小明', 10, true), n('小红')], {
+      narrator: { useLead: false },
+      importance: { 小明: 'lead', 小红: 'support' }
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
+  })
+})

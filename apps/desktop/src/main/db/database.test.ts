@@ -33,7 +33,7 @@ describe('openDatabase', () => {
     db.close()
   })
 
-  it('upgrades an existing v4 character library to v5 with appearance', () => {
+  it('upgrades an existing v4 character library to the latest schema (appearance + narrator)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dc-db-'))
     const dbPath = join(dir, 'app.db')
     const old = new DatabaseSync(dbPath)
@@ -45,9 +45,14 @@ describe('openDatabase', () => {
 
     const db = openDatabase(dbPath)
     const v = db.prepare('PRAGMA user_version').get() as { user_version: number }
-    expect(v.user_version).toBe(5)
+    expect(v.user_version).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
+    expect(v.user_version).toBeGreaterThanOrEqual(6)
     const columns = (db.prepare('PRAGMA table_info(character)').all() as { name: string }[]).map((r) => r.name)
     expect(columns).toContain('appearance')
+    expect(columns).toContain('is_narrator')
+    expect(columns).toContain('narrator_use_lead')
+    const narratorCol = db.prepare('PRAGMA table_info(character)').all() as { name: string; notnull: number }[]
+    expect(narratorCol.find((c) => c.name === 'is_narrator')?.notnull).toBe(1)
     db.close()
   })
 })

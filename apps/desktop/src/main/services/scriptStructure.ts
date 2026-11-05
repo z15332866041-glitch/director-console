@@ -11,7 +11,8 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
   "docType": "prose" | "shotlist" | "mixed",
   "setting": {"era": string?, "country": string?, "region": string?, "note": string?},
   "characters": [{"name": string, "aliases": string[], "appearance": string?, "voice": string?, "notes": string?}],
-  "scenes": [{"name": string, "era": string?, "light": string?, "mood": string?}],
+  "scenes": [{"name": string, "era": string?, "light": string?, "mood": string?, "prompt": string?, "timeOfDay": string[]?}],
+  "props": [{"name": string, "prompt": string?, "scene": string?}],
   "dialogue": [{"id": string, "sceneIndex": number, "speaker": string, "text": string, "kind": "dialogue"|"vo"|"action"}],
   "suggestions": string[]
 }
@@ -26,14 +27,17 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
    - setting.country：国家，如 "中国"；
    - setting.region：地域，如 "北方小城"、"南方县城"、"上海"；
    - setting.note：社会背景/题材，如 "市井现实"、"年代情感"。
-   线索不足时按 "当代"、"中国" 填写，不要留空。所有角色外形都必须服从这个设定。
+   线索不足时按 "当代"、"中国" 填写，不要留空。所有角色外形、场景提示词与道具提示词都必须服从这个设定。
 7. 每个角色都要写 appearance（给生图用的外形提示词），第一项必须是族裔与国家（例：「中国人，东亚面孔」），再写年龄、性别、脸型、发型、发色、身材、服装、气质；服装、发型、道具必须符合 setting 的年代与地域，不能写成外国人或与年代不符的现代潮牌。按重要度控制篇幅：
    - 主角：40–80 字；
    - 配角：25–50 字，突出最有辨识度的 3–5 项；
    - NPC（路人/保安/服务员/司机/群演等）：15–30 字，但同样必须带族裔与国家，且必须有区分度。
    不同 NPC 不得共用同一张脸、同一体型、同一服装风格，要给出各自不同的年龄、脸型、体型、发型、服装。
 8. 重要度判断：推动主线、出场最多的是主角；有名字、有多句台词的是配角；只出现一两次的路人式角色是 NPC。
-9. suggestions 给出 3–6 条需要人工确认的校验项（台词条数、场景缺素材、角色别名）。
+9. 每个场景写一份 prompt（给场景生成图的提示词，中文）：只写环境——地点、时间、光线、材质、陈设、年代与地域感；必须服从 setting（年代/国家/地域），不要出现外国人、外国街道或与年代不符的现代物件；不要出现任何人物、人脸、身体或人影。同一场景只写一份基准（白天）描述，之后由程序派生夜图，不要按镜头重复写不同版本。
+10. 每个场景判断 timeOfDay：剧本写白天/清晨/黄昏且以明亮光线为主写 ["day"]；夜景写 ["night"]；同一场景昼夜都出现写 ["day","night"]；判断不了写 ["day"]。
+11. 从剧本里提取实际出现的可辨识物品/道具（props），最多 12 件：name 用剧本里的叫法；prompt 描述外观、材质、颜色、新旧与年代特征，同样必须服从 setting；scene 填它主要出现的场景名（不确定可省略）。没有道具给空数组，不要编造剧本里没有的物品。
+12. suggestions 给出 3–6 条需要人工确认的校验项（台词条数、场景缺素材、角色别名、道具是否漏抽）。
 不要编造不存在的角色或台词。`
 
 export function buildExtractionRequest(structured: ScriptStructured): LlmRequest {

@@ -107,9 +107,77 @@ export const ScriptSceneSchema = z.object({
   name: z.string(),
   era: z.string().optional(),
   light: z.string().optional(),
-  mood: z.string().optional()
+  mood: z.string().optional(),
+  /** 场景基准生图提示词（中文，只写环境，不出现人物）。旧数据没有该字段。 */
+  prompt: z.string().optional(),
+  /** 该场景在剧本里出现的时段：'day' / 'night'，可同时出现。旧数据缺省按 ['day']。 */
+  timeOfDay: z.array(z.string()).optional()
 })
 export type ScriptScene = z.infer<typeof ScriptSceneSchema>
+
+/** 剧本里可提取的物品（道具）：提示词描述外观、材质、年代，供资产页一键生图。 */
+export const ScriptPropSchema = z.object({
+  name: z.string(),
+  prompt: z.string().optional(),
+  /** 该道具主要出现的场景名，无法判断时省略。 */
+  scene: z.string().optional()
+})
+export type ScriptProp = z.infer<typeof ScriptPropSchema>
+
+/* ---------- 场景/道具命名与昼夜判定 ---------- */
+
+/** 夜图变体后缀：基准图 `场景名`，夜图 `场景名·夜`。 */
+export const NIGHT_SCENE_SUFFIX = '·夜'
+
+/** `场景名` → `场景名·夜`（传入带后缀的名字时先去掉再拼，保持幂等）。 */
+export function nightSceneName(name: string): string {
+  return `${sceneBaseName(name)}${NIGHT_SCENE_SUFFIX}`
+}
+
+/** 名字是否已经是夜图变体。 */
+export function isNightSceneName(name: string): boolean {
+  return name.trim().endsWith(NIGHT_SCENE_SUFFIX)
+}
+
+/** `场景名·夜` → `场景名`；普通名字原样返回。 */
+export function sceneBaseName(name: string): string {
+  const trimmed = name.trim()
+  return trimmed.endsWith(NIGHT_SCENE_SUFFIX) ? trimmed.slice(0, -NIGHT_SCENE_SUFFIX.length) : trimmed
+}
+
+const NIGHT_WORDS = new Set(['night', '夜晚', '晚上', '深夜', '夜里', '夜幕', '入夜'])
+
+/** 单个时段值是否表示夜晚（兼容 LLM 返回中文）。 */
+export function isNightTimeValue(value: string): boolean {
+  return NIGHT_WORDS.has(value.trim().toLowerCase())
+}
+
+/** 场景时段，缺省 ['day']（兼容没有 timeOfDay 的旧抽取结果）。 */
+export function sceneTimeOfDay(scene: { timeOfDay?: string[] }): string[] {
+  const list = (scene.timeOfDay ?? []).map((value) => value.trim().toLowerCase()).filter(Boolean)
+  return list.length > 0 ? list : ['day']
+}
+
+/** 该场景是否需要夜图变体。 */
+export function sceneNeedsNight(scene: { timeOfDay?: string[] }): boolean {
+  return sceneTimeOfDay(scene).some((value) => NIGHT_WORDS.has(value))
+}
+
+/** 该场景是否只有夜晚时段（用于判断整场戏都是夜景）。 */
+export function sceneIsNightOnly(scene: { timeOfDay?: string[] }): boolean {
+  const list = sceneTimeOfDay(scene)
+  return list.length > 0 && list.every((value) => NIGHT_WORDS.has(value))
+}
+
+/** 夜图必须继承基准图构图：提示词强制带上这句约束（幂等）。 */
+export const NIGHT_SCENE_PROMPT_CONSTRAINT = '与参考图完全相同的构图、机位、物体位置，只把时间改为夜晚'
+
+export function buildNightScenePrompt(basePrompt: string): string {
+  const text = basePrompt.trim()
+  if (!text) return NIGHT_SCENE_PROMPT_CONSTRAINT
+  if (text.includes(NIGHT_SCENE_PROMPT_CONSTRAINT)) return text
+  return `${text}；${NIGHT_SCENE_PROMPT_CONSTRAINT}（夜间灯光，建筑与陈设位置不变）`
+}
 
 export const ScriptDialogueSchema = z.object({
   id: z.string(),
@@ -126,6 +194,8 @@ export const ScriptExtractionSchema = z.object({
   setting: StorySettingSchema.optional(),
   characters: z.array(ScriptCharacterSchema).default([]),
   scenes: z.array(ScriptSceneSchema).default([]),
+  /** 剧本里出现的可提取物品（道具）；旧抽取结果没有该字段时为 undefined。 */
+  props: z.array(ScriptPropSchema).optional(),
   dialogue: z.array(ScriptDialogueSchema).default([]),
   suggestions: z.array(z.string()).default([])
 })

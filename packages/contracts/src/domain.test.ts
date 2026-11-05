@@ -5,7 +5,13 @@ import {
   ScriptExtractionSchema,
   StorySettingSchema,
   VoiceProfileSchema,
-  WorkflowProfileSchema
+  WorkflowProfileSchema,
+  NIGHT_SCENE_PROMPT_CONSTRAINT,
+  buildNightScenePrompt,
+  nightSceneName,
+  sceneBaseName,
+  sceneNeedsNight,
+  sceneTimeOfDay
 } from './domain'
 
 describe('domain schemas', () => {
@@ -53,6 +59,47 @@ describe('domain schemas', () => {
     })
     expect(modern.setting?.era).toBe('1990年代')
     expect(modern.characters[0]?.appearance).toContain('中国人')
+  })
+
+  it('parses scene prompts, timeOfDay and props, and keeps old data compatible', () => {
+    const extraction = ScriptExtractionSchema.parse({
+      docType: 'prose',
+      characters: [],
+      scenes: [
+        { name: '客厅', prompt: '1990年代中国北方小城客厅，白天，木家具，暖光', timeOfDay: ['day', 'night'] },
+        { name: '巷口', prompt: '县城巷口，阴天，水泥墙，自行车' }
+      ],
+      props: [{ name: '搪瓷缸', prompt: '白底蓝边搪瓷缸，掉瓷，1990年代', scene: '客厅' }],
+      dialogue: [],
+      suggestions: []
+    })
+    expect(extraction.scenes[0]?.prompt).toContain('客厅')
+    expect(extraction.scenes[0]?.timeOfDay).toEqual(['day', 'night'])
+    expect(sceneTimeOfDay(extraction.scenes[1]!)).toEqual(['day'])
+    expect(sceneNeedsNight(extraction.scenes[0]!)).toBe(true)
+    expect(sceneNeedsNight(extraction.scenes[1]!)).toBe(false)
+    expect(extraction.props?.[0]).toMatchObject({ name: '搪瓷缸', scene: '客厅' })
+
+    // 旧抽取结果没有 prompt / timeOfDay / props 也能解析
+    const legacy = ScriptExtractionSchema.parse({
+      docType: 'prose',
+      characters: [],
+      scenes: [{ name: '客厅' }],
+      dialogue: [],
+      suggestions: []
+    })
+    expect(legacy.scenes[0]?.prompt).toBeUndefined()
+    expect(legacy.props).toBeUndefined()
+  })
+
+  it('derives day/night scene names and enforces the night prompt constraint', () => {
+    expect(nightSceneName('客厅')).toBe('客厅·夜')
+    expect(nightSceneName('客厅·夜')).toBe('客厅·夜')
+    expect(sceneBaseName('客厅·夜')).toBe('客厅')
+    expect(buildNightScenePrompt('1990年代客厅')).toContain(NIGHT_SCENE_PROMPT_CONSTRAINT)
+    // 幂等：已经带约束时不重复追加
+    const once = buildNightScenePrompt('1990年代客厅')
+    expect(buildNightScenePrompt(once)).toBe(once)
   })
 
   it('parses voice profile', () => {

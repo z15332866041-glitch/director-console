@@ -42,6 +42,8 @@ export const IPC = {
     bind: 'dc:asset:bind',
     gap: 'dc:asset:gap',
     generate: 'dc:asset:generate',
+    generateMissing: 'dc:asset:generateMissing',
+    updatePrompt: 'dc:asset:updatePrompt',
     pick: 'dc:asset:pick',
     manifest: 'dc:asset:manifest',
     consistency: 'dc:asset:consistency',
@@ -101,6 +103,7 @@ export const IPC = {
     list: 'dc:character:list',
     upsert: 'dc:character:upsert',
     setImportance: 'dc:character:setImportance',
+    setNarrator: 'dc:character:setNarrator',
     generateViews: 'dc:character:generateViews',
     remove: 'dc:character:remove'
   },

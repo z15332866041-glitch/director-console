@@ -46,8 +46,137 @@ export interface AudioAllocation {
   note: string
 }
 
+/* ---------- 旁白 ---------- */
+
+/** 角色库里固定的旁白条目名（每个项目一条，只给音色、不出人设图）。 */
+export const NARRATOR_NAME = '旁白'
+
+/** 抽取结果里常见的叙述者写法；用户也可以在旁白条目上补别名。 */
+export const NARRATOR_ALIASES = ['叙述者', '叙述', '画外音', '画外', '解说']
+
+const NARRATOR_PATTERN = /旁白|叙述|画外音/
+
+/**
+ * 判断一个 speaker 是否算旁白：固定名、内置别名，或旁白条目上自定义的别名。
+ * 抽取出的「叙述者」「画外音」都走旁白音色，不单独占角色。
+ */
+export function isNarratorSpeaker(name: string, aliases: readonly string[] = []): boolean {
+  const n = (name ?? '').trim()
+  if (!n) return false
+  if (n === NARRATOR_NAME || NARRATOR_ALIASES.includes(n)) return true
+  if (aliases.some((a) => a.trim() === n)) return true
+  return NARRATOR_PATTERN.test(n)
+}
+
+export interface NarratorAudioConfig {
+  /** 旁白音色样本挂在哪个角色名下，默认「旁白」 */
+  name?: string
+  /** 旁白条目的别名（剧本抽取出的叙述者等） */
+  aliases?: string[]
+  /** 勾选「旁白使用主角音色」 */
+  useLead?: boolean
+}
+
+const MIN_SAMPLE_SEC = 10
+
+/** 某角色可用的 10s 样本；与「10s 或没有」口径一致。 */
+function pickTenSec(samples: VoiceSample[], character: string, perClipMax: number): VoiceSample | null {
+  const candidates = samples
+    .filter((s) => s.character === character && s.durationSec >= MIN_SAMPLE_SEC && s.durationSec <= perClipMax)
+    .sort((a, b) => (b.isLead ? 1 : 0) - (a.isLead ? 1 : 0) || a.durationSec - b.durationSec)
+  return candidates[0] ?? null
+}
+
+/** 回退用：优先按重要度找主角，其次按样本上的 isLead 推断。 */
+function pickLeadTenSec(
+  samples: VoiceSample[],
+  importance: Record<string, 'lead' | 'support' | 'npc'> | undefined,
+  narratorName: string,
+  perClipMax: number
+): VoiceSample | null {
+  const leadNames = Object.keys(importance ?? {}).filter(
+    (name) => importance?.[name] === 'lead' && name !== narratorName
+  )
+  for (const name of leadNames) {
+    const sample = pickTenSec(samples, name, perClipMax)
+    if (sample) return sample
+  }
+  const inferred = samples
+    .filter(
+      (s) =>
+        s.character !== narratorName &&
+        s.isLead === true &&
+        s.durationSec >= MIN_SAMPLE_SEC &&
+        s.durationSec <= perClipMax
+    )
+    .sort((a, b) => a.durationSec - b.durationSec)
+  return inferred[0] ?? null
+}
+
+/**
+ * 旁白分配（用户定稿规则）：
+ * - 某段 speakers 含旁白（或叙述者别名）时，优先用旁白自己的 10s 样本；
+ * - 勾了「旁白使用主角音色」，或旁白没有有效 10s 样本 → 回退主角的 10s 样本；
+ * - 仍然只出一条 10s，旁白不参与「三人同框保主角」的多人分配（它本来就不出人设图）。
+ */
+function allocateNarratorAudio(input: {
+  speakers: string[]
+  samples: VoiceSample[]
+  narratorName: string
+  narratorAliases: string[]
+  useLead: boolean
+  perClipMax: number
+  maxTotalSec: number
+  importance?: Record<string, 'lead' | 'support' | 'npc'>
+}): AudioAllocation {
+  const { speakers, samples, narratorName, narratorAliases, useLead, perClipMax, maxTotalSec, importance } = input
+  const isNarrator = (c: string): boolean => isNarratorSpeaker(c, narratorAliases)
+  const others = speakers.filter((c) => !isNarrator(c))
+  const narratorSample = useLead ? null : pickTenSec(samples, narratorName, perClipMax)
+  const leadSample = pickLeadTenSec(samples, importance, narratorName, perClipMax)
+  const chosen = narratorSample ?? leadSample
+
+  if (!chosen) {
+    return {
+      clips: [],
+      totalSec: 0,
+      missing: speakers,
+      truncatedCharacters: [narratorName],
+      note: useLead
+        ? `旁白使用主角音色，但主角没有 ≥10s 样本，本段不分配`
+        : `「${narratorName}」和主角都没有 ≥10s 样本，本段不分配`
+    }
+  }
+
+  const duration = Math.min(10, chosen.durationSec, perClipMax, maxTotalSec)
+  if (duration < 10) {
+    return {
+      clips: [],
+      totalSec: 0,
+      missing: speakers,
+      truncatedCharacters: [chosen.character],
+      note: `「${chosen.character}」样本不足 10s，按规则不分配`
+    }
+  }
+
+  const clips = [{ ...chosen, durationSec: 10 }]
+  return {
+    clips,
+    totalSec: 10,
+    missing: others.filter((c) => c !== chosen.character),
+    truncatedCharacters: [],
+    note:
+      narratorSample !== null
+        ? `旁白优先：使用「${narratorName}」10s 样本`
+        : useLead
+          ? `旁白使用主角音色：使用「${chosen.character}」10s 样本`
+          : `「${narratorName}」没有 ≥10s 样本，回退主角「${chosen.character}」10s 样本`
+  }
+}
+
 /**
  * 参考音频分配（用户定稿规则：10s 或没有）
+ * - 某段 speakers 含旁白（或叙述者别名）：优先旁白 10s；勾了使用主角音色 / 旁白无样本才回退主角。
  * - 只给一个人：主角优先，其次配角；NPC 不参与。
  * - 主角 + 配角同段：只给主角 10s。
  * - 三人及以上同框：只给主角 10s。
@@ -63,11 +192,29 @@ export function allocateAudioRefs(
     maxTotalSec?: number
     perClipMax?: number
     importance?: Record<string, 'lead' | 'support' | 'npc'>
+    narrator?: NarratorAudioConfig
   } = {}
 ): AudioAllocation {
   const maxTotalSec = opts.maxTotalSec ?? 15
   const perClipMax = opts.perClipMax ?? 15
   const all = [...new Set(speakers.filter((s) => s && s !== '未知'))]
+
+  const narratorName = opts.narrator?.name ?? NARRATOR_NAME
+  const narratorAliases = opts.narrator?.aliases ?? []
+  const narratorSpeaker = all.find((c) => isNarratorSpeaker(c, narratorAliases))
+  if (narratorSpeaker) {
+    return allocateNarratorAudio({
+      speakers: all,
+      samples,
+      narratorName,
+      narratorAliases,
+      useLead: opts.narrator?.useLead === true,
+      perClipMax,
+      maxTotalSec,
+      importance: opts.importance
+    })
+  }
+
   const impOf = (c: string): 'lead' | 'support' | 'npc' | undefined => opts.importance?.[c]
   const byChar = (c: string): VoiceSample[] =>
     samples

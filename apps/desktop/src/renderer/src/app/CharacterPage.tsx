@@ -110,6 +110,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
   const sorted = useMemo(() => sortCharacters(rows), [rows])
   const filtered = useMemo(() => filterCharacters(sorted, filter, query), [sorted, filter, query])
   const summary = useMemo(() => characterSummary(rows), [rows])
+  const narratorCount = useMemo(() => rows.filter((r) => r.isNarrator).length, [rows])
   const visible = pageSlice(filtered, page, size)
   const maxSegments = useMemo(() => maxSegmentsOf(rows), [rows])
 
@@ -155,7 +156,8 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
     setPickedRefs([])
     setLocalRefs([])
     setViewBusy(null)
-    void ensureSegCast()
+    // 旁白没有参考图，不用算段引用
+    if (!row.isNarrator) void ensureSegCast()
   }
 
   if (!project) return <EmptyState title="尚未打开项目" hint="先到「项目」页新建或打开一个项目。" />
@@ -333,6 +335,80 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  /** 旁白专用开关：打开后分配音色时回退主角的 10s 样本 */
+  const setNarratorUseLead = async (row: CharacterLike, useLead: boolean): Promise<void> => {
+    const r = await window.dc.character.setNarrator({ projectPath, useLead })
+    if (r.ok) {
+      toast.ok(useLead ? '旁白改用主角音色' : '旁白使用自己的音色')
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  /** 选音频文件：写入下面的路径输入框，绑定仍走 voice.add（项目内落盘） */
+  const pickVoiceFile = async (): Promise<void> => {
+    const r = await window.dc.voice.pick({ multiple: false })
+    if (r.ok) {
+      if (r.data[0]) setVoicePath(r.data[0])
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  /** 音色面板：角色与旁白共用，旁白只多一个「删除」措辞 */
+  const voiceSection = (row: CharacterLike): React.JSX.Element => (
+    <div>
+      <div className="section-title">音色样本（统一 {VOICE_TARGET_SEC}s）</div>
+      {row.samples.length === 0 ? (
+        row.isNarrator ? null : (
+          <p className="inline-note">还没有音色样本。点底部「上传音色」，{VOICE_TARGET_SEC}s 才有效。</p>
+        )
+      ) : (
+        <div className="samples">
+          {row.samples.map((s) => {
+            const valid = sampleValid(s.durationSec)
+            return (
+              <div key={s.id} className={valid ? 'sample' : 'sample invalid'}>
+                <span className="dot" style={{ background: valid ? 'var(--ok)' : 'var(--danger)' }} />
+                <audio src={mediaUrl(s.path)} controls preload="none" />
+                <span className="dur">{valid ? `${s.durationSec}s` : `${s.durationSec}s 无效`}</span>
+                <Button type="button" variant="ghost" onClick={() => void removeVoice(s.id)}>
+                  {row.isNarrator ? '删除' : '解绑'}
+                </Button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {voicePanel ? (
+        <div className="row">
+          <Input
+            placeholder="音频绝对路径（wav/mp3，建议 10s）"
+            value={voicePath}
+            onChange={(e) => setVoicePath(e.target.value)}
+            style={{ minWidth: 180 }}
+          />
+          <Button type="button" variant="ghost" onClick={() => void pickVoiceFile()}>
+            选择
+          </Button>
+          <Input
+            value={voiceDuration}
+            onChange={(e) => setVoiceDuration(e.target.value)}
+            style={{ width: 80, flex: 'none' }}
+            aria-label="音色时长（秒）"
+          />
+          <Button
+            type="button"
+            onClick={() => void uploadVoice(row)}
+            disabled={busy || !voicePath.trim() || !sampleValid(Number(voiceDuration))}
+          >
+            {row.isNarrator ? (row.samples.length ? '替换' : '上传') : '绑定'}
+          </Button>
+          {!sampleValid(Number(voiceDuration)) ? (
+            <span className="inline-error">不足 {VOICE_TARGET_SEC}s 无效</span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+
   const settingLine =
     [storySetting?.era, storySetting?.country, storySetting?.region].filter(Boolean).join(' · ') || '当代 · 中国'
 
@@ -441,6 +517,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
           </Button>
           <span className="wall-summary">
             {summary.total} 个角色 · 主角 {summary.lead} · 配角 {summary.support} · NPC {summary.npc}
+            {narratorCount > 0 ? ` · 旁白 ${narratorCount}` : ''}
             {npcRun ? ` · NPC 进度 ${npcRun.done}/${npcRun.total}` : ''}
             {npcRun && npcRun.failed.length > 0 ? ` · 失败 ${npcRun.failed.length}` : ''}
           </span>
@@ -468,9 +545,37 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
           <>
             <div className="wall wall-char">
               {visible.map((row) => {
+                const badge = voiceBadge(row.samples)
+                if (row.isNarrator) {
+                  // 旁白卡片：没有人设图占位，只显示音色与出场统计
+                  return (
+                    <div
+                      key={row.id}
+                      className="card narrator"
+                      onClick={() => openDrawer(row)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') openDrawer(row)
+                      }}
+                    >
+                      <div className="body">
+                        <div className="name">
+                          <span className="nm">{row.name}</span>
+                          <span className={`voice ${badge.tone === 'ok' ? '' : badge.tone}`.trim()}>{badge.text}</span>
+                        </div>
+                        <div className="stats">
+                          {row.stats.segments} 段 / {row.stats.lines} 句
+                        </div>
+                        <div className="bar">
+                          <i style={{ width: `${presencePercent(row.stats.segments, maxSegments)}%` }} />
+                        </div>
+                      </div>
+                    </div>
+                  )
+                }
                 const asset = assetOf(row.name)
                 const images = asset?.images ?? []
-                const badge = voiceBadge(row.samples)
                 return (
                   <div
                     key={row.id}
@@ -525,30 +630,61 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
       <Drawer
         open={openName !== null && openRow !== undefined}
         title={openRow?.name ?? ''}
-        badge={openRow ? <span className={`role ${roleClass(openRow.importance)}`} style={{ position: 'static' }}>{IMPORTANCE_LABEL[openRow.importance]}</span> : null}
+        badge={
+          openRow && !openRow.isNarrator ? (
+            <span className={`role ${roleClass(openRow.importance)}`} style={{ position: 'static' }}>
+              {IMPORTANCE_LABEL[openRow.importance]}
+            </span>
+          ) : null
+        }
         onClose={() => setOpenName(null)}
         footer={
           openRow ? (
-            <>
-              <Button type="button" variant="primary" onClick={() => void bindImage(openRow)} disabled={busy}>
-                绑定人设图
+            openRow.isNarrator ? (
+              <Button type="button" variant="primary" onClick={() => setVoicePanel((v) => !v)}>
+                {voicePanel ? '收起上传' : openRow.samples.length ? '替换样本' : '上传样本'}
               </Button>
-              <Button type="button" onClick={() => setVoicePanel((v) => !v)}>
-                上传音色
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => void unbindRefs(openRow, openAsset, openRefSegs)}
-                disabled={busy || !openAsset || openRefSegs.length === 0}
-              >
-                解绑段引用
-              </Button>
-            </>
+            ) : (
+              <>
+                <Button type="button" variant="primary" onClick={() => void bindImage(openRow)} disabled={busy}>
+                  绑定人设图
+                </Button>
+                <Button type="button" onClick={() => setVoicePanel((v) => !v)}>
+                  上传音色
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => void unbindRefs(openRow, openAsset, openRefSegs)}
+                  disabled={busy || !openAsset || openRefSegs.length === 0}
+                >
+                  解绑段引用
+                </Button>
+              </>
+            )
           ) : null
         }
       >
         {openRow ? (
+          openRow.isNarrator ? (
+            <>
+              {voiceSection(openRow)}
+              <div className="row row-tight">
+                <label className="settings-switch">
+                  <input
+                    type="checkbox"
+                    checked={openRow.narratorUseLead === true}
+                    onChange={(e) => void setNarratorUseLead(openRow, e.target.checked)}
+                    aria-label="旁白使用主角音色"
+                  />
+                  <span className="settings-switch-track" aria-hidden="true">
+                    <span className="settings-switch-thumb" />
+                  </span>
+                  <span>旁白使用主角音色</span>
+                </label>
+              </div>
+            </>
+          ) : (
           <>
             <div>
               <div className="section-title">人设图（{openImages.length}）</div>
@@ -642,50 +778,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
               ) : null}
             </div>
 
-            <div>
-              <div className="section-title">音色样本（统一 {VOICE_TARGET_SEC}s）</div>
-              {openRow.samples.length === 0 ? (
-                <p className="inline-note">还没有音色样本。点底部「上传音色」，{VOICE_TARGET_SEC}s 才有效。</p>
-              ) : (
-                <div className="samples">
-                  {openRow.samples.map((s) => {
-                    const valid = sampleValid(s.durationSec)
-                    return (
-                      <div key={s.id} className={valid ? 'sample' : 'sample invalid'}>
-                        <span className={valid ? 'dot' : 'dot'} style={{ background: valid ? 'var(--ok)' : 'var(--danger)' }} />
-                        <audio src={mediaUrl(s.path)} controls preload="none" />
-                        <span className="dur">{valid ? `${s.durationSec}s` : `${s.durationSec}s 无效`}</span>
-                        <Button type="button" variant="ghost" onClick={() => void removeVoice(s.id)}>
-                          解绑
-                        </Button>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-              {voicePanel ? (
-                <div className="row">
-                  <Input
-                    placeholder="音频绝对路径（wav/mp3，建议 10s）"
-                    value={voicePath}
-                    onChange={(e) => setVoicePath(e.target.value)}
-                    style={{ minWidth: 180 }}
-                  />
-                  <Input
-                    value={voiceDuration}
-                    onChange={(e) => setVoiceDuration(e.target.value)}
-                    style={{ width: 80, flex: 'none' }}
-                    aria-label="音色时长（秒）"
-                  />
-                  <Button type="button" onClick={() => void uploadVoice(openRow)} disabled={busy || !voicePath.trim() || !sampleValid(Number(voiceDuration))}>
-                    绑定
-                  </Button>
-                  {!sampleValid(Number(voiceDuration)) ? (
-                    <span className="inline-error">不足 {VOICE_TARGET_SEC}s 无效</span>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
+            {voiceSection(openRow)}
 
             <dl className="kv">
               <dt>重要度</dt>
@@ -751,6 +844,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
             </dl>
             <p className="inline-note">{AUDIO_RULES.join('')}</p>
           </>
+          )
         ) : null}
       </Drawer>
     </>

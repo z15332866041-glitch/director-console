@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXTRACTION_SYSTEM, buildExtractionRequest, normalizeExtractionAppearance, parseDialogueFallback } from './scriptStructure'
+import { EXTRACTION_SYSTEM, buildExtractionRequest, normalizeExtractionAppearance, parseDialogueFallback, parseExtraction } from './scriptStructure'
 import type { ScriptStructured } from '@dc/contracts'
 
 function structured(texts: string[]): ScriptStructured {
@@ -27,6 +27,54 @@ describe('extraction prompt', () => {
     // NPC 也不能例外
     expect(EXTRACTION_SYSTEM).toContain('NPC')
     expect(EXTRACTION_SYSTEM).toContain('同样必须带族裔与国家')
+  })
+
+  it('asks for scene/prop prompts that follow the story setting, with no people in scenes', () => {
+    expect(EXTRACTION_SYSTEM).toContain('"prompt": string?')
+    expect(EXTRACTION_SYSTEM).toContain('"timeOfDay": string[]?')
+    expect(EXTRACTION_SYSTEM).toContain('"props"')
+    // 场景提示词：只写环境、不出现人物、同一场景只写一份基准
+    expect(EXTRACTION_SYSTEM).toContain('不要出现任何人物')
+    expect(EXTRACTION_SYSTEM).toContain('同一场景只写一份基准')
+    // 场景/道具都要服从 setting
+    expect(EXTRACTION_SYSTEM).toContain('场景提示词与道具提示词都必须服从这个设定')
+    expect(EXTRACTION_SYSTEM).toContain('道具')
+  })
+})
+
+describe('parseExtraction', () => {
+  it('parses scene prompt/timeOfDay and props', () => {
+    const out = parseExtraction({
+      docType: 'prose',
+      characters: [],
+      scenes: [
+        { name: '客厅', prompt: '1990年代中国北方小城客厅，白天，木家具', timeOfDay: ['day', 'night'] },
+        { name: '巷口', prompt: '县城巷口，阴天，水泥墙' }
+      ],
+      props: [
+        { name: '搪瓷缸', prompt: '白底蓝边搪瓷缸，掉瓷', scene: '客厅' },
+        { name: '油纸伞', prompt: '深棕色油纸伞，竹骨' }
+      ],
+      dialogue: [],
+      suggestions: []
+    })
+    expect(out.scenes[0]?.prompt).toContain('客厅')
+    expect(out.scenes[0]?.timeOfDay).toEqual(['day', 'night'])
+    expect(out.props).toHaveLength(2)
+    expect(out.props?.[0]?.scene).toBe('客厅')
+    expect(out.props?.[1]?.name).toBe('油纸伞')
+  })
+
+  it('keeps legacy extractions without prompt/props working', () => {
+    const out = parseExtraction({
+      docType: 'prose',
+      characters: [{ name: '小明' }],
+      scenes: [{ name: '客厅' }],
+      dialogue: [],
+      suggestions: []
+    })
+    expect(out.scenes[0]?.prompt).toBeUndefined()
+    expect(out.props).toBeUndefined()
   })
 })
 

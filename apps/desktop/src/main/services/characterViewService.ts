@@ -29,6 +29,7 @@ interface CharacterRow {
   aliases: string | null
   importance: string | null
   appearance: string | null
+  is_narrator: number
 }
 
 interface StoredImage {
@@ -70,9 +71,13 @@ export function createCharacterViewService(deps: {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const character = db
-        .prepare('SELECT name, aliases, importance, appearance FROM character WHERE name = ?')
+        .prepare('SELECT name, aliases, importance, appearance, is_narrator FROM character WHERE name = ?')
         .get(name) as CharacterRow | undefined
       if (!character) throw appError('validate', 'NOT_FOUND', `找不到角色：${name}`)
+      // 旁白只给音色，不出人设图
+      if (Number(character.is_narrator) === 1) {
+        throw appError('validate', 'VALIDATION', '旁白不出人设图，只绑音色')
+      }
 
       const aliases = parseJsonArray<string>(character.aliases)
       // 项目级故事设定（年代/国家/地域）：每次生图都现读，用户改完立即生效

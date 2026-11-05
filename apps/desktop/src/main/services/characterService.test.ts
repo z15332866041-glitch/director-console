@@ -63,3 +63,71 @@ describe('characterService appearance', () => {
     projects.close({ path: project.path })
   })
 })
+
+describe('characterService 旁白', () => {
+  it('list 自动补旁白并置顶，重复 list 仍只有一条', () => {
+    const { projects, project, characters } = setup()
+    const list = characters.list({ projectPath: project.path })
+    expect(list[0]?.isNarrator).toBe(true)
+    expect(list[0]?.name).toBe('旁白')
+    const again = characters.list({ projectPath: project.path })
+    expect(again.filter((c) => c.isNarrator)).toHaveLength(1)
+    projects.close({ path: project.path })
+  })
+
+  it('旁白可以没有任何人设图，upsert 不改重要度与外形', () => {
+    const { projects, project, characters } = setup()
+    const before = characters.list({ projectPath: project.path }).find((c) => c.isNarrator)
+    expect(before?.appearance).toBeNull()
+    expect(before?.samples).toEqual([])
+    const after = characters.upsert({ projectPath: project.path, name: '旁白', importance: 'lead', appearance: '不该写入' })
+    expect(after.isNarrator).toBe(true)
+    expect(after.importance).toBe(before?.importance)
+    expect(after.appearance).toBeNull()
+    projects.close({ path: project.path })
+  })
+
+  it('抽取出的叙述者并入旁白别名，不单独建角色、不写外形', () => {
+    const { projects, project, characters } = setup()
+    const db = projects.getDb(project.path)!
+    applyExtractedCharacters(db, [{ name: '叙述者', aliases: ['旁白君'], appearance: '不该写入' }])
+    const list = characters.list({ projectPath: project.path })
+    const narrator = list.find((c) => c.isNarrator)
+    expect(narrator?.aliases).toContain('叙述者')
+    expect(narrator?.aliases).toContain('旁白君')
+    expect(narrator?.appearance).toBeNull()
+    expect(list.some((c) => c.name === '叙述者')).toBe(false)
+    projects.close({ path: project.path })
+  })
+
+  it('旁白不能删除', () => {
+    const { projects, project, characters } = setup()
+    const narrator = characters.list({ projectPath: project.path }).find((c) => c.isNarrator)!
+    expect(() => characters.remove({ projectPath: project.path, id: narrator.id })).toThrowError(/旁白/)
+    projects.close({ path: project.path })
+  })
+
+  it('「旁白使用主角音色」写入并随 list 返回', () => {
+    const { projects, project, characters } = setup()
+    const r = characters.setNarratorUseLead({ projectPath: project.path, useLead: true })
+    expect(r.narratorUseLead).toBe(true)
+    expect(characters.list({ projectPath: project.path }).find((c) => c.isNarrator)?.narratorUseLead).toBe(true)
+    projects.close({ path: project.path })
+  })
+
+  it('旁白台词按别名（叙述者）一并统计', () => {
+    const { projects, project, characters } = setup()
+    const db = projects.getDb(project.path)!
+    const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+    db.prepare(
+      "INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, content_sec, status, current_version) VALUES ('s1', ?, 1, 15, 362, 15.08, 14.08, 'locked', 1)"
+    ).run(pid)
+    db.prepare("INSERT INTO shot (id, segment_id, no, dur_sec, visual, speaker, line) VALUES ('h1','s1',1,5,'a','旁白','很久以后。')").run()
+    db.prepare("INSERT INTO shot (id, segment_id, no, dur_sec, visual, speaker, line) VALUES ('h2','s1',2,5,'b','叙述者','他走了。')").run()
+    applyExtractedCharacters(db, [{ name: '叙述者', aliases: [] }])
+    const narrator = characters.list({ projectPath: project.path }).find((c) => c.isNarrator)
+    expect(narrator?.stats.segments).toBe(1)
+    expect(narrator?.stats.lines).toBe(2)
+    projects.close({ path: project.path })
+  })
+})

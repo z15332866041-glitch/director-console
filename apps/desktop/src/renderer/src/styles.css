@@ -446,6 +446,11 @@ textarea.prompt-editor:focus {
   gap: 14px;
 }
 
+/* 旁白没有人设图：卡片按内容高度顶对齐，不跟着角色卡拉高 */
+.wall-char .card.narrator {
+  align-self: start;
+}
+
 @media (max-width: 1450px) {
   .wall {
     grid-template-columns: repeat(4, minmax(0, 1fr));

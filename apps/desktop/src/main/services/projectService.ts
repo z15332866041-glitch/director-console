@@ -7,6 +7,7 @@ import type { Project, RecentProject } from '@dc/contracts'
 import { DB_DIR, DB_FILE, openDatabase } from '../db/database'
 import { commitAll, commitMessage, initRepo, isGitAvailable, ensureSkeleton } from './workspaceService'
 import { refreshMediaManifest } from './mediaManifest'
+import { ensureNarrator } from './narrator'
 
 const ILLEGAL = /[<>:"/\\|?*]/
 
@@ -107,6 +108,8 @@ export function createProjectService(opts: { recentFile: string }): ProjectServi
         db.close()
         throw appError('local', 'DB_CORRUPTED', `写入项目失败：${String(e)}`)
       }
+      // 每个项目固定一条「旁白」：只给音色，不出人设图
+      ensureNarrator(db)
       dbs.set(project.path, db)
       const warnings: string[] = []
       ensureSkeleton(project.path)
@@ -145,6 +148,8 @@ export function createProjectService(opts: { recentFile: string }): ProjectServi
         throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
       }
       dbs.set(target, db)
+      // 打开旧项目时补齐旁白（幂等）
+      ensureNarrator(db)
       const project = rowToProject(row)
       recordRecent(project)
       return project
