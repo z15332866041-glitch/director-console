@@ -6,6 +6,7 @@ import { createProjectService } from './projectService'
 import { createAssetService } from './assetService'
 import { createCharacterService } from './characterService'
 import { createCharacterViewService, MAX_DEFAULT_CHARACTER_REFERENCES } from './characterViewService'
+import { createStorySettingService } from './storySetting'
 import type { ImageGenProvider, ImageGenerateInput, ImageGenerateResult, ImageService } from './imageService'
 
 function fakeImages(): {
@@ -68,8 +69,9 @@ function setup() {
     assets.upsert({ projectPath: project.path, kind: 'character', name: '小明', filePath: f })
   }
   const fake = fakeImages()
+  const storySetting = createStorySettingService({ getDb })
   const views = createCharacterViewService({ getDb, images: fake.service })
-  return { root, projects, project, assets, characters, imageFiles, views, ...fake }
+  return { root, projects, project, assets, characters, storySetting, imageFiles, views, ...fake }
 }
 
 describe('characterViewService', () => {
@@ -84,6 +86,9 @@ describe('characterViewService', () => {
     expect(call?.prompt).toContain('三视图')
     expect(call?.prompt).toContain('白底')
     expect(call?.prompt).toContain('不含任何文字')
+    // 旧项目没有 setting 时用安全默认，并且提示词最前面就是故事设定
+    expect(call?.prompt.startsWith('故事设定：当代 · 中国。')).toBe(true)
+    expect(call?.prompt).toContain('中国人，东亚面孔')
     // 外形提示词优先于模板默认
     expect(call?.prompt).toContain('角色外形：30 岁男性，瘦长脸')
     expect(call?.prompt).toContain('明明')
@@ -127,6 +132,23 @@ describe('characterViewService', () => {
     expect(calls[1]?.prompt).toContain('角色外形：20 岁女性，鹅蛋脸，马尾')
     expect(calls[0]?.prompt).not.toBe(calls[1]?.prompt)
     expect(calls[0]?.prompt).toContain('群众角色')
+    projects.close({ path: project.path })
+  })
+
+  it('injects the project story setting at the front and updates immediately after editing', async () => {
+    const { projects, project, storySetting, views, calls, provider } = setup()
+    storySetting.set({
+      projectPath: project.path,
+      setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' }
+    })
+    await views.generate({ projectPath: project.path, name: '保安', variant: 'sheet', provider })
+    const prompt = calls[0]?.prompt ?? ''
+    expect(prompt.startsWith('故事设定：1990年代 · 中国 · 北方小城。')).toBe(true)
+    expect(prompt).toContain('中国人，东亚面孔')
+    expect(prompt).toContain('严格保持该族裔')
+    // 保安 appearance 没写族裔，但提示词里必须有国家约束
+    expect(prompt).toContain('角色外形：20 岁女性，鹅蛋脸，马尾，偏瘦，黑西装（族裔/国家：中国人，东亚面孔）')
+    expect(storySetting.get({ projectPath: project.path }).era).toBe('1990年代')
     projects.close({ path: project.path })
   })
 

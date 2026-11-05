@@ -108,7 +108,6 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
     <>
       <section className="panel">
         <h2>生产报告</h2>
-        <p className="subtitle">汇总分镜/提示词/审批/质检/用量/文件清单，输出 `报告/生产报告.md` 与 `manifest.json`。</p>
         <div className="row row-tight">
           <Button type="button" onClick={() => void generate()} disabled={busy}>
             {busy ? '生成中…' : '生成报告'}

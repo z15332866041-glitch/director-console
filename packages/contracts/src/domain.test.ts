@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   DialogueLineSchema,
   ProjectSchema,
+  ScriptExtractionSchema,
+  StorySettingSchema,
   VoiceProfileSchema,
   WorkflowProfileSchema
 } from './domain'
@@ -24,6 +26,33 @@ describe('domain schemas', () => {
       charBudget: 12
     })
     expect(l.rate).toBe(1)
+  })
+
+  it('parses an optional story setting with all fields optional', () => {
+    expect(StorySettingSchema.parse({})).toEqual({})
+    expect(StorySettingSchema.parse({ era: '1990年代', country: '中国', region: '北方小城' })).toMatchObject({
+      era: '1990年代',
+      country: '中国'
+    })
+    // 旧抽取结果没有 setting 也能解析
+    const legacy = ScriptExtractionSchema.parse({
+      docType: 'prose',
+      characters: [{ name: '小明' }],
+      scenes: [],
+      dialogue: [],
+      suggestions: []
+    })
+    expect(legacy.setting).toBeUndefined()
+    const modern = ScriptExtractionSchema.parse({
+      docType: 'prose',
+      setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' },
+      characters: [{ name: '保安', appearance: '中国人，东亚面孔，50 岁男性' }],
+      scenes: [],
+      dialogue: [],
+      suggestions: []
+    })
+    expect(modern.setting?.era).toBe('1990年代')
+    expect(modern.characters[0]?.appearance).toContain('中国人')
   })
 
   it('parses voice profile', () => {

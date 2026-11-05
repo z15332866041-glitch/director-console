@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Project } from '@dc/contracts'
+import type { Project, StorySetting } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { confirmDialog, toast } from '../ui/feedback'
@@ -72,6 +72,12 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
   const [voiceDuration, setVoiceDuration] = useState(String(VOICE_TARGET_SEC))
   const [voicePanel, setVoicePanel] = useState(false)
 
+  /** 项目级故事设定：角色库顶部一行，点击可就地编辑，保存后生图立即生效 */
+  const [storySetting, setStorySetting] = useState<StorySetting | null>(null)
+  const [settingOpen, setSettingOpen] = useState(false)
+  const [settingDraft, setSettingDraft] = useState<StorySetting>({})
+  const [settingSaving, setSettingSaving] = useState(false)
+
   /** 生成角色设定图（单张竖版 2:3）：生成中按钮转 loading */
   const [viewBusy, setViewBusy] = useState<'sheet' | null>(null)
   /** 一键生成 NPC 人设图的串行进度；null 表示没在跑 */
@@ -86,13 +92,15 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
-    const [c, a] = await Promise.all([
+    const [c, a, s] = await Promise.all([
       window.dc.character.list({ projectPath }),
-      window.dc.asset.list({ projectPath })
+      window.dc.asset.list({ projectPath }),
+      window.dc.storySetting.get({ projectPath })
     ])
     if (c.ok) setRows(c.data as unknown as CharacterLike[])
     else toast.error(`${c.error.code}: ${c.error.message}`)
     if (a.ok) setAssets(a.data as unknown as Asset[])
+    if (s.ok) setStorySetting(s.data)
   }
 
   useEffect(() => {
@@ -325,9 +333,73 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const settingLine =
+    [storySetting?.era, storySetting?.country, storySetting?.region].filter(Boolean).join(' · ') || '当代 · 中国'
+
+  const openSettingEditor = (): void => {
+    setSettingDraft({
+      era: storySetting?.era ?? '',
+      country: storySetting?.country ?? '',
+      region: storySetting?.region ?? '',
+      note: storySetting?.note ?? ''
+    })
+    setSettingOpen(true)
+  }
+
+  const saveStorySetting = async (): Promise<void> => {
+    if (!projectPath) return
+    setSettingSaving(true)
+    const r = await window.dc.storySetting.set({ projectPath, setting: settingDraft })
+    setSettingSaving(false)
+    if (r.ok) {
+      setStorySetting(r.data)
+      setSettingOpen(false)
+      toast.ok('已保存故事设定')
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   return (
     <>
       <section className="panel">
+        <div className="story-setting">
+          <button type="button" className="story-setting-line" onClick={openSettingEditor}>
+            设定：{settingLine}
+          </button>
+          {settingOpen ? (
+            <div className="story-setting-pop">
+              <div className="story-setting-fields">
+                <Input
+                  placeholder="年代"
+                  value={settingDraft.era ?? ''}
+                  onChange={(e) => setSettingDraft((v) => ({ ...v, era: e.target.value }))}
+                />
+                <Input
+                  placeholder="国家"
+                  value={settingDraft.country ?? ''}
+                  onChange={(e) => setSettingDraft((v) => ({ ...v, country: e.target.value }))}
+                />
+                <Input
+                  placeholder="地域"
+                  value={settingDraft.region ?? ''}
+                  onChange={(e) => setSettingDraft((v) => ({ ...v, region: e.target.value }))}
+                />
+                <Input
+                  placeholder="题材（可选）"
+                  value={settingDraft.note ?? ''}
+                  onChange={(e) => setSettingDraft((v) => ({ ...v, note: e.target.value }))}
+                />
+              </div>
+              <div className="story-setting-actions">
+                <Button type="button" variant="ghost" onClick={() => setSettingOpen(false)} disabled={settingSaving}>
+                  取消
+                </Button>
+                <Button type="button" variant="primary" onClick={() => void saveStorySetting()} disabled={settingSaving}>
+                  {settingSaving ? '保存中…' : '保存'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
         <div className="wall-head">
           <Chips
             value={filter}
@@ -516,10 +588,6 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
                   附加参考图（{pickedRefs.length + localRefs.length}）
                 </Button>
               </div>
-              <p className="inline-note" style={{ marginTop: 6 }}>
-                一张图上下两半：上半面部大特写，下半正面 / 侧面 / 背面三视图，白底且上下同一人。优先用外形提示词；不勾选参考图时默认用该角色前 3
-                张人设图，生成结果自动追加到人设图，最多 9 张参考图。
-              </p>
               {refPicker ? (
                 <div className="ref-picker">
                   {openImages.length === 0 ? (

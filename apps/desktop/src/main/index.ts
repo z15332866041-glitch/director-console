@@ -28,6 +28,8 @@ import { createExportService } from './services/exportService'
 import { createReportService } from './services/reportService'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
+import { registerStorySettingChannels } from './ipc/storySetting'
+import { createStorySettingService } from './services/storySetting'
 import { createReconcileService } from './services/reconcileService'
 import { createAsrService } from './services/asrService'
 import { createStoryboardService } from './services/storyboardService'
@@ -572,6 +574,8 @@ if (!gotLock) {
     registerAssetChannels(assetService, imageService, getImageProvider)
 
     const characterService = createCharacterService({ getDb: (p) => projectService.getDb(p) })
+    const storySettingService = createStorySettingService({ getDb: (p) => projectService.getDb(p) })
+    registerStorySettingChannels(storySettingService)
     const characterViewService = createCharacterViewService({
       getDb: (p) => projectService.getDb(p),
       images: imageService

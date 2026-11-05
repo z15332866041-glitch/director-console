@@ -63,12 +63,12 @@ describe('characterViewPrompt', () => {
     expect(prompt).not.toContain('没有参考图时')
   })
 
-  it('falls back to template guidance when appearance is empty', () => {
+  it('falls back to template guidance and a safe Chinese face when appearance is empty', () => {
     const prompt = buildCharacterViewPrompt({ name: '小红', variant: 'sheet' })
     expect(prompt).toContain('上半')
     expect(prompt).toContain('下半')
     expect(prompt).toContain('没有参考图时')
-    expect(prompt).not.toContain('角色外形：')
+    expect(prompt).toContain('角色外形：中国人，东亚面孔')
   })
 
   it('asks NPC without appearance to stay visually distinct from other NPC', () => {
@@ -76,5 +76,44 @@ describe('characterViewPrompt', () => {
     expect(prompt).toContain('群众角色')
     expect(prompt).toContain('与其他 NPC 明显区分')
     expect(prompt).toContain('不要共用同一张脸')
+    expect(prompt).toContain('中国人，东亚面孔')
+  })
+
+  it('puts the story setting at the very front of the prompt', () => {
+    const prompt = buildCharacterViewPrompt({
+      name: '小明',
+      variant: 'sheet',
+      importance: 'lead',
+      appearance: '28 岁男性，方脸，短寸头',
+      setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' },
+      hasReferences: false
+    })
+    expect(prompt.startsWith('故事设定：1990年代 · 中国 · 北方小城。')).toBe(true)
+    expect(prompt).toContain('中国人，东亚面孔')
+    expect(prompt).toContain('服装、发型、道具必须符合1990年代·北方小城的年代与地域特征')
+    expect(prompt).toContain('严格保持该族裔')
+  })
+
+  it('adds a country constraint to a hand-edited appearance that lacks ethnicity', () => {
+    const prompt = buildCharacterViewPrompt({
+      name: '保安',
+      variant: 'sheet',
+      importance: 'npc',
+      appearance: '40 岁男性，圆脸，短寸头，蓝色保安制服',
+      setting: { era: '1990年代', country: '中国', region: '北方小城' }
+    })
+    expect(prompt).toContain('角色外形：40 岁男性，圆脸，短寸头，蓝色保安制服（族裔/国家：中国人，东亚面孔）')
+  })
+
+  it('defaults to contemporary China when no setting exists (old projects)', () => {
+    const prompt = buildCharacterViewPrompt({
+      name: '保安',
+      variant: 'sheet',
+      importance: 'npc',
+      appearance: '50 岁男性，圆脸，秃顶，旧蓝制服'
+    })
+    expect(prompt.startsWith('故事设定：当代 · 中国。')).toBe(true)
+    expect(prompt).toContain('中国人，东亚面孔')
+    expect(prompt).toContain('严格保持该族裔')
   })
 })

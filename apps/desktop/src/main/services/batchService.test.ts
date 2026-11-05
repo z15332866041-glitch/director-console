@@ -1,10 +1,11 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { createGenerationService } from './generationService'
 import { createBatchService } from './batchService'
+import { createAssetService } from './assetService'
 
 function setup(prompts = true) {
   const root = mkdtempSync(join(tmpdir(), 'dc-batch-'))
@@ -24,7 +25,7 @@ function setup(prompts = true) {
   }
   const gen = createGenerationService({ getDb: (p) => projects.getDb(p) })
   const batch = createBatchService({ getDb: (p) => projects.getDb(p), generation: gen })
-  return { projects, project, gen, batch }
+  return { root, projects, project, gen, batch }
 }
 
 describe('batchService', () => {
@@ -62,6 +63,43 @@ describe('batchService', () => {
   it('refuses segments without prompts', () => {
     const { projects, project, batch } = setup(false)
     expect(() => batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })).toThrowError(/没有提示词/)
+    projects.close({ path: project.path })
+  })
+
+  it('inherits auto-resolved reference images in generation tasks', () => {
+    const { root, projects, project, gen } = setup()
+    const assets = createAssetService({ getDb: (p) => projects.getDb(p) })
+    const zhaoFile = join(root, 'zhao.png')
+    const bagFile = join(root, 'bag.png')
+    writeFileSync(zhaoFile, Buffer.from('zhao'))
+    writeFileSync(bagFile, Buffer.from('bag'))
+    const zhao = assets.upsert({ projectPath: project.path, kind: 'character', name: '赵建飞', filePath: zhaoFile })
+    const bag = assets.upsert({ projectPath: project.path, kind: 'prop', name: '牛皮纸袋', filePath: bagFile })
+
+    const db = projects.getDb(project.path)!
+    db.prepare('INSERT INTO shot (id, segment_id, no, dur_sec, visual, speaker) VALUES (?, ?, ?, ?, ?, ?)').run(
+      'shot-zhao',
+      's1',
+      1,
+      3,
+      '赵建飞起身',
+      '赵建飞'
+    )
+    db.prepare("UPDATE prompt_rev SET text = ? WHERE segment_id = 's1' AND rev = 1").run('赵建飞拿起牛皮纸袋')
+
+    const batch = createBatchService({
+      getDb: (p) => projects.getDb(p),
+      generation: gen,
+      references: (projectPath, segmentNo) =>
+        assets
+          .manifest({ projectPath, segmentNo })
+          .refs.filter((r) => r.exists)
+          .map((r) => r.path)
+    })
+    batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 1 })
+
+    const task = gen.list({ projectPath: project.path })[0]
+    expect(task?.request?.['references']).toEqual([zhao.images.at(-1)?.path, bag.images.at(-1)?.path])
     projects.close({ path: project.path })
   })
 })

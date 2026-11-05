@@ -62,10 +62,9 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
   const [segmentNo, setSegmentNo] = useState('1')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [prompt, setPrompt] = useState('')
-  const [genSegment, setGenSegment] = useState('1')
   const [genKind, setGenKind] = useState<'generated' | 'character' | 'scene' | 'prop'>('generated')
   const [genName, setGenName] = useState('')
-  const [genRefIds, setGenRefIds] = useState<string[]>([])
+  const [genRefPaths, setGenRefPaths] = useState<string[]>([])
   const [genBusy, setGenBusy] = useState(false)
   const [genResult, setGenResult] = useState<{
     assetId: string
@@ -74,7 +73,10 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     referencesUsed: string[]
   } | null>(null)
   const [bindSegment, setBindSegment] = useState('1')
-  const [manifest, setManifest] = useState<{ refs: { order: number; name: string; exists: boolean }[]; warnings: string[] } | null>(null)
+  const [manifest, setManifest] = useState<{
+    refs: { order: number; assetId?: string; name: string; exists: boolean; source?: string; manual?: boolean }[]
+    warnings: string[]
+  } | null>(null)
   const [issues, setIssues] = useState<{ level: string; code: string; message: string }[] | null>(null)
 
   const load = async (): Promise<void> => {
@@ -87,7 +89,9 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     if (g.ok) setGaps(g.data)
   }
 
-  /** 段引用数：asset.list 不带 cast，只能按段拉 manifest 再汇总（只读、限并发）。 */
+  /** 段引用数：asset.list 不带 cast，只能按段拉 manifest 再汇总（只读、限并发）。
+   *  manifest 会包含自动解析的角色/场景/道具图；资产页只管手动 cast，
+   *  所以只统计 manual=true 的项，避免绑定/解绑把自动图写进 cast。 */
   const loadUsage = async (): Promise<void> => {
     if (!projectPath) return
     setUsageNote('统计引用中…')
@@ -104,7 +108,11 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     }
     const refs = await mapLimit(nos, 6, async (no) => {
       const r = await window.dc.asset.manifest({ projectPath, segmentNo: no })
-      const list = r.ok ? (r.data.refs as unknown as { assetId?: string; name: string; exists: boolean }[]) : []
+      const list = r.ok
+        ? (r.data.refs as unknown as { assetId?: string; name: string; exists: boolean; manual?: boolean }[]).filter(
+            (ref) => ref.manual !== false
+          )
+        : []
       return { segmentNo: no, refs: list } satisfies SegmentRefs
     })
     setUsage(collectUsage(refs))
@@ -214,12 +222,17 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
-  /** 参考图多选：取每个资产的第一张图（与段参考图口径一致），最多 9 张。 */
-  const genReferencePaths = (): string[] =>
-    genRefIds
-      .map((id) => assets.find((a) => a.id === id)?.images[0]?.path ?? '')
-      .filter(Boolean)
-      .slice(0, MAX_GEN_REFERENCES)
+  const importGenRefs = async (): Promise<void> => {
+    if (!projectPath) return
+    const r = await window.dc.asset.pick({ multiple: true })
+    if (!r.ok) {
+      if (r.error.code !== 'VALIDATION') toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    const merged = [...genRefPaths, ...r.data]
+    if (merged.length > MAX_GEN_REFERENCES) toast.warn(`最多 ${MAX_GEN_REFERENCES} 张，已保留前 ${MAX_GEN_REFERENCES} 张`)
+    setGenRefPaths([...new Set(merged)].slice(0, MAX_GEN_REFERENCES))
+  }
 
   const generate = async (): Promise<void> => {
     if (!projectPath) return
@@ -227,16 +240,11 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
       toast.warn('先填生图提示词')
       return
     }
-    const refs = genReferencePaths()
-    if (refs.length < genRefIds.length) {
-      toast.warn(`有 ${genRefIds.length - refs.length} 个资产没有图片，已跳过`)
-    }
     setGenBusy(true)
     const r = await window.dc.asset.generate({
       projectPath,
       prompt: prompt.trim(),
-      segmentNo: Number(genSegment) || undefined,
-      references: refs,
+      references: genRefPaths,
       kind: genKind,
       name: genName.trim() || undefined
     })
@@ -253,13 +261,6 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
-  const toggleGenRef = (ids: string[]): void => {
-    if (ids.length > MAX_GEN_REFERENCES) {
-      toast.warn(`最多 ${MAX_GEN_REFERENCES} 张参考图，已保留前 ${MAX_GEN_REFERENCES} 个`)
-    }
-    setGenRefIds(ids.slice(0, MAX_GEN_REFERENCES))
-  }
-
   if (!project) {
     return (
       <section className="panel">
@@ -273,7 +274,6 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     <>
       <section className="panel">
         <h2>资产</h2>
-        <p className="subtitle">角色/场景/道具参考图；绑定到段后按上传顺序成为 @图片1、@图片2… 点卡片看大图。</p>
 
         <div className="wall-head">
           <Chips
@@ -358,9 +358,6 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
 
       <section className="panel">
         <h2>AI 生图</h2>
-        <p className="subtitle">
-          提示词 + 参考图 → 资产图。类型选「角色/场景/物品」并填同名资产时，生成的图会追加到该资产的人设图/参考图里。
-        </p>
 
         <div className="row row-tight">
           <Select
@@ -379,28 +376,30 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
             onChange={(e) => setGenName(e.target.value)}
             style={{ maxWidth: 240 }}
           />
-          <Input value={genSegment} onChange={(e) => setGenSegment(e.target.value)} style={{ maxWidth: 90 }} aria-label="生图段号" placeholder="段号" />
-          <span className="inline-note">段号可选：填了会按该段 cast 补参考图</span>
         </div>
 
         <div className="row" style={{ alignItems: 'flex-start' }}>
           <div className="gen-field">
-            <div className="section-title">
-              参考图（{genRefIds.length}/{MAX_GEN_REFERENCES}，取每个资产的第一张图）
-            </div>
-            <Select
-              multiple
-              value={genRefIds}
-              onChange={(e) => toggleGenRef(Array.from(e.target.selectedOptions).map((o) => o.value))}
-              style={{ minWidth: 240, minHeight: 96 }}
-              aria-label="参考图资产"
-            >
-              {assets.map((a) => (
-                <option key={a.id} value={a.id} disabled={a.images.length === 0 && !genRefIds.includes(a.id)}>
-                  {a.name}（{kindLabel(a.kind)}）{a.images.length ? ` · ${a.images.length} 图` : ' · 缺图'}
-                </option>
-              ))}
-            </Select>
+            <div className="section-title">参考图（{genRefPaths.length}/{MAX_GEN_REFERENCES}）</div>
+            <Button type="button" variant="ghost" onClick={() => void importGenRefs()}>
+              导入参考图
+            </Button>
+            {genRefPaths.length ? (
+              <div className="ref-pick-list">
+                {genRefPaths.map((p) => (
+                  <span className="ref-pick on" key={p} title={p}>
+                    <span className="ref-pick-name">{baseName(p)}</span>
+                    <button
+                      type="button"
+                      onClick={() => setGenRefPaths((list) => list.filter((x) => x !== p))}
+                      aria-label="移除参考图"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
           </div>
           <div className="gen-field">
             <div className="section-title">提示词</div>
@@ -416,7 +415,6 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
           <Button type="button" variant="primary" onClick={() => void generate()} disabled={genBusy}>
             {genBusy ? '生成中…' : '生成'}
           </Button>
-          <span className="inline-note">参考图最多 9 张；生图供应商沿用设置页的图片供应商。</span>
         </div>
 
         {genResult ? (
@@ -480,11 +478,12 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
         {manifest ? (
           <div className="panel-inner">
             <h3>第 {segmentNo} 段参考清单</h3>
-            {manifest.refs.length === 0 ? <p className="muted">本段还没有绑定参考图。</p> : null}
+            {manifest.refs.length === 0 ? <p className="muted">本段还没有可用参考图。</p> : null}
             <ul>
               {manifest.refs.map((ref) => (
                 <li key={ref.order} className={ref.exists ? '' : 'issue-warn'}>
-                  @图片{ref.order} — {ref.name} {ref.exists ? '' : '（缺图）'}
+                  @图片{ref.order} — {ref.name}
+                  {ref.source ? `（${ref.source}）` : ''} {ref.exists ? '' : '（缺图）'}
                 </li>
               ))}
             </ul>
@@ -523,7 +522,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
             </ul>
           </div>
         ) : (
-          <p className="muted">所有段都已绑定参考图。</p>
+          <p className="muted">所有段都有可用参考图。</p>
         )}
       </details>
 

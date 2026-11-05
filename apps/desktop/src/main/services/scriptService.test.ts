@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { createScriptService } from './scriptService'
 import { createCharacterService } from './characterService'
+import { createStorySettingService } from './storySetting'
 import { appError } from '@dc/contracts'
 
 function setup() {
@@ -111,8 +112,8 @@ describe('scriptService', () => {
     await script.extract({ projectPath: project.path, llm })
     // 抽取即写入角色表
     const afterExtract = characters.list({ projectPath: project.path })
-    expect(afterExtract.find((c) => c.name === '小明')?.appearance).toBe('30 岁男性，方脸，短寸头，深灰夹克')
-    expect(afterExtract.find((c) => c.name === '保安')?.appearance).toBe('50 岁男性，圆脸，秃顶，蓝色制服')
+    expect(afterExtract.find((c) => c.name === '小明')?.appearance).toBe('30 岁男性，方脸，短寸头，深灰夹克，中国人，东亚面孔')
+    expect(afterExtract.find((c) => c.name === '保安')?.appearance).toBe('50 岁男性，圆脸，秃顶，蓝色制服，中国人，东亚面孔')
 
     // 用户把保安标成 NPC 后，再保存抽取结果只更新外形，不覆盖重要度
     characters.setImportance({ projectPath: project.path, name: '保安', importance: 'npc' })
@@ -133,9 +134,71 @@ describe('scriptService', () => {
     const afterSave = characters.list({ projectPath: project.path })
     const security = afterSave.find((c) => c.name === '保安')
     expect(security?.importance).toBe('npc')
-    expect(security?.appearance).toBe('52 岁男性，圆脸，秃顶，洗旧的蓝色制服')
-    expect(afterSave.find((c) => c.name === '小明')?.appearance).toBe('31 岁男性，方脸，短寸头，黑色风衣')
-    expect(afterSave.find((c) => c.name === '新角色')?.appearance).toBe('18 岁女性，鹅蛋脸，马尾，白 T 恤')
+    expect(security?.appearance).toBe('52 岁男性，圆脸，秃顶，洗旧的蓝色制服，中国人，东亚面孔')
+    expect(afterSave.find((c) => c.name === '小明')?.appearance).toBe('31 岁男性，方脸，短寸头，黑色风衣，中国人，东亚面孔')
+    expect(afterSave.find((c) => c.name === '新角色')?.appearance).toBe('18 岁女性，鹅蛋脸，马尾，白 T 恤，中国人，东亚面孔')
+    svc.close({ path: project.path })
+  })
+
+  it('parses 1990s small-town setting, binds it to the project and keeps ethnicity in appearance', async () => {
+    const { root, svc, project } = setup()
+    const src = join(root, 'a.txt')
+    writeFileSync(src, '第1场 县城街口（1993年）\n保安：同志，登记一下。', 'utf-8')
+    const script = createScriptService({ getDb: (p) => svc.getDb(p) })
+    const storySetting = createStorySettingService({ getDb: (p) => svc.getDb(p) })
+    await script.importScript({ projectPath: project.path, sourcePath: src })
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({
+          docType: 'prose',
+          setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' },
+          characters: [
+            { name: '小明', aliases: [], appearance: '30 岁男性，方脸，短寸头，深灰夹克' },
+            { name: '保安', aliases: [], appearance: '50 岁男性，圆脸，秃顶，旧蓝制服' }
+          ],
+          scenes: [{ name: '县城街口' }],
+          dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '保安', text: '同志，登记一下。', kind: 'dialogue' }],
+          suggestions: []
+        })
+      })
+    }
+    const out = await script.extract({ projectPath: project.path, llm })
+    // 年代/国家/地域 被解析
+    expect(out.setting).toMatchObject({ era: '1990年代', country: '中国', region: '北方小城' })
+    // 所有角色（含保安）外形都带族裔/国家
+    expect(out.characters.find((c) => c.name === '保安')?.appearance).toContain('中国人，东亚面孔')
+    expect(out.characters.find((c) => c.name === '小明')?.appearance).toContain('中国人，东亚面孔')
+    // 项目级设定持久化，角色页/生图可直接读到
+    expect(storySetting.get({ projectPath: project.path })).toMatchObject({
+      era: '1990年代',
+      country: '中国',
+      region: '北方小城',
+      note: '市井现实'
+    })
+    svc.close({ path: project.path })
+  })
+
+  it('keeps old extractions without setting working (defaults to contemporary China)', async () => {
+    const { root, svc, project } = setup()
+    const src = join(root, 'a.txt')
+    writeFileSync(src, '第1场 客厅\n小明：走。', 'utf-8')
+    const script = createScriptService({ getDb: (p) => svc.getDb(p) })
+    const storySetting = createStorySettingService({ getDb: (p) => svc.getDb(p) })
+    await script.importScript({ projectPath: project.path, sourcePath: src })
+    const saved = script.saveExtraction({
+      projectPath: project.path,
+      extraction: {
+        docType: 'prose',
+        characters: [{ name: '小明', aliases: [], appearance: '30 岁男性，方脸' }],
+        scenes: [],
+        dialogue: [],
+        suggestions: []
+      }
+    })
+    expect(saved.setting).toBeUndefined()
+    expect(saved.characters[0]?.appearance).toContain('中国人，东亚面孔')
+    expect(storySetting.get({ projectPath: project.path })).toMatchObject({ era: '当代', country: '中国' })
     svc.close({ path: project.path })
   })
 

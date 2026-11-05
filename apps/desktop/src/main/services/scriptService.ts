@@ -7,8 +7,9 @@ import type { LlmRequest, Result, ScriptDoc, ScriptExtraction, ScriptStructured 
 import { commitAll } from './workspaceService'
 import { applyExtractedCharacters } from './characterService'
 import { parseScript, parseText } from './scriptParser'
-import { buildExtractionRequest, parseDialogueFallback, parseExtraction } from './scriptStructure'
+import { buildExtractionRequest, normalizeExtractionAppearance, parseDialogueFallback, parseExtraction } from './scriptStructure'
 import { extOf, extractDocxText, extractPdfText } from './scriptExtract'
+import { formatStorySetting, hasStorySettingContent, writeStorySetting } from './storySetting'
 
 export interface LlmLike {
   completeJson<T>(req: LlmRequest, parse: (v: unknown) => T): Promise<Result<T>>
@@ -97,6 +98,8 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
           ]
         }
       }
+      // 抽取时推断出的年代/国家/地域绑定为项目级设定，生图与角色外形都引用它
+      if (hasStorySettingContent(extraction.setting)) writeStorySetting(db, extraction.setting)
       const merged: ScriptStructured = { ...structured, extraction }
       db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), row.id)
       writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')
@@ -104,7 +107,7 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       const appearanceWritten = applyExtractedCharacters(db, extraction.characters)
       commitAll(
         projectPath,
-        `[②剧本] 结构化: ${extraction.docType}，角色 ${extraction.characters.length} / 场景 ${extraction.scenes.length} / 台词 ${extraction.dialogue.length}（外形 ${appearanceWritten}）`
+        `[②剧本] 结构化: ${extraction.docType}，设定 ${formatStorySetting(extraction.setting)}，角色 ${extraction.characters.length} / 场景 ${extraction.scenes.length} / 台词 ${extraction.dialogue.length}（外形 ${appearanceWritten}）`
       )
       return extraction
     },
@@ -116,16 +119,18 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
         .prepare('SELECT id, structured FROM script_doc ORDER BY rowid DESC LIMIT 1')
         .get() as { id: string; structured: string } | undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '还没有导入剧本')
-      const parsed = ScriptExtractionSchema.parse(extraction)
+      const parsed = normalizeExtractionAppearance(ScriptExtractionSchema.parse(extraction))
       const structured = ScriptStructuredSchema.parse(JSON.parse(row.structured))
       const merged: ScriptStructured = { ...structured, extraction: parsed }
       db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), row.id)
       writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')
+      // 保存抽取结果时同步项目级故事设定，角色页改完设定后续生图立即生效
+      if (hasStorySettingContent(parsed.setting)) writeStorySetting(db, parsed.setting)
       // 角色表同步：已有角色只补别名/外形，不覆盖用户选的重要度
       const appearanceWritten = applyExtractedCharacters(db, parsed.characters)
       commitAll(
         projectPath,
-        `[②剧本] 编辑: 角色 ${parsed.characters.length} / 场景 ${parsed.scenes.length} / 台词 ${parsed.dialogue.length}（外形 ${appearanceWritten}）`
+        `[②剧本] 编辑: 设定 ${formatStorySetting(parsed.setting)}，角色 ${parsed.characters.length} / 场景 ${parsed.scenes.length} / 台词 ${parsed.dialogue.length}（外形 ${appearanceWritten}）`
       )
       return parsed
     },

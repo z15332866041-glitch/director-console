@@ -104,6 +104,10 @@ export const IPC = {
     generateViews: 'dc:character:generateViews',
     remove: 'dc:character:remove'
   },
+  storySetting: {
+    get: 'dc:storySetting:get',
+    set: 'dc:storySetting:set'
+  },
   agent: {
     chat: 'dc:agent:chat',
     execute: 'dc:agent:execute',
@@ -134,6 +138,7 @@ export const IPC = {
   voice: {
     list: 'dc:voice:list',
     upsert: 'dc:voice:upsert',
+    pick: 'dc:voice:pick',
     add: 'dc:voice:add',
     update: 'dc:voice:update',
     remove: 'dc:voice:remove',

@@ -1048,3 +1048,16 @@
   gap: 8px;
   justify-content: space-between;
 }
+
+.file-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.file-pick-name { font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-pick-name.empty { color: var(--muted); }

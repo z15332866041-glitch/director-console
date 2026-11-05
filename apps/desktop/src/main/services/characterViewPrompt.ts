@@ -3,6 +3,14 @@
  * 提示词只在这个常量模块里维护：UI、IPC、服务层都不写死文案，改词只改这里。
  */
 
+import type { StorySetting } from '@dc/contracts'
+import {
+  buildStorySettingPrompt,
+  ethnicityConstraint,
+  hasEthnicityConstraint,
+  resolveStorySetting
+} from './storySetting'
+
 export type CharacterViewVariant = 'sheet'
 
 export const CHARACTER_VIEW_VARIANTS: readonly CharacterViewVariant[] = ['sheet']
@@ -46,6 +54,8 @@ export interface CharacterViewPromptInput {
   importance?: string
   /** character.appearance：抽取或手填的外形提示词，优先于模板默认描述 */
   appearance?: string
+  /** 项目级故事设定：年代 / 国家 / 地域，拼在提示词最前面 */
+  setting?: StorySetting
   /** 是否带了参考图：决定提示词要求「保持一致」还是「按设定构建」 */
   hasReferences?: boolean
 }
@@ -53,18 +63,24 @@ export interface CharacterViewPromptInput {
 /** NPC 没填外形时也要有区分度：至少要求与同剧其他 NPC 明显不同。 */
 const NPC_DIFFERENTIATION = '该角色是群众角色，年龄、脸型、体型、发型、服装要与其他 NPC 明显区分，不要共用同一张脸。'
 
-/** 拼接最终提示词：模板 + 角色名/别名/定位 + 外形 + 参考图约束。 */
+/** 拼接最终提示词：故事设定 + 模板 + 角色名/别名/定位 + 外形 + 参考图约束。 */
 export function buildCharacterViewPrompt(input: CharacterViewPromptInput): string {
+  const setting = resolveStorySetting(input.setting)
+  const ethnicity = ethnicityConstraint(setting)
   const aliases = (input.aliases ?? []).map((a) => a.trim()).filter(Boolean)
   const who = aliases.length ? `「${input.name}」（别名：${aliases.join('、')}）` : `「${input.name}」`
   const role = IMPORTANCE_TEXT[input.importance ?? ''] ?? ''
   const appearance = (input.appearance ?? '').trim()
+  // 手改的外形可能没写族裔，这里补一句，避免只靠设定行约束
+  const ethnicitySuffix = hasEthnicityConstraint(appearance, setting) ? '' : `（族裔/国家：${ethnicity}）`
   const appearanceLine = appearance
-    ? `角色外形：${appearance}。`
+    ? `角色外形：${appearance}${ethnicitySuffix}。`
     : input.importance === 'npc'
-      ? `角色外形：${NPC_DIFFERENTIATION}`
-      : ''
+      ? `角色外形：${ethnicity}，${NPC_DIFFERENTIATION}`
+      : `角色外形：${ethnicity}。`
   return [
+    // 故事设定放最前面：即使 appearance 没写，也不允许生成外国人脸
+    buildStorySettingPrompt(setting),
     CHARACTER_VIEW_TEMPLATES[input.variant],
     `角色：${who}${role ? `，定位为${role}` : ''}。`,
     appearanceLine,

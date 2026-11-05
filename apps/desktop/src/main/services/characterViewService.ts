@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { CHARACTER_SHEET_RATIO, CHARACTER_SHEET_SIZE, buildCharacterViewPrompt } from './characterViewPrompt'
+import { readStorySetting } from './storySetting'
 import type { CharacterViewVariant } from './characterViewPrompt'
 import type { ImageGenProvider, ImageGenerateResult, ImageService } from './imageService'
 
@@ -74,6 +75,8 @@ export function createCharacterViewService(deps: {
       if (!character) throw appError('validate', 'NOT_FOUND', `找不到角色：${name}`)
 
       const aliases = parseJsonArray<string>(character.aliases)
+      // 项目级故事设定（年代/国家/地域）：每次生图都现读，用户改完立即生效
+      const setting = readStorySetting(db)
       const explicit = (references ?? []).map((r) => r.trim()).filter(Boolean)
       const defaults = defaultReferences(db, projectPath, character.name)
       // 去重与 9 张上限由 imageService 统一处理；这里只负责把两组参考图交下去
@@ -84,6 +87,7 @@ export function createCharacterViewService(deps: {
         aliases,
         importance: character.importance ?? 'support',
         appearance: character.appearance ?? '',
+        setting,
         hasReferences: merged.length > 0
       })
 

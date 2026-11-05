@@ -49,6 +49,24 @@ export interface StoryboardService {
 }
 
 export function createStoryboardService(deps: { getDb: (path: string) => DatabaseSync | null }): StoryboardService {
+  /** 段场景字段只在分镜时能确定：取该段第一镜的 sceneIndex 对应剧本场景名。 */
+  function sceneNames(db: DatabaseSync): string[] {
+    const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
+      | { structured: string }
+      | undefined
+    if (!row?.structured) return []
+    try {
+      return (ScriptStructuredSchema.parse(JSON.parse(row.structured)).extraction?.scenes ?? []).map((s) => s.name)
+    } catch {
+      return []
+    }
+  }
+
+  function sceneOf(draft: ShotDraft | undefined, names: string[]): string | null {
+    const name = draft ? names[draft.sceneIndex - 1]?.trim() ?? '' : ''
+    return name || null
+  }
+
   return {
     get({ projectPath }) {
       const db = deps.getDb(projectPath)
@@ -181,6 +199,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       const plan = planSegments(shots.map((s, i) => ({ id: `shot-${i + 1}`, durSec: s.durSec })))
       if (!plan.ok) throw appError('validate', 'VALIDATION', plan.message)
       const byId = new Map<string, ShotDraft>(shots.map((s, i) => [`shot-${i + 1}`, s]))
+      const scenes = sceneNames(db)
 
       db.exec('BEGIN')
       try {
@@ -201,7 +220,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             seg.timing.leadInSec,
             seg.timing.tailOutSec,
             seg.timing.contentSec,
-            null,
+            sceneOf(byId.get(seg.shots[0]?.id ?? ''), scenes),
             JSON.stringify([])
           )
           seg.shots.forEach((s, k) => {
@@ -259,6 +278,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       }
 
       const byId = new Map<string, ShotDraft>(shots.map((s, i) => [`shot-${i + 1}`, s]))
+      const scenes = sceneNames(db)
       const payload: { segments: unknown[] } = { segments: [] }
       const offset = mode === 'batch' ? 1000 : 0
 
@@ -284,7 +304,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             seg.timing.leadInSec,
             seg.timing.tailOutSec,
             seg.timing.contentSec,
-            null,
+            sceneOf(byId.get(seg.shots[0]?.id ?? ''), scenes),
             JSON.stringify([])
           )
 

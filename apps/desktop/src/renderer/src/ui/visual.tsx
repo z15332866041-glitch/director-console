@@ -57,13 +57,19 @@ export function Frame({
 }
 
 /** 9 格参考图；空位保留虚线格，避免无图时出现空白大块。 */
-export function RefGrid({ refs, limit = 9 }: { refs: { path: string; name: string; exists: boolean }[]; limit?: number }): React.JSX.Element {
+export function RefGrid({
+  refs,
+  limit = 9
+}: {
+  refs: { path: string; name: string; exists: boolean; source?: string }[]
+  limit?: number
+}): React.JSX.Element {
   const cells = Array.from({ length: limit }, (_, i) => refs[i] ?? null)
   return (
     <div className="vis-refs">
       {cells.map((r, i) =>
         r && r.exists && r.path ? (
-          <RefCell key={`${r.path}-${i}`} path={r.path} name={r.name} />
+          <RefCell key={`${r.path}-${i}`} path={r.path} name={r.name} source={r.source} />
         ) : (
           <span key={`empty-${i}`} className="vis-ref none" aria-hidden="true" />
         )
@@ -72,7 +78,7 @@ export function RefGrid({ refs, limit = 9 }: { refs: { path: string; name: strin
   )
 }
 
-function RefCell({ path, name }: { path: string; name: string }): React.JSX.Element {
+function RefCell({ path, name, source }: { path: string; name: string; source?: string }): React.JSX.Element {
   const [broken, setBroken] = useState(false)
   if (broken) {
     return (
@@ -82,8 +88,9 @@ function RefCell({ path, name }: { path: string; name: string }): React.JSX.Elem
     )
   }
   return (
-    <span className="vis-ref has" title={name}>
+    <span className="vis-ref has" title={source ? `${name} · ${source}` : name}>
       <img src={mediaUrl(path)} alt={name} loading="lazy" onError={() => setBroken(true)} />
+      {source ? <span className="vis-ref-tag">{source}</span> : null}
     </span>
   )
 }

@@ -1,6 +1,7 @@
 import { ScriptExtractionSchema, appError } from '@dc/contracts'
 import type { LlmRequest } from '@dc/contracts'
-import type { ScriptStructured } from '@dc/contracts'
+import type { ScriptExtraction, ScriptStructured } from '@dc/contracts'
+import { ethnicityConstraint, hasEthnicityConstraint, resolveStorySetting } from './storySetting'
 
 const MAX_CHARS = 14000
 
@@ -8,6 +9,7 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
 字段：
 {
   "docType": "prose" | "shotlist" | "mixed",
+  "setting": {"era": string?, "country": string?, "region": string?, "note": string?},
   "characters": [{"name": string, "aliases": string[], "appearance": string?, "voice": string?, "notes": string?}],
   "scenes": [{"name": string, "era": string?, "light": string?, "mood": string?}],
   "dialogue": [{"id": string, "sceneIndex": number, "speaker": string, "text": string, "kind": "dialogue"|"vo"|"action"}],
@@ -19,13 +21,19 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
 3. speaker 填说话人；旁白/画外音 kind 填 "vo"；纯动作描写不要放进 dialogue。
 4. 台词 text 保留原句，不要改写、不要合并多句。
 5. 场景名尽量用剧本里的叫法；无法确定说话人写“未知”。
-6. 每个角色都要写 appearance（给生图用的外形提示词），按重要度控制篇幅：
-   - 主角：40–80 字，写全年龄、性别、脸型、发型、发色、身材、服装、气质；
+6. 先判断故事设定，再写角色外形。从剧本的年代线索、道具、称谓、场景、物价、台词推断：
+   - setting.era：年代，如 "1990年代"、"当代"、"民国"、"清末"；
+   - setting.country：国家，如 "中国"；
+   - setting.region：地域，如 "北方小城"、"南方县城"、"上海"；
+   - setting.note：社会背景/题材，如 "市井现实"、"年代情感"。
+   线索不足时按 "当代"、"中国" 填写，不要留空。所有角色外形都必须服从这个设定。
+7. 每个角色都要写 appearance（给生图用的外形提示词），第一项必须是族裔与国家（例：「中国人，东亚面孔」），再写年龄、性别、脸型、发型、发色、身材、服装、气质；服装、发型、道具必须符合 setting 的年代与地域，不能写成外国人或与年代不符的现代潮牌。按重要度控制篇幅：
+   - 主角：40–80 字；
    - 配角：25–50 字，突出最有辨识度的 3–5 项；
-   - NPC（路人/保安/服务员/司机/群演等）：15–30 字，但必须有区分度。
+   - NPC（路人/保安/服务员/司机/群演等）：15–30 字，但同样必须带族裔与国家，且必须有区分度。
    不同 NPC 不得共用同一张脸、同一体型、同一服装风格，要给出各自不同的年龄、脸型、体型、发型、服装。
-7. 重要度判断：推动主线、出场最多的是主角；有名字、有多句台词的是配角；只出现一两次的路人式角色是 NPC。
-8. suggestions 给出 3–6 条需要人工确认的校验项（台词条数、场景缺素材、角色别名）。
+8. 重要度判断：推动主线、出场最多的是主角；有名字、有多句台词的是配角；只出现一两次的路人式角色是 NPC。
+9. suggestions 给出 3–6 条需要人工确认的校验项（台词条数、场景缺素材、角色别名）。
 不要编造不存在的角色或台词。`
 
 export function buildExtractionRequest(structured: ScriptStructured): LlmRequest {
@@ -78,10 +86,27 @@ export function parseDialogueFallback(structured: ScriptStructured): {
   return out
 }
 
-export function parseExtraction(value: unknown): ReturnType<typeof ScriptExtractionSchema.parse> {
+export function parseExtraction(value: unknown): ScriptExtraction {
   try {
-    return ScriptExtractionSchema.parse(value)
+    return normalizeExtractionAppearance(ScriptExtractionSchema.parse(value))
   } catch (e) {
     throw appError('validate', 'VALIDATION', `抽取结果不符合 schema：${e instanceof Error ? e.message : String(e)}`)
   }
+}
+
+/**
+ * 抽取结果兜底：LLM 偶尔漏写族裔时，按故事设定补「中国人，东亚面孔」等约束，
+ * 保证角色库里的 appearance 都带国家/族裔，生图不会跑成外国人。
+ */
+export function normalizeExtractionAppearance(extraction: ScriptExtraction): ScriptExtraction {
+  const setting = resolveStorySetting(extraction.setting)
+  const ethnicity = ethnicityConstraint(setting)
+  let changed = false
+  const characters = extraction.characters.map((character) => {
+    const appearance = (character.appearance ?? '').trim()
+    if (!appearance || hasEthnicityConstraint(appearance, setting)) return character
+    changed = true
+    return { ...character, appearance: `${appearance}，${ethnicity}` }
+  })
+  return changed ? { ...extraction, characters } : extraction
 }

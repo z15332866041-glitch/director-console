@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, extname, join } from 'node:path'
+import { basename, extname, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError, ScriptStructuredSchema } from '@dc/contracts'
 import { commitAll } from './workspaceService'
@@ -21,20 +21,73 @@ export interface AssetInfo {
   images: AssetImage[]
 }
 
+/** 参考图来源：手动绑定，或按角色/场景/道具自动解析。 */
+export interface ManifestRef {
+  order: number
+  assetId: string
+  name: string
+  path: string
+  exists: boolean
+  /** 手动 / 角色:xxx / 场景:xxx / 道具:xxx */
+  source: string
+  /** true = segment.cast 手动绑定；false = 本次自动补位 */
+  manual: boolean
+}
+
 export interface AssetService {
   list(input: { projectPath: string }): AssetInfo[]
   upsert(input: { projectPath: string; kind: AssetKind; name: string; filePath?: string }): AssetInfo
   bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): { segmentNo: number; cast: string[] }
   gap(input: { projectPath: string }): { segmentNo: number; reason: string }[]
-  manifest(input: { projectPath: string; segmentNo: number }): {
-    refs: { order: number; assetId: string; name: string; path: string; exists: boolean }[]
-    warnings: string[]
-  }
+  manifest(input: { projectPath: string; segmentNo: number }): { refs: ManifestRef[]; warnings: string[] }
   consistency(input: { projectPath: string }): { issues: { level: string; code: string; message: string }[] }
+}
+
+/** 单段参考图上限，和生图/视频适配器的 @图片 槽位保持一致 */
+const MAX_REFS = 9
+const SKIP_SPEAKERS = new Set(['未知', '旁白'])
+const IMPORTANCE_RANK: Record<string, number> = { lead: 0, support: 1, npc: 2 }
+
+interface AssetRow {
+  id: string
+  kind: AssetKind
+  name: string
+  aliases: string[]
+  images: AssetImage[]
+}
+
+interface ImageEntry {
+  asset: AssetRow
+  image: AssetImage
 }
 
 function sha256File(file: string): string {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
+}
+
+function parseAliases(raw: unknown): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(String(raw)) as unknown
+    return Array.isArray(parsed) ? parsed.map((x) => String(x)).filter(Boolean) : []
+  } catch {
+    return []
+  }
+}
+
+/** 资产所有图片按入库顺序展开，最后一张就是最新生成的图。 */
+function latestEntry(rows: AssetRow[]): ImageEntry | null {
+  let latest: ImageEntry | null = null
+  for (const asset of rows) {
+    const image = asset.images[asset.images.length - 1]
+    if (image) latest = { asset, image }
+  }
+  return latest
+}
+
+function pathKey(projectPath: string, path: string): string {
+  const abs = resolve(projectPath, path).replace(/\\/g, '/')
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
 }
 
 export function createAssetService(deps: { getDb: (path: string) => DatabaseSync | null }): AssetService {
@@ -52,6 +105,150 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       status: String(row['status']),
       images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : []
     }
+  }
+
+  function assetsOf(db: DatabaseSync): AssetRow[] {
+    const rows = db.prepare('SELECT id, kind, name, aliases, images FROM asset ORDER BY rowid').all() as Record<
+      string,
+      unknown
+    >[]
+    return rows.map((row) => ({
+      id: String(row['id']),
+      kind: String(row['kind']) as AssetKind,
+      name: String(row['name']),
+      aliases: parseAliases(row['aliases']),
+      images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : []
+    }))
+  }
+
+  /**
+   * 解析一段的参考图：手动 cast 最前，再按镜头角色 → 场景 → 提示词道具自动补位。
+   * 去重按绝对路径，最多 9 张；每张带来源标签，提示词页和生成任务共用同一结果。
+   */
+  function resolveManifest(
+    db: DatabaseSync,
+    projectPath: string,
+    segmentNo: number
+  ): { refs: ManifestRef[]; warnings: string[] } {
+    const seg = db.prepare('SELECT id, scene, "cast" FROM segment WHERE no = ?').get(segmentNo) as
+      | { id: string; scene: string | null; cast: string | null }
+      | undefined
+    if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+
+    const assets = assetsOf(db)
+    const byId = new Map(assets.map((a) => [a.id, a]))
+    const refs: ManifestRef[] = []
+    const seen = new Set<string>()
+
+    function add(assetId: string, name: string, image: AssetImage | null, source: string, manual: boolean): void {
+      const path = image?.path ?? ''
+      const key = path ? pathKey(projectPath, path) : `asset:${assetId}`
+      if (seen.has(key)) return
+      seen.add(key)
+      refs.push({
+        order: refs.length + 1,
+        assetId,
+        name,
+        path,
+        exists: path ? existsSync(join(projectPath, path)) : false,
+        source,
+        manual
+      })
+    }
+
+    // a/d. 手动 cast 优先，保持绑定顺序
+    const cast = seg.cast ? (JSON.parse(seg.cast) as string[]) : []
+    for (const id of cast) {
+      const asset = byId.get(id)
+      if (!asset) {
+        add(id, id, null, '手动', true)
+        continue
+      }
+      add(asset.id, asset.name, asset.images[asset.images.length - 1] ?? null, '手动', true)
+    }
+
+    // b. 镜头里出现的角色：按台词语序去重，主角优先，取该角色最新一张人设图
+    const shots = db.prepare('SELECT speaker FROM shot WHERE segment_id = ? ORDER BY no').all(seg.id) as {
+      speaker: string | null
+    }[]
+    const speakers = [...new Set(shots.map((s) => (s.speaker ?? '').trim()).filter((s) => s && !SKIP_SPEAKERS.has(s)))]
+    if (speakers.length > 0) {
+      const importance = new Map<string, string>()
+      const characterRows = db.prepare('SELECT name, aliases, importance FROM character').all() as {
+        name: string
+        aliases: string | null
+        importance: string
+      }[]
+      for (const row of characterRows) {
+        importance.set(row.name, row.importance)
+        for (const alias of parseAliases(row.aliases)) importance.set(alias, row.importance)
+      }
+      const characterAssets = assets.filter((a) => a.kind === 'character')
+      const resolved = speakers
+        .map((speaker, index) => {
+          const rows = characterAssets.filter((a) => a.name === speaker || a.aliases.includes(speaker))
+          const entry = latestEntry(rows)
+          const importanceKey = rows.find((a) => a.name === speaker)?.name ?? rows[0]?.name ?? speaker
+          return { entry, index, rank: IMPORTANCE_RANK[importance.get(importanceKey) ?? ''] ?? 3 }
+        })
+        .filter((x): x is { entry: ImageEntry; index: number; rank: number } => x.entry !== null)
+      resolved.sort((a, b) => a.rank - b.rank || a.index - b.index)
+      for (const { entry } of resolved) {
+        add(entry.asset.id, entry.asset.name, entry.image, `角色:${entry.asset.name}`, false)
+      }
+    }
+
+    // c. 段场景字段 → 最新一张场景图（先精确匹配，再允许包含匹配）
+    const scene = (seg.scene ?? '').trim()
+    if (scene) {
+      const sceneAssets = assets.filter((a) => a.kind === 'scene')
+      const names = [...new Set(sceneAssets.map((a) => a.name))]
+      let bestName: string | null = null
+      let bestScore = 0
+      for (const name of names) {
+        const score = name === scene ? 2 : name.includes(scene) || scene.includes(name) ? 1 : 0
+        if (score === 0) continue
+        if (bestName === null || score > bestScore || (score === bestScore && name.length < bestName.length)) {
+          bestName = name
+          bestScore = score
+        }
+      }
+      if (bestName) {
+        const entry = latestEntry(sceneAssets.filter((a) => a.name === bestName))
+        if (entry) add(entry.asset.id, entry.asset.name, entry.image, `场景:${scene}`, false)
+      }
+    }
+
+    // c. 提示词正文里出现的道具名，按首次出现位置排序
+    const promptRow = db
+      .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+      .get(seg.id) as { text: string } | undefined
+    const prompt = promptRow?.text ?? ''
+    if (prompt) {
+      const propAssets = assets.filter((a) => a.kind === 'prop')
+      const names = [...new Set(propAssets.map((a) => a.name))]
+      const picked: { name: string; at: number; entry: ImageEntry }[] = []
+      for (const name of names) {
+        const at = prompt.indexOf(name)
+        if (at < 0) continue
+        const entry = latestEntry(propAssets.filter((a) => a.name === name))
+        if (entry) picked.push({ name, at, entry })
+      }
+      picked.sort((a, b) => a.at - b.at || a.name.localeCompare(b.name, 'zh-Hans-CN'))
+      for (const item of picked) {
+        add(item.entry.asset.id, item.entry.asset.name, item.entry.image, `道具:${item.entry.asset.name}`, false)
+      }
+    }
+
+    const warnings: string[] = []
+    const total = refs.length
+    if (total === 0) warnings.push('本段还没有可用参考图')
+    if (total > MAX_REFS) warnings.push(`参考图 ${total} 张，超过 ${MAX_REFS} 张上限，多余会被忽略`)
+    const capped = refs.slice(0, MAX_REFS).map((ref, i) => ({ ...ref, order: i + 1 }))
+    for (const ref of capped) {
+      if (!ref.exists) warnings.push(`@图片${ref.order} 缺图：${ref.name}`)
+    }
+    return { refs: capped, warnings }
   }
 
   return {
@@ -129,25 +326,7 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     manifest({ projectPath, segmentNo }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const seg = db.prepare('SELECT id, "cast" FROM segment WHERE no = ?').get(segmentNo) as
-        | { id: string; cast: string | null }
-        | undefined
-      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
-      const cast = seg.cast ? (JSON.parse(seg.cast) as string[]) : []
-      const warnings: string[] = []
-      if (cast.length > 9) warnings.push(`参考图 ${cast.length} 张，超过 9 张上限，多余会被忽略`)
-      if (cast.length === 0) warnings.push('本段未绑定参考图')
-      const refs = cast.map((id, i) => {
-        const a = db.prepare('SELECT name, images FROM asset WHERE id = ?').get(id) as
-          | { name: string; images: string | null }
-          | undefined
-        const images = a?.images ? (JSON.parse(a.images) as { path: string }[]) : []
-        const rel = images[0]?.path ?? ''
-        const exists = rel ? existsSync(join(projectPath, rel)) : false
-        if (!exists) warnings.push(`@图片${i + 1} 缺图：${a?.name ?? id}`)
-        return { order: i + 1, assetId: id, name: a?.name ?? id, path: rel, exists }
-      })
-      return { refs, warnings }
+      return resolveManifest(db, projectPath, segmentNo)
     },
 
     consistency({ projectPath }) {
@@ -182,18 +361,16 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     gap({ projectPath }) {
       const db = deps.getDb(projectPath)
       if (!db) return []
-      const segs = db.prepare('SELECT no, "cast" FROM segment ORDER BY no').all() as { no: number; cast: string | null }[]
+      const segs = db.prepare('SELECT no FROM segment ORDER BY no').all() as { no: number }[]
       const gaps: { segmentNo: number; reason: string }[] = []
       for (const s of segs) {
-        const cast = s.cast ? (JSON.parse(s.cast) as string[]) : []
-        if (cast.length === 0) {
-          gaps.push({ segmentNo: s.no, reason: '未绑定参考图' })
+        const { refs } = resolveManifest(db, projectPath, s.no)
+        if (refs.length === 0) {
+          gaps.push({ segmentNo: s.no, reason: '本段还没有可用参考图' })
           continue
         }
-        for (const id of cast) {
-          const a = db.prepare('SELECT images FROM asset WHERE id = ?').get(id) as { images: string | null } | undefined
-          const images = a?.images ? (JSON.parse(a.images) as AssetImage[]) : []
-          if (!images.length) gaps.push({ segmentNo: s.no, reason: `参考资产无图：${id}` })
+        for (const ref of refs) {
+          if (!ref.exists) gaps.push({ segmentNo: s.no, reason: `参考图缺文件：${ref.name}` })
         }
       }
       return gaps

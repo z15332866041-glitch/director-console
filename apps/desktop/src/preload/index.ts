@@ -67,6 +67,11 @@ const api = {
     }): Promise<DcResult<unknown>> => invoke(IPC.character.generateViews, input),
     remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.character.remove, input)
   },
+  storySetting: {
+    get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storySetting.get, input),
+    set: (input: { projectPath: string; setting: Record<string, string | undefined> }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storySetting.set, input)
+  },
   agent: {
     chat: (input: { projectPath: string; message: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.chat, input),
     execute: (input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResult<unknown>> =>
@@ -84,6 +89,7 @@ const api = {
   },
   voice: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.list, input),
+    pick: (input: { multiple?: boolean }): Promise<DcResult<string[]>> => invoke(IPC.voice.pick, input),
     add: (input: {
       projectPath: string
       character: string

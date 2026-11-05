@@ -77,7 +77,6 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
   return (
     <section className="panel">
       <h2>用量台账</h2>
-      <p className="subtitle">LLM token、生图、视频调用的可追溯记录；数据来自本机 usage_log。</p>
 
       <div className="stat-grid">
         <Stat label="调用次数" value={totalCount} sub={`${totals.length} 种类型`} />

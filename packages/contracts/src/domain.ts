@@ -82,6 +82,18 @@ export const SceneSchema = z.object({
 })
 export type Scene = z.infer<typeof SceneSchema>
 
+/**
+ * 故事设定（项目级）：剧本抽取时推断，角色外形与生图提示词都引用它。
+ * 全部字段 optional，旧项目/旧抽取结果没有这一段也能正常解析。
+ */
+export const StorySettingSchema = z.object({
+  era: z.string().optional(),
+  country: z.string().optional(),
+  region: z.string().optional(),
+  note: z.string().optional()
+})
+export type StorySetting = z.infer<typeof StorySettingSchema>
+
 export const ScriptCharacterSchema = z.object({
   name: z.string(),
   aliases: z.array(z.string()).default([]),
@@ -110,6 +122,8 @@ export type ScriptDialogue = z.infer<typeof ScriptDialogueSchema>
 
 export const ScriptExtractionSchema = z.object({
   docType: z.enum(['prose', 'shotlist', 'mixed']),
+  /** 故事设定：年代 / 国家 / 地域 / 题材。旧数据没有该字段时为 undefined。 */
+  setting: StorySettingSchema.optional(),
   characters: z.array(ScriptCharacterSchema).default([]),
   scenes: z.array(ScriptSceneSchema).default([]),
   dialogue: z.array(ScriptDialogueSchema).default([]),

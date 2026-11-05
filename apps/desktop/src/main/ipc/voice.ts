@@ -1,3 +1,5 @@
+import { BrowserWindow, dialog } from 'electron'
+import type { OpenDialogOptions } from 'electron'
 import { z } from 'zod'
 import { IPC } from '@dc/contracts'
 import { register } from './register'
@@ -7,8 +9,21 @@ import type { AudioExportService } from '../services/audioExportService'
 
 const project = z.object({ projectPath: z.string().min(1) })
 
+const AUDIO_FILTERS: OpenDialogOptions['filters'] = [
+  { name: '音频', extensions: ['wav', 'mp3', 'm4a', 'flac', 'ogg', 'aac'] }
+]
+
+async function showAudioDialog(options: OpenDialogOptions): Promise<string[]> {
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+  return r.canceled ? [] : r.filePaths
+}
+
 export function registerVoiceChannels(svc: VoiceService, assign?: AudioAssignService, exporter?: AudioExportService): void {
   register(IPC.voice.list, project, ({ projectPath }) => svc.list({ projectPath }))
+  register(IPC.voice.pick, z.object({ multiple: z.boolean().optional() }), ({ multiple }) =>
+    showAudioDialog({ properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'], filters: AUDIO_FILTERS })
+  )
   register(
     IPC.voice.add,
     project.extend({

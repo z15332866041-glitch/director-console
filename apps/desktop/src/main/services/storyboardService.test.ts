@@ -49,11 +49,13 @@ describe('storyboardService', () => {
     expect(r.shots).toBe(3)
     expect(r.segments).toBeGreaterThanOrEqual(1)
     const db = projects.getDb(project.path)!
-    const segs = db.prepare('SELECT no, content_sec FROM segment ORDER BY no').all() as {
+    const segs = db.prepare('SELECT no, content_sec, scene FROM segment ORDER BY no').all() as {
       no: number
       content_sec: number
+      scene: string | null
     }[]
     expect(segs.length).toBe(r.segments)
+    expect(segs.every((g) => g.scene === '客厅')).toBe(true)
     const rows = db
       .prepare('SELECT s.dur_sec FROM shot s JOIN segment g ON g.id = s.segment_id ORDER BY g.no, s.no')
       .all() as { dur_sec: number }[]

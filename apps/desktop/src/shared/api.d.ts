@@ -1,4 +1,4 @@
-import type { KeyTestResult, Project, ProviderId, RecentProject, ScriptExtraction, ScriptStructured, SecretInfo } from '@dc/contracts'
+import type { KeyTestResult, Project, ProviderId, RecentProject, ScriptExtraction, ScriptStructured, SecretInfo, StorySetting } from '@dc/contracts'
 
 export interface DcResult<T> {
   ok: true
@@ -118,6 +118,10 @@ export interface DcApi {
     }): Promise<DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>>
     remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<unknown>>
   },
+  storySetting: {
+    get(input: { projectPath: string }): Promise<DcResultOrError<StorySetting>>
+    set(input: { projectPath: string; setting: StorySetting }): Promise<DcResultOrError<StorySetting>>
+  },
   agent: {
     chat(input: { projectPath: string; message: string }): Promise<DcResultOrError<{ reply: string; proposal: { tool: string; args: Record<string, unknown>; reason: string } | null; plan: { tool: string; args: Record<string, unknown>; reason: string }[] | null }>>
     execute(input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResultOrError<{ summary: string }>>
@@ -133,6 +137,7 @@ export interface DcApi {
     >
   }
   voice: {
+    pick(input: { multiple?: boolean }): Promise<DcResultOrError<string[]>>
     list(input: { projectPath: string }): Promise<
       DcResultOrError<{
         characters: string[]
@@ -374,7 +379,19 @@ export interface DcApi {
       DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>
     >
     manifest(input: { projectPath: string; segmentNo: number }): Promise<
-      DcResultOrError<{ refs: { order: number; name: string; exists: boolean }[]; warnings: string[] }>
+      DcResultOrError<{
+        refs: {
+          order: number
+          assetId: string
+          name: string
+          path: string
+          exists: boolean
+          /** 手动 / 角色:xxx / 场景:xxx / 道具:xxx */
+          source: string
+          manual: boolean
+        }[]
+        warnings: string[]
+      }>
     >
     consistency(input: { projectPath: string }): Promise<
       DcResultOrError<{ issues: { level: string; code: string; message: string }[] }>

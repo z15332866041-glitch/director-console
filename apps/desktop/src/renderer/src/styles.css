@@ -371,6 +371,53 @@ textarea.prompt-editor:focus {
   padding: 2px 0 12px;
 }
 
+/* 角色库顶部：项目级故事设定一行，点击就地编辑 */
+.story-setting {
+  position: relative;
+  padding: 0 0 8px;
+}
+
+.story-setting-line {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.story-setting-line:hover,
+.story-setting-line:focus-visible {
+  color: var(--accent);
+}
+
+.story-setting-pop {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  z-index: 30;
+  width: min(460px, 88vw);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-lift);
+}
+
+.story-setting-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.story-setting-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 10px;
+}
+
 .wall-summary {
   margin-left: auto;
   color: var(--muted);

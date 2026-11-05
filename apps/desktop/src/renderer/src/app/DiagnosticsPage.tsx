@@ -34,7 +34,6 @@ export function DiagnosticsPage({ project }: { project: Project | null }): React
   return (
     <section className="panel">
       <h2>环境自检</h2>
-      <p className="subtitle">检查 Electron/Git/Python sidecar/模板/密钥/数据库/磁盘；出问题先跑这里。</p>
       <div className="row">
         <Button type="button" onClick={() => void run()} disabled={busy}>
           {busy ? '检查中…' : '运行自检'}

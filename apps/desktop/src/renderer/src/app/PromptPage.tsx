@@ -28,6 +28,11 @@ interface Segment {
   edited: boolean
 }
 
+interface VoiceClip {
+  character: string
+  durationSec: number
+}
+
 interface Track {
   total: number
   blocks: TrackBlock[]
@@ -92,6 +97,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     projectPath,
     visible.map((s) => s.no)
   )
+  const [voices, setVoices] = useState<Record<number, VoiceClip[]>>({})
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
@@ -145,6 +151,27 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   useEffect(() => {
     void load()
   }, [projectPath])
+
+  // 音色只读展示：跟生成链路一样调用 voice.allocateSegment，本页不改分配
+  useEffect(() => {
+    if (!projectPath || visible.length === 0) return
+    let alive = true
+    void Promise.all(
+      visible.map(async (s) => {
+        const r = await window.dc.voice.allocate({ projectPath, segmentNo: s.no })
+        const clips = r.ok ? r.data.clips.map((c) => ({ character: c.character, durationSec: c.durationSec })) : []
+        return [s.no, clips] as const
+      })
+    ).then((pairs) => {
+      if (!alive) return
+      const next: Record<number, VoiceClip[]> = {}
+      for (const [no, clips] of pairs) next[no] = clips
+      setVoices(next)
+    })
+    return () => {
+      alive = false
+    }
+  }, [projectPath, visible])
 
   useEffect(() => {
     setPage(1)
@@ -372,6 +399,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
               const isCurrent = rev === s.rev
               const refs = refsByNo[s.no] ?? []
               const shownRefs = refs.filter((r) => r.exists)
+              const voiceClips = voices[s.no] ?? []
               const cmp = diffOn[s.no] ? diffOf(s) : null
               const cmpStats = cmp ? diffStats(cmp.rows) : null
               const unreviewed = s.rev < 1
@@ -507,15 +535,18 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                         参考图 {Math.min(shownRefs.length, 9)}/9
                       </div>
                       <RefGrid refs={refs} />
-                      <p className="vis-note">
-                        {refs.length === 0
-                          ? '本段未绑定参考图，先到「资产」页绑定人设/场景图。'
-                          : refs.length > 9
-                            ? `已绑定 ${refs.length} 张，网格只显示前 9 张（生成时超出会被忽略）。`
-                            : shownRefs.length < refs.length
-                              ? `已绑定 ${refs.length} 张，其中 ${refs.length - shownRefs.length} 张文件缺失。`
-                              : '绑定在资产页维护；加载失败会自动退回占位。'}
+                      <p className="vis-voice">
+                        {voiceClips.length ? (
+                          <>音色：{voiceClips.map((c) => `${c.character} ${Math.round(c.durationSec)}s`).join('、')}</>
+                        ) : (
+                          <span className="none">音色：无</span>
+                        )}
                       </p>
+                      {refs.length === 0 ? (
+                        <p className="vis-note">本段还没有可用参考图</p>
+                      ) : shownRefs.length < refs.length ? (
+                        <p className="vis-note">其中 {refs.length - shownRefs.length} 张文件缺失。</p>
+                      ) : null}
                     </aside>
                   </div>
 

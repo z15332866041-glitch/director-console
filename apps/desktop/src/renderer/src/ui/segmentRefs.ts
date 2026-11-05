@@ -7,20 +7,41 @@ export interface RefItem {
   name: string
   path: string
   exists: boolean
+  /** 手动 / 角色:xxx / 场景:xxx / 道具:xxx */
+  source?: string
+  /** true = 手绑；false/缺省 = 自动解析补位 */
+  manual?: boolean
 }
 
-const cache = new Map<string, RefItem[]>()
+interface CacheEntry {
+  refs: RefItem[]
+  at: number
+}
+
+/** manifest 现在会随提示词/资产变化自动解析，短缓存避免翻页回来看到旧图。 */
+const TTL_MS = 15_000
+const cache = new Map<string, CacheEntry>()
+
+function fresh(key: string): RefItem[] | null {
+  const hit = cache.get(key)
+  if (!hit) return null
+  if (Date.now() - hit.at > TTL_MS) {
+    cache.delete(key)
+    return null
+  }
+  return hit.refs
+}
 
 /**
  * 参考图按段懒取：时间线/提示词卡都按当前页请求，避免 156 段一次性 156 次 IPC。
- * 同段结果在内存里缓存，翻回来不重复请求。
+ * 同段结果在内存里短缓存，翻回来不重复请求；资产/提示词变化后 15s 内自动刷新。
  */
 export function useSegmentRefs(projectPath: string, nos: number[]): Record<number, RefItem[]> {
   const [map, setMap] = useState<Record<number, RefItem[]>>(() => {
     const out: Record<number, RefItem[]> = {}
     if (!projectPath) return out
     for (const no of nos) {
-      const hit = cache.get(`${projectPath}|${no}`)
+      const hit = fresh(`${projectPath}|${no}`)
       if (hit) out[no] = hit
     }
     return out
@@ -30,11 +51,11 @@ export function useSegmentRefs(projectPath: string, nos: number[]): Record<numbe
   useEffect(() => {
     if (!projectPath || nos.length === 0) return
     let alive = true
-    const missing = nos.filter((no) => !cache.has(`${projectPath}|${no}`))
+    const missing = nos.filter((no) => !fresh(`${projectPath}|${no}`))
     if (missing.length === 0) {
       const out: Record<number, RefItem[]> = {}
       for (const no of nos) {
-        const hit = cache.get(`${projectPath}|${no}`)
+        const hit = fresh(`${projectPath}|${no}`)
         if (hit) out[no] = hit
       }
       setMap(out)
@@ -44,14 +65,14 @@ export function useSegmentRefs(projectPath: string, nos: number[]): Record<numbe
       missing.map(async (no) => {
         const r = await window.dc.asset.manifest({ projectPath, segmentNo: no })
         const refs = r.ok ? (r.data.refs as unknown as RefItem[]) : []
-        cache.set(`${projectPath}|${no}`, refs)
+        cache.set(`${projectPath}|${no}`, { refs, at: Date.now() })
         return [no, refs] as const
       })
     ).then(() => {
       if (!alive) return
       const out: Record<number, RefItem[]> = {}
       for (const no of nos) {
-        const hit = cache.get(`${projectPath}|${no}`)
+        const hit = fresh(`${projectPath}|${no}`)
         if (hit) out[no] = hit
       }
       setMap(out)

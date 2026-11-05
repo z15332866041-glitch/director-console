@@ -299,12 +299,31 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
       >
         <div>
           <div className="section-title">音频文件</div>
-          <Input
-            placeholder="绝对路径，如 D:\\voice\\xiaoming.wav"
-            value={sourcePath}
-            onChange={(e) => setSourcePath(e.target.value)}
-          />
-          <p className="inline-note">文件会拷进项目「资产/音色」，改名/移动源文件不影响已绑定样本。</p>
+          <div
+            className="file-pick"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault()
+              const f = e.dataTransfer.files[0] as (File & { path?: string }) | undefined
+              if (f?.path) setSourcePath(f.path)
+              else toast.warn('请用「选择文件」导入')
+            }}
+          >
+            <span className={sourcePath ? 'file-pick-name' : 'file-pick-name empty'}>
+              {sourcePath ? sourcePath.split(/[\\/]/).pop() : '拖入音频，或选择文件'}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={async () => {
+                const r = await window.dc.voice.pick({ multiple: false })
+                if (r.ok && r.data[0]) setSourcePath(r.data[0])
+                else if (!r.ok) toast.error(`${r.error.code}: ${r.error.message}`)
+              }}
+            >
+              选择文件
+            </Button>
+          </div>
         </div>
         <div>
           <div className="section-title">时长与角色</div>
@@ -316,11 +335,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
               <input type="checkbox" checked={isLead} onChange={(e) => setIsLead(e.target.checked)} /> 主角
             </label>
           </div>
-          {duration < 10 ? (
-            <p className="issue-warn">不足 10s 的样本会被标红「无效」，不参与任何段的音频分配。</p>
-          ) : (
-            <p className="inline-note">10s 样本才能进参考音频；主角+配角同段时只分配主角。</p>
-          )}
+          {duration < 10 ? <p className="issue-warn">不足 10s 的样本无效，不参与分配。</p> : null}
         </div>
       </Drawer>
     </>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
-import { toast } from '../ui/feedback'
+import { confirmDialog, toast } from '../ui/feedback'
 import { mediaUrl } from '../ui/media'
 import { Chips, Drawer, Pager } from '../ui/wallUi'
 import { pageSlice } from '../ui/wall'
@@ -54,6 +54,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [tasks, setTasks] = useState<GenTaskLike[]>([])
   const [approvals, setApprovals] = useState<ApprovalLike[]>([])
   const [prompts, setPrompts] = useState<Record<number, string>>({})
+  const [refsCount, setRefsCount] = useState<Record<number, number>>({})
   const [costBySeg, setCostBySeg] = useState<Record<number, number>>({})
   const [costUnit, setCostUnit] = useState('')
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -118,7 +119,15 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       window.dc.batch.list({ projectPath: p }),
       window.dc.audit.list({ projectPath: p, limit: 50 })
     ])
-    if (sb.ok) setSegments(sb.data.segments as unknown as SegmentLike[])
+    if (sb.ok) {
+      const list = sb.data.segments as unknown as SegmentLike[]
+      setSegments(list)
+      void Promise.all(
+        list.map((seg) =>
+          window.dc.asset.manifest({ projectPath: p, segmentNo: seg.no }).then((r) => [seg.no, r.ok ? r.data.refs.length : 0] as const)
+        )
+      ).then((entries) => setRefsCount(Object.fromEntries(entries)))
+    }
     // generation.list 实际返回带 errorMessage 的任务行，共享声明里只列了 errorCode
     if (gen.ok) setTasks(gen.data as unknown as GenTaskLike[])
     if (appr.ok) setApprovals(appr.data as unknown as ApprovalLike[])
@@ -260,6 +269,21 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       setSelected(new Set())
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const generateOne = async (card: SegmentCard): Promise<void> => {
+    const text = prompts[card.no]
+    if (!text) {
+      toast.warn('该段还没有提示词，先到「提示词」页渲染')
+      return
+    }
+    const m = await window.dc.asset.manifest({ projectPath, segmentNo: card.no })
+    const refs = m.ok ? m.data.refs.length : 0
+    if (refs === 0) {
+      const go = await confirmDialog('本段没有参考图', '没有人设图/场景图，生成结果可能跑偏。仍然继续？')
+      if (!go) return
+    }
+    await rerunOne(card)
   }
 
   const approveOne = async (card: SegmentCard): Promise<void> => {
@@ -498,6 +522,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                   onToggle={() => toggleSelect(card.no)}
                   onOpen={() => setOpenNo(card.no)}
                   onRetry={() => void retryOne(card)}
+                  onGenerate={() => void generateOne(card)}
+                  missingRefs={(refsCount[card.no] ?? 0) === 0}
                 />
               ))}
             </div>
@@ -649,7 +675,6 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
 
       <details className="panel" style={{ marginTop: 12 }}>
         <summary>工作流档案与导入（{profiles.length}）</summary>
-        <p className="subtitle">粘贴 RunningHub 的 ComfyUI API JSON，自动识别文本/图片/音频槽位；无音频槽位会显式提示（ADR-010）。</p>
         <div className="row">
           <Input placeholder="档案名（如 H3 标准）" value={name} onChange={(e) => setName(e.target.value)} />
           <Input placeholder="workflowId" value={workflowId} onChange={(e) => setWorkflowId(e.target.value)} />
@@ -850,7 +875,9 @@ function SegmentTile({
   onHover,
   onToggle,
   onOpen,
-  onRetry
+  onRetry,
+  onGenerate,
+  missingRefs
 }: {
   card: SegmentCard
   selected: boolean
@@ -859,6 +886,8 @@ function SegmentTile({
   onToggle: () => void
   onOpen: () => void
   onRetry: () => void
+  onGenerate: () => void
+  missingRefs: boolean
 }): React.JSX.Element {
   const { src, ref } = useFirstFrame(card.file)
   const hint = cardHint(card)
@@ -912,7 +941,7 @@ function SegmentTile({
         <span className="dot" style={{ background: stateDot(card.state) }} />
         <span className="v">{card.version ? `V${card.version}` : '—'}</span>
         <span className="err" title={hint}>
-          {hint}
+          {card.state === 'failed' ? hint : missingRefs ? '缺参考图' : hint}
         </span>
         {card.state === 'failed' && card.taskId ? (
           <button
@@ -925,7 +954,18 @@ function SegmentTile({
           >
             重试
           </button>
-        ) : null}
+        ) : (
+          <button
+            type="button"
+            className="btn btn-ghost retry"
+            onClick={(e) => {
+              e.stopPropagation()
+              onGenerate()
+            }}
+          >
+            {card.taskId ? '重跑' : '生成'}
+          </button>
+        )}
       </div>
     </div>
   )

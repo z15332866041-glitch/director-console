@@ -551,6 +551,40 @@
   background: var(--panel-2);
 }
 
+/* 参考图来源：手动 / 角色:x / 场景:x / 道具:x（贴在格子底部，不占额外高度） */
+.vis-ref.has {
+  position: relative;
+}
+
+.vis-ref-tag {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 1px 3px;
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  color: var(--text);
+  font-size: 9px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 每段本次分配到的音色（只读） */
+.vis-voice {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.vis-voice .none {
+  color: var(--muted);
+}
+
+
 .vis-foot {
   display: flex;
   align-items: center;
