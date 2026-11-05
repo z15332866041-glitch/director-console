@@ -13,6 +13,34 @@ interface LlmPresetView {
   headers?: Record<string, string>
 }
 
+interface ImageProviderView {
+  id: string
+  label: string
+  protocol: string
+  defaultBaseUrl: string
+  defaultModel: string
+  models: string[]
+  keyProvider: ProviderId
+  keyFallbacks: ProviderId[]
+}
+
+interface VideoProviderView {
+  id: string
+  label: string
+  protocol: string
+  defaultBaseUrl: string
+  keyProvider: ProviderId
+  keyFallbacks: ProviderId[]
+}
+
+interface ProviderCatalog {
+  image: ImageProviderView[]
+  video: VideoProviderView[]
+  keyProviders: { id: ProviderId; label: string }[]
+}
+
+const EMPTY_CATALOG: ProviderCatalog = { image: [], video: [], keyProviders: [] }
+
 interface InlineStatus {
   ok: boolean
   text: string
@@ -28,17 +56,7 @@ interface KeyFieldProps {
   onToggle: () => void
 }
 
-const PROVIDER_NAME: Record<ProviderId, string> = {
-  openai: 'OpenAI',
-  agnes: 'Agnes',
-  seedance: 'Seedance',
-  runninghub: 'RunningHub',
-  jimeng: '即梦'
-}
-
 const PROVIDER_ORDER: ProviderId[] = ['openai', 'agnes', 'runninghub', 'seedance', 'jimeng']
-
-const IMAGE_MODEL = 'agnes-image-2.1-flash'
 
 const KEY_EMPTY_PLACEHOLDER = '粘贴 Key（至少 8 位）'
 
@@ -95,14 +113,25 @@ export default function Settings({ project }: { project: Project | null }): Reac
   const [llmSaving, setLlmSaving] = useState(false)
   const [llmTesting, setLlmTesting] = useState(false)
 
+  const [catalog, setCatalog] = useState<ProviderCatalog>(EMPTY_CATALOG)
   const [imageKey, setImageKey] = useState('')
-  const [imageModel, setImageModel] = useState(IMAGE_MODEL)
+  const [imageProvider, setImageProvider] = useState('')
+  const [imageBaseUrl, setImageBaseUrl] = useState('')
+  const [imageModel, setImageModel] = useState('')
+  const [imageHeaders, setImageHeaders] = useState('{}')
+  const [savedImageHeaders, setSavedImageHeaders] = useState<Record<string, string>>({})
+  const [imageKeyProvider, setImageKeyProvider] = useState<ProviderId>('agnes')
   const [showImageKey, setShowImageKey] = useState(false)
   const [imageStatus, setImageStatus] = useState<InlineStatus | null>(null)
   const [imageSaving, setImageSaving] = useState(false)
   const [imageTesting, setImageTesting] = useState(false)
 
   const [videoKey, setVideoKey] = useState('')
+  const [videoProvider, setVideoProvider] = useState('')
+  const [videoBaseUrl, setVideoBaseUrl] = useState('')
+  const [videoHeaders, setVideoHeaders] = useState('{}')
+  const [savedVideoHeaders, setSavedVideoHeaders] = useState<Record<string, string>>({})
+  const [videoKeyProvider, setVideoKeyProvider] = useState<ProviderId>('runninghub')
   const [showVideoKey, setShowVideoKey] = useState(false)
   const [videoStatus, setVideoStatus] = useState<InlineStatus | null>(null)
   const [videoSaving, setVideoSaving] = useState(false)
@@ -127,10 +156,11 @@ export default function Settings({ project }: { project: Project | null }): Reac
   useEffect(() => {
     let alive = true
     void (async () => {
-      const [keysResult, presetsResult, llmResult] = await Promise.all([
+      const [keysResult, presetsResult, llmResult, catalogResult] = await Promise.all([
         window.dc.settings.listKeys(),
         window.dc.settings.llmPresets(),
-        window.dc.settings.getLlm()
+        window.dc.settings.getLlm(),
+        window.dc.settings.providerCatalog()
       ])
       if (!alive) return
 
@@ -140,6 +170,9 @@ export default function Settings({ project }: { project: Project | null }): Reac
       const loadedPresets = presetsResult.ok ? presetsResult.data : []
       if (presetsResult.ok) setPresets(loadedPresets)
 
+      const loadedCatalog: ProviderCatalog = catalogResult.ok ? catalogResult.data : EMPTY_CATALOG
+      setCatalog(loadedCatalog)
+
       if (llmResult.ok) {
         const config = llmResult.data
         setLlmProvider(config.provider)
@@ -147,8 +180,26 @@ export default function Settings({ project }: { project: Project | null }): Reac
         setLlmModel(config.model)
         setLlmHeaders(JSON.stringify(config.headers ?? {}, null, 2))
         setSavedHeaders(config.headers ?? {})
-        setImageModel(((config as { imageModel?: string }).imageModel ?? '') || IMAGE_MODEL)
-        setProxy((config as { proxy?: string }).proxy ?? '')
+        setImageProvider(config.imageProvider)
+        setImageBaseUrl(config.imageBaseUrl)
+        setImageModel(config.imageModel)
+        setImageHeaders(JSON.stringify(config.imageHeaders ?? {}, null, 2))
+        setSavedImageHeaders(config.imageHeaders ?? {})
+        setImageKeyProvider(
+          config.imageKeyProvider ??
+            loadedCatalog.image.find((p) => p.id === config.imageProvider)?.keyProvider ??
+            'agnes'
+        )
+        setVideoProvider(config.videoProvider)
+        setVideoBaseUrl(config.videoBaseUrl)
+        setVideoHeaders(JSON.stringify(config.videoHeaders ?? {}, null, 2))
+        setSavedVideoHeaders(config.videoHeaders ?? {})
+        setVideoKeyProvider(
+          config.videoKeyProvider ??
+            loadedCatalog.video.find((p) => p.id === config.videoProvider)?.keyProvider ??
+            'runninghub'
+        )
+        setProxy(config.proxy ?? '')
         const matched = loadedPresets.find(
           (p) => p.provider === config.provider && p.baseUrl.length > 0 && p.baseUrl === config.baseUrl
         )
@@ -174,6 +225,15 @@ export default function Settings({ project }: { project: Project | null }): Reac
   const showHeaders =
     Object.keys(activePreset?.headers ?? {}).length > 0 || Object.keys(savedHeaders).length > 0
 
+  const providerName = (provider: ProviderId): string =>
+    catalog.keyProviders.find((entry) => entry.id === provider)?.label ?? provider
+  const imageDef = catalog.image.find((p) => p.id === imageProvider) ?? catalog.image[0]
+  const videoDef = catalog.video.find((p) => p.id === videoProvider) ?? catalog.video[0]
+  const imageKeyOptions = [...new Set(catalog.image.flatMap((p) => [p.keyProvider, ...p.keyFallbacks]))]
+  const videoKeyOptions = [...new Set(catalog.video.flatMap((p) => [p.keyProvider, ...p.keyFallbacks]))]
+  const showImageHeaders = Object.keys(savedImageHeaders).length > 0
+  const showVideoHeaders = Object.keys(savedVideoHeaders).length > 0
+
   const savedTail = (provider: ProviderId): string | null =>
     keys.find((entry) => entry.provider === provider)?.tail4 ?? null
 
@@ -193,22 +253,22 @@ export default function Settings({ project }: { project: Project | null }): Reac
     setLlmHeaders(JSON.stringify(preset.headers ?? {}, null, 2))
   }
 
-  const parseHeaders = (): Record<string, string> | null => {
+  const parseHeaderJson = (text: string, report: (message: string) => void): Record<string, string> | null => {
     let parsed: unknown
     try {
-      parsed = JSON.parse(llmHeaders.trim() || '{}')
+      parsed = JSON.parse(text.trim() || '{}')
     } catch {
-      setLlmStatus({ ok: false, text: '额外请求头需为 JSON 对象' })
+      report('额外请求头需为 JSON 对象')
       return null
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      setLlmStatus({ ok: false, text: '额外请求头需为 JSON 对象' })
+      report('额外请求头需为 JSON 对象')
       return null
     }
     const headers: Record<string, string> = {}
     for (const [name, raw] of Object.entries(parsed as Record<string, unknown>)) {
       if (typeof raw !== 'string') {
-        setLlmStatus({ ok: false, text: `请求头「${name}」需为字符串` })
+        report(`请求头「${name}」需为字符串`)
         return null
       }
       headers[name] = raw
@@ -217,7 +277,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
   }
 
   const saveLlm = async (): Promise<void> => {
-    const headers = parseHeaders()
+    const headers = parseHeaderJson(llmHeaders, (text) => setLlmStatus({ ok: false, text }))
     if (!headers) return
 
     const pendingKey = textKey.trim()
@@ -264,67 +324,98 @@ export default function Settings({ project }: { project: Project | null }): Reac
     else setLlmStatus(errorText(result.error.code, result.error.message))
   }
 
-  const saveImageKey = async (): Promise<void> => {
+  const saveImage = async (): Promise<void> => {
+    const headers = parseHeaderJson(imageHeaders, (text) => setImageStatus({ ok: false, text }))
+    if (!headers) return
+
     const key = imageKey.trim()
     if (key && key.length < 8) {
       setImageStatus({ ok: false, text: 'Key 至少 8 位' })
       return
     }
+
     setImageSaving(true)
     setImageStatus(null)
-    const result = key
-      ? await window.dc.settings.setKey({ provider: 'agnes', key })
-      : ({ ok: true } as { ok: true })
-    if (result.ok && imageModel.trim()) {
-      const saved = await window.dc.settings.setLlm({ imageModel: imageModel.trim() })
-      if (!saved.ok) {
+
+    if (key) {
+      const keyResult = await window.dc.settings.setKey({ provider: imageKeyProvider, key })
+      if (!keyResult.ok) {
         setImageSaving(false)
-        setImageStatus(errorText(saved.error.code, saved.error.message))
+        setImageStatus(errorText(keyResult.error.code, keyResult.error.message))
         return
       }
+      setImageKey('')
+      await refreshKeys()
     }
+
+    const result = await window.dc.settings.setLlm({
+      imageProvider,
+      imageBaseUrl: imageBaseUrl.trim(),
+      imageModel: imageModel.trim(),
+      imageHeaders: headers,
+      imageKeyProvider
+    })
     setImageSaving(false)
     if (result.ok) {
-      setImageKey('')
+      setSavedImageHeaders(headers)
       setImageStatus({ ok: true, text: '已保存' })
-      await refreshKeys()
     } else {
       setImageStatus(errorText(result.error.code, result.error.message))
     }
   }
 
-  const testImageKey = async (): Promise<void> => {
+  const testImage = async (): Promise<void> => {
     setImageTesting(true)
     setImageStatus(null)
-    const result = await window.dc.settings.testKey({ provider: 'agnes' })
+    const result = await window.dc.settings.testKey({ provider: imageKeyProvider })
     setImageTesting(false)
     if (result.ok) setImageStatus(fromTestResult(result.data))
     else setImageStatus(errorText(result.error.code, result.error.message))
   }
 
-  const saveVideoKey = async (): Promise<void> => {
+  const saveVideo = async (): Promise<void> => {
+    const headers = parseHeaderJson(videoHeaders, (text) => setVideoStatus({ ok: false, text }))
+    if (!headers) return
+
     const key = videoKey.trim()
-    if (key.length < 8) {
+    if (key && key.length < 8) {
       setVideoStatus({ ok: false, text: 'Key 至少 8 位' })
       return
     }
+
     setVideoSaving(true)
     setVideoStatus(null)
-    const result = await window.dc.settings.setKey({ provider: 'runninghub', key })
+
+    if (key) {
+      const keyResult = await window.dc.settings.setKey({ provider: videoKeyProvider, key })
+      if (!keyResult.ok) {
+        setVideoSaving(false)
+        setVideoStatus(errorText(keyResult.error.code, keyResult.error.message))
+        return
+      }
+      setVideoKey('')
+      await refreshKeys()
+    }
+
+    const result = await window.dc.settings.setLlm({
+      videoProvider,
+      videoBaseUrl: videoBaseUrl.trim(),
+      videoHeaders: headers,
+      videoKeyProvider
+    })
     setVideoSaving(false)
     if (result.ok) {
-      setVideoKey('')
+      setSavedVideoHeaders(headers)
       setVideoStatus({ ok: true, text: '已保存' })
-      await refreshKeys()
     } else {
       setVideoStatus(errorText(result.error.code, result.error.message))
     }
   }
 
-  const testVideoKey = async (): Promise<void> => {
+  const testVideo = async (): Promise<void> => {
     setVideoTesting(true)
     setVideoStatus(null)
-    const result = await window.dc.settings.testKey({ provider: 'runninghub' })
+    const result = await window.dc.settings.testKey({ provider: videoKeyProvider })
     setVideoTesting(false)
     if (result.ok) setVideoStatus(fromTestResult(result.data))
     else setVideoStatus(errorText(result.error.code, result.error.message))
@@ -460,7 +551,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
                   setLlmBaseUrl(e.target.value)
                   setLlmStatus(null)
                 }}
-                placeholder="https://api.agnes-ai.cn/v1"
+                placeholder={activePreset?.baseUrl ?? ''}
                 autoComplete="off"
                 spellCheck={false}
               />
@@ -480,7 +571,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
                   setLlmModel(e.target.value)
                   setLlmStatus(null)
                 }}
-                placeholder="例如 gpt-4o-mini"
+                placeholder={activePreset?.models[0] ?? ''}
                 list="llm-model-options"
                 autoComplete="off"
                 spellCheck={false}
@@ -554,9 +645,47 @@ export default function Settings({ project }: { project: Project | null }): Reac
 
         <div className="settings-rows">
           <div className="settings-row">
-            <span className="settings-label">供应商</span>
+            <label className="settings-label" htmlFor="image-provider">
+              供应商
+            </label>
             <div className="settings-control">
-              <span className="settings-value">Agnes</span>
+              <Select
+                id="image-provider"
+                value={imageProvider}
+                onChange={(e) => {
+                  const next = catalog.image.find((p) => p.id === e.target.value)
+                  setImageProvider(e.target.value)
+                  if (next) {
+                    setImageBaseUrl(next.defaultBaseUrl)
+                    setImageModel(next.defaultModel)
+                    setImageKeyProvider(next.keyProvider)
+                  }
+                  setImageStatus(null)
+                }}
+              >
+                {catalog.image.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <label className="settings-label" htmlFor="image-base">
+              接口地址
+            </label>
+            <div className="settings-control">
+              <Input
+                id="image-base"
+                value={imageBaseUrl}
+                onChange={(e) => {
+                  setImageBaseUrl(e.target.value)
+                  setImageStatus(null)
+                }}
+                placeholder={imageDef?.defaultBaseUrl ?? ''}
+              />
             </div>
           </div>
 
@@ -572,8 +701,36 @@ export default function Settings({ project }: { project: Project | null }): Reac
                   setImageModel(e.target.value)
                   setImageStatus(null)
                 }}
-                placeholder="agnes-image-2.1-flash"
+                placeholder={imageDef?.defaultModel ?? ''}
+                list="image-model-options"
               />
+              <datalist id="image-model-options">
+                {(imageDef?.models ?? []).map((model) => (
+                  <option key={model} value={model} />
+                ))}
+              </datalist>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <label className="settings-label" htmlFor="image-key-provider">
+              Key 来源
+            </label>
+            <div className="settings-control">
+              <Select
+                id="image-key-provider"
+                value={imageKeyProvider}
+                onChange={(e) => {
+                  setImageKeyProvider(e.target.value as ProviderId)
+                  setImageStatus(null)
+                }}
+              >
+                {imageKeyOptions.map((provider) => (
+                  <option key={provider} value={provider}>
+                    {providerName(provider)}
+                  </option>
+                ))}
+              </Select>
             </div>
           </div>
 
@@ -585,7 +742,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
               <KeyField
                 id="image-key"
                 value={imageKey}
-                placeholder={keyPlaceholder('agnes')}
+                placeholder={keyPlaceholder(imageKeyProvider)}
                 visible={showImageKey}
                 onChange={(value) => {
                   setImageKey(value)
@@ -595,13 +752,35 @@ export default function Settings({ project }: { project: Project | null }): Reac
               />
             </div>
           </div>
+
+          {showImageHeaders ? (
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="image-headers">
+                请求头
+              </label>
+              <div className="settings-control">
+                <textarea
+                  id="image-headers"
+                  className="settings-json"
+                  rows={2}
+                  value={imageHeaders}
+                  onChange={(e) => {
+                    setImageHeaders(e.target.value)
+                    setImageStatus(null)
+                  }}
+                  spellCheck={false}
+                  placeholder={'{\n  "x-api-key": "..."\n}'}
+                />
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <footer className="settings-actions">
           <Button
             type="button"
             variant="ghost"
-            onClick={() => void testImageKey()}
+            onClick={() => void testImage()}
             disabled={imageTesting || imageSaving}
           >
             {imageTesting ? '测试中…' : '测试连通性'}
@@ -609,7 +788,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
           <Button
             type="button"
             variant="primary"
-            onClick={() => void saveImageKey()}
+            onClick={() => void saveImage()}
             disabled={imageSaving || imageTesting || (imageKey.trim().length > 0 && imageKey.trim().length < 8)}
           >
             {imageSaving ? '保存中…' : '保存'}
@@ -627,9 +806,68 @@ export default function Settings({ project }: { project: Project | null }): Reac
 
         <div className="settings-rows">
           <div className="settings-row">
-            <span className="settings-label">供应商</span>
+            <label className="settings-label" htmlFor="video-provider">
+              供应商
+            </label>
             <div className="settings-control">
-              <span className="settings-value">RunningHub</span>
+              <Select
+                id="video-provider"
+                value={videoProvider}
+                onChange={(e) => {
+                  const next = catalog.video.find((p) => p.id === e.target.value)
+                  setVideoProvider(e.target.value)
+                  if (next) {
+                    setVideoBaseUrl(next.defaultBaseUrl)
+                    setVideoKeyProvider(next.keyProvider)
+                  }
+                  setVideoStatus(null)
+                }}
+              >
+                {catalog.video.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}（可扩展）
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <label className="settings-label" htmlFor="video-base">
+              接口地址
+            </label>
+            <div className="settings-control">
+              <Input
+                id="video-base"
+                value={videoBaseUrl}
+                onChange={(e) => {
+                  setVideoBaseUrl(e.target.value)
+                  setVideoStatus(null)
+                }}
+                placeholder={videoDef?.defaultBaseUrl ?? ''}
+              />
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <label className="settings-label" htmlFor="video-key-provider">
+              Key 来源
+            </label>
+            <div className="settings-control">
+              <Select
+                id="video-key-provider"
+                value={videoKeyProvider}
+                onChange={(e) => {
+                  setVideoKeyProvider(e.target.value as ProviderId)
+                  setVideoStatus(null)
+                }}
+              >
+                {videoKeyOptions.map((provider) => (
+                  <option key={provider} value={provider}>
+                    {providerName(provider)}
+                  </option>
+                ))}
+              </Select>
             </div>
           </div>
 
@@ -641,7 +879,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
               <KeyField
                 id="video-key"
                 value={videoKey}
-                placeholder={keyPlaceholder('runninghub')}
+                placeholder={keyPlaceholder(videoKeyProvider)}
                 visible={showVideoKey}
                 onChange={(value) => {
                   setVideoKey(value)
@@ -651,13 +889,35 @@ export default function Settings({ project }: { project: Project | null }): Reac
               />
             </div>
           </div>
+
+          {showVideoHeaders ? (
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="video-headers">
+                请求头
+              </label>
+              <div className="settings-control">
+                <textarea
+                  id="video-headers"
+                  className="settings-json"
+                  rows={2}
+                  value={videoHeaders}
+                  onChange={(e) => {
+                    setVideoHeaders(e.target.value)
+                    setVideoStatus(null)
+                  }}
+                  spellCheck={false}
+                  placeholder={'{\n  "x-api-key": "..."\n}'}
+                />
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <footer className="settings-actions">
           <Button
             type="button"
             variant="ghost"
-            onClick={() => void testVideoKey()}
+            onClick={() => void testVideo()}
             disabled={videoTesting || videoSaving}
           >
             {videoTesting ? '测试中…' : '测试连通性'}
@@ -665,8 +925,8 @@ export default function Settings({ project }: { project: Project | null }): Reac
           <Button
             type="button"
             variant="primary"
-            onClick={() => void saveVideoKey()}
-            disabled={videoSaving || videoTesting || videoKey.trim().length < 8}
+            onClick={() => void saveVideo()}
+            disabled={videoSaving || videoTesting || (videoKey.trim().length > 0 && videoKey.trim().length < 8)}
           >
             {videoSaving ? '保存中…' : '保存'}
           </Button>
@@ -799,7 +1059,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
               const row = rowStatus[provider]
               return (
                 <li className="key-row" key={provider}>
-                  <span className="key-name">{PROVIDER_NAME[provider]}</span>
+                  <span className="key-name">{providerName(provider)}</span>
                   <span className="key-tail">****{info.tail4}</span>
                   <div className="key-actions">
                     <Button

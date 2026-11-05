@@ -113,4 +113,24 @@ describe('runninghub client', () => {
       expect(r.data.costCoins).toBe(104)
     }
   })
+
+  it('uses the configured baseUrl and custom headers', async () => {
+    const urls: string[] = []
+    let extra = ''
+    const c = createRunningHubClient({
+      apiKey: 'k',
+      baseUrl: 'https://mock.local',
+      headers: { 'x-extra': 'yes' },
+      fetchImpl: (async (u: string, init?: RequestInit) => {
+        urls.push(String(u))
+        extra = new Headers(init?.headers).get('x-extra') ?? ''
+        return json({ code: 0, data: 'SUCCESS' })
+      }) as unknown as typeof fetch
+    })
+    const r = await c.queryTask('t')
+    expect(r.ok).toBe(true)
+    expect(urls[0]).toBe('https://mock.local/task/openapi/status')
+    expect(urls[1]).toBe('https://mock.local/task/openapi/outputs')
+    expect(extra).toBe('yes')
+  })
 })

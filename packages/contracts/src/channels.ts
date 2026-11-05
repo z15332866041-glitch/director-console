@@ -146,7 +146,8 @@ export const IPC = {
     testKey: 'dc:settings:testKey',
     getLlm: 'dc:settings:getLlm',
     setLlm: 'dc:settings:setLlm',
-    llmPresets: 'dc:settings:llmPresets'
+    llmPresets: 'dc:settings:llmPresets',
+    providerCatalog: 'dc:settings:providerCatalog'
   },
   event: {
     progress: 'dc:event:progress',

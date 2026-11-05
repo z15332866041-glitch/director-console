@@ -10,6 +10,67 @@ export interface DcError {
 }
 export type DcResultOrError<T> = DcResult<T> | DcError
 
+/** 供应商注册表（@dc/adapters/providers）的只读快照 */
+export interface ImageProviderInfo {
+  id: string
+  label: string
+  protocol: string
+  defaultBaseUrl: string
+  defaultModel: string
+  models: string[]
+  keyProvider: ProviderId
+  keyFallbacks: ProviderId[]
+}
+
+export interface VideoProviderInfo {
+  id: string
+  label: string
+  protocol: string
+  defaultBaseUrl: string
+  keyProvider: ProviderId
+  keyFallbacks: ProviderId[]
+}
+
+export interface ProviderCatalogView {
+  image: ImageProviderInfo[]
+  video: VideoProviderInfo[]
+  keyProviders: { id: ProviderId; label: string }[]
+}
+
+export interface LlmConfigView {
+  provider: ProviderId
+  baseUrl: string
+  model: string
+  headers: Record<string, string>
+  proxy?: string
+  imageProvider: string
+  imageBaseUrl: string
+  imageModel: string
+  imageHeaders: Record<string, string>
+  imageKeyProvider?: ProviderId
+  videoProvider: string
+  videoBaseUrl: string
+  videoHeaders: Record<string, string>
+  videoKeyProvider?: ProviderId
+}
+
+export interface SetLlmInput {
+  provider?: ProviderId
+  baseUrl?: string
+  model?: string
+  headers?: Record<string, string>
+  proxy?: string
+  imageProvider?: string
+  imageModel?: string
+  imageBaseUrl?: string
+  imageHeaders?: Record<string, string>
+  imageKeyProvider?: ProviderId
+  videoProvider?: string
+  videoBaseUrl?: string
+  videoHeaders?: Record<string, string>
+  videoKeyProvider?: ProviderId
+}
+
 export interface DcApi {
   app: {
     getVersion(): Promise<DcResultOrError<string>>
@@ -368,7 +429,7 @@ export interface DcApi {
     setKey(input: { provider: ProviderId; key: string }): Promise<DcResultOrError<SecretInfo>>
     deleteKey(input: { provider: ProviderId }): Promise<DcResultOrError<void>>
     testKey(input: { provider: ProviderId }): Promise<DcResultOrError<KeyTestResult>>
-    getLlm(): Promise<DcResultOrError<{ provider: ProviderId; baseUrl: string; model: string; headers: Record<string, string> }>>
+    getLlm(): Promise<DcResultOrError<LlmConfigView>>
     llmPresets(): Promise<
       DcResultOrError<
         {
@@ -382,9 +443,8 @@ export interface DcApi {
         }[]
       >
     >
-    setLlm(input: { provider?: ProviderId; baseUrl?: string; model?: string; headers?: Record<string, string>; proxy?: string; imageModel?: string; imageBaseUrl?: string }): Promise<
-      DcResultOrError<{ provider: ProviderId; baseUrl: string; model: string; headers: Record<string, string> }>
-    >
+    providerCatalog(): Promise<DcResultOrError<ProviderCatalogView>>
+    setLlm(input: SetLlmInput): Promise<DcResultOrError<LlmConfigView>>
   }
 }
 

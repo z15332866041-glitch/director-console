@@ -15,18 +15,22 @@ export interface ImageProvider {
 }
 
 export interface OpenAiImageOptions {
+  /** 供应商 id（注册表口径），用于用量记账 */
+  id?: string
   baseUrl: string
   apiKey: string
-  model?: string
+  model: string
   size?: string
+  headers?: Record<string, string>
   timeoutMs?: number
   fetchImpl?: typeof fetch
 }
 
 export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
   const fetchImpl = opts.fetchImpl ?? fetch
+  const extraHeaders = opts.headers ?? {}
   return {
-    id: 'openai-images',
+    id: opts.id ?? 'openai-images',
     async generate(req) {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 120_000)
@@ -35,11 +39,11 @@ export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
         const refs = req.references ?? []
         let url = `${base}/images/generations`
         let body: BodyInit
-        const headers: Record<string, string> = { authorization: `Bearer ${opts.apiKey}` }
+        const headers: Record<string, string> = { authorization: `Bearer ${opts.apiKey}`, ...extraHeaders }
         if (refs.length > 0) {
           url = `${base}/images/edits`
           const form = new FormData()
-          form.append('model', opts.model ?? 'gpt-image-1')
+          form.append('model', opts.model)
           form.append('prompt', req.prompt)
           form.append('n', '1')
           form.append('size', req.size ?? opts.size ?? '1024x1024')
@@ -51,7 +55,7 @@ export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
         } else {
           headers['content-type'] = 'application/json'
           body = JSON.stringify({
-            model: opts.model ?? 'gpt-image-1',
+            model: opts.model,
             prompt: req.prompt,
             n: 1,
             size: req.size ?? opts.size ?? '1024x1024',

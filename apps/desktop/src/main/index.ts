@@ -56,13 +56,21 @@ import { createBatchService } from './services/batchService'
 import { registerAppFileChannels } from './ipc/app'
 import { createGenerationService } from './services/generationService'
 import { createRunningHubExecutor } from './services/runninghubExecutor'
-import { createRunningHubClient } from '@dc/adapters'
+import {
+  createImageProvider,
+  createOpenAiLlm,
+  createVideoProvider,
+  findImageProvider,
+  findVideoProvider,
+  imageKeyProviders,
+  keyProviderLabel,
+  videoKeyProviders
+} from '@dc/adapters'
+import { createProviderProbes } from './services/providerProbes'
 import { createWorkflowService } from './services/workflowService'
 import { createAssetService } from './services/assetService'
 import { createImageService } from './services/imageService'
-import { createOpenAiImage } from '@dc/adapters'
 import { createPromptService } from './services/promptService'
-import { createOpenAiLlm } from '@dc/adapters'
 
 const isDev = !app.isPackaged
 
@@ -212,67 +220,10 @@ if (!gotLock) {
         encrypt: (plain) => safeStorage.encryptString(plain).toString('base64'),
         decrypt: (cipher) => safeStorage.decryptString(Buffer.from(cipher, 'base64'))
       },
-      probes: {
-        agnes: async (key) => {
-          const started = Date.now()
-          try {
-            const res = await net.fetch('https://apihub.agnes-ai.com/v1/models', {
-              headers: { authorization: `Bearer ${key}` }
-            })
-            return {
-              ok: res.ok,
-              message: res.ok ? 'Agnes 鉴权通过' : `Agnes 鉴权失败（${res.status}）`,
-              latencyMs: Date.now() - started
-            }
-          } catch (e) {
-            return { ok: false, message: `Agnes 网络错误：${e instanceof Error ? e.message : String(e)}` }
-          }
-        },
-        openai: async (key) => {
-          const started = Date.now()
-          const cfg = llmConfigService.get()
-          try {
-            const res = await net.fetch(`${cfg.baseUrl.replace(/\/$/, '')}/models`, {
-              headers: {
-                authorization: `Bearer ${key}`,
-                ...(cfg.headers ?? {}),
-                ...(cfg.baseUrl.includes('opencode.ai') ? { 'x-opencode-session': randomUUID() } : {})
-              }
-            })
-            return {
-              ok: res.ok,
-              message: res.ok ? `LLM 鉴权通过（${cfg.model}）` : `LLM 鉴权失败（${res.status}）`,
-              latencyMs: Date.now() - started
-            }
-          } catch (e) {
-            return { ok: false, message: `LLM 网络错误：${e instanceof Error ? e.message : String(e)}` }
-          }
-        },
-        runninghub: async (key) => {
-          const started = Date.now()
-          try {
-            const res = await net.fetch('https://www.runninghub.cn/task/openapi/status', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ apiKey: key, taskId: '0' })
-            })
-            return {
-              ok: res.status === 200 || res.status === 401 ? res.status === 200 : false,
-              message:
-                res.status === 200
-                  ? 'RunningHub 鉴权通过'
-                  : res.status === 401 || res.status === 403
-                    ? 'RunningHub Key 无效'
-                    : `RunningHub 返回 ${res.status}`,
-              latencyMs: Date.now() - started
-            }
-          } catch (e) {
-            return { ok: false, message: `RunningHub 网络错误：${e instanceof Error ? e.message : String(e)}` }
-          }
-        },
-        jimeng: async () => ({ ok: false, message: '即梦暂未接入在线 API：视频在本机导入，无需 Key' }),
-        seedance: async () => ({ ok: false, message: 'Seedance 暂未接入在线 API：视频在本机导入，无需 Key' })
-      }
+      probes: createProviderProbes({
+        getConfig: () => llmConfigService.get(),
+        fetchImpl: net.fetch as unknown as typeof fetch
+      })
     })
     const usageService = createUsageService({ getDb: (p) => projectService.getDb(p) })
     const llmConfigHolder: { get: (() => unknown) | null } = { get: null }
@@ -394,24 +345,39 @@ if (!gotLock) {
     registerStoryboardChannels(storyboardService, getLlm)
 
     registerPromptChannels(promptService, getLlm)
-    const getImageProvider = (): ReturnType<typeof createOpenAiImage> => {
-      const key = secretService.get('agnes') ?? secretService.get('openai')
-      if (!key) throw appError('auth', 'AUTH', '未配置生图 Key：请到设置页填写 Agnes 或 OpenAI')
-      const imageCfg = llmConfigService.get()
-      return createOpenAiImage({
-        baseUrl: imageCfg.imageBaseUrl ?? process.env['DC_IMAGE_BASE_URL'] ?? 'https://apihub.agnes-ai.com/v1',
-        apiKey: key,
-        model: imageCfg.imageModel ?? process.env['DC_IMAGE_MODEL'] ?? 'agnes-image-2.1-flash',
+    const getImageProvider = (): ReturnType<typeof createImageProvider> => {
+      const cfg = llmConfigService.get()
+      const entry = findImageProvider(cfg.imageProvider)
+      const keyProviders = imageKeyProviders(entry, cfg.imageKeyProvider)
+      const keyProvider = keyProviders.find((provider) => secretService.get(provider))
+      const apiKey = keyProvider ? secretService.get(keyProvider) : null
+      if (!keyProvider || !apiKey) {
+        throw appError(
+          'auth',
+          'AUTH',
+          `未配置生图 Key：请到设置页填写 ${keyProviders.map((provider) => keyProviderLabel(provider)).join(' 或 ')}`
+        )
+      }
+      return createImageProvider(entry, {
+        baseUrl: cfg.imageBaseUrl,
+        model: cfg.imageModel,
+        apiKey,
+        headers: cfg.imageHeaders,
         fetchImpl: net.fetch as unknown as typeof fetch
       })
     }
     registerWorkflowChannels(createWorkflowService({ getDb: (p) => projectService.getDb(p) }), () => getRunningHub())
-    const getRunningHub = (): ReturnType<typeof createRunningHubClient> => {
-      const key = secretService.get('runninghub')
-      if (!key) throw appError('auth', 'AUTH', '未配置 RunningHub Key：请到设置页填写')
-      return createRunningHubClient({
-        ...(process.env['DC_RUNNINGHUB_BASE'] ? { baseUrl: process.env['DC_RUNNINGHUB_BASE'] } : {}),
-        apiKey: key,
+    const getRunningHub = (): ReturnType<typeof createVideoProvider> => {
+      const cfg = llmConfigService.get()
+      const entry = findVideoProvider(cfg.videoProvider)
+      const keyProviders = videoKeyProviders(entry, cfg.videoKeyProvider)
+      const keyProvider = keyProviders.find((provider) => secretService.get(provider))
+      const apiKey = keyProvider ? secretService.get(keyProvider) : null
+      if (!keyProvider || !apiKey) throw appError('auth', 'AUTH', `未配置${entry.label} Key：请到设置页填写`)
+      return createVideoProvider(entry, {
+        baseUrl: cfg.videoBaseUrl,
+        apiKey,
+        headers: cfg.videoHeaders,
         fetchImpl: net.fetch as unknown as typeof fetch
       })
     }

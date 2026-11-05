@@ -225,9 +225,24 @@ const api = {
     testKey: (input: { provider: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.settings.testKey, input),
     getLlm: (): Promise<DcResult<unknown>> => invoke(IPC.settings.getLlm),
-    setLlm: (input: { provider?: string; baseUrl?: string; model?: string; headers?: Record<string, string> }): Promise<DcResult<unknown>> =>
-      invoke(IPC.settings.setLlm, input),
-    llmPresets: (): Promise<DcResult<unknown>> => invoke(IPC.settings.llmPresets)
+    setLlm: (input: {
+      provider?: string
+      baseUrl?: string
+      model?: string
+      headers?: Record<string, string>
+      proxy?: string
+      imageProvider?: string
+      imageModel?: string
+      imageBaseUrl?: string
+      imageHeaders?: Record<string, string>
+      imageKeyProvider?: string
+      videoProvider?: string
+      videoBaseUrl?: string
+      videoHeaders?: Record<string, string>
+      videoKeyProvider?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.settings.setLlm, input),
+    llmPresets: (): Promise<DcResult<unknown>> => invoke(IPC.settings.llmPresets),
+    providerCatalog: (): Promise<DcResult<unknown>> => invoke(IPC.settings.providerCatalog)
   }
 }
 

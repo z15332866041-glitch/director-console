@@ -4,8 +4,9 @@ import { appError, err, ok } from '@dc/contracts'
 import type { Result } from '@dc/contracts'
 
 export interface RunningHubOptions {
-  baseUrl?: string
+  baseUrl: string
   apiKey: string
+  headers?: Record<string, string>
   fetchImpl?: typeof fetch
 }
 
@@ -38,14 +39,15 @@ interface ApiEnvelope<T> {
 }
 
 export function createRunningHubClient(opts: RunningHubOptions): RunningHubClient {
-  const base = (opts.baseUrl ?? 'https://www.runninghub.cn').replace(/\/$/, '')
+  const base = opts.baseUrl.replace(/\/+$/, '')
   const fetchImpl = opts.fetchImpl ?? fetch
+  const extraHeaders = opts.headers ?? {}
 
   async function call<T>(path: string, init: RequestInit): Promise<Result<T>> {
     try {
       const res = await fetchImpl(`${base}${path}`, {
         ...init,
-        headers: { authorization: `Bearer ${opts.apiKey}`, ...(init.headers ?? {}) }
+        headers: { authorization: `Bearer ${opts.apiKey}`, ...extraHeaders, ...(init.headers ?? {}) }
       })
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
@@ -111,7 +113,7 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
         try {
           const raw = await fetchImpl(`${base}/task/openapi/outputs`, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', ...extraHeaders },
             body: JSON.stringify({ apiKey: opts.apiKey, taskId })
           })
           const body = (await raw.json()) as { data?: { failedReason?: typeof fr } }

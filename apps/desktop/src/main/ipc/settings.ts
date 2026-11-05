@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { IPC, ProviderIdSchema } from '@dc/contracts'
-import { LLM_PRESETS } from '@dc/adapters'
+import { LLM_PRESETS, providerCatalog } from '@dc/adapters'
 import { register } from './register'
 import type { SecretService } from '../services/secretService'
 import type { LlmConfig, LlmConfigService } from '../services/llmConfigService'
@@ -22,6 +22,7 @@ export function registerSettingsChannels(
   register(IPC.settings.testKey, providerSchema, (input) => svc.test(input.provider))
   register(IPC.settings.getLlm, z.undefined(), () => llmConfig!.get())
   register(IPC.settings.llmPresets, z.undefined(), () => LLM_PRESETS)
+  register(IPC.settings.providerCatalog, z.undefined(), () => providerCatalog())
   register(
     IPC.settings.setLlm,
     z.object({
@@ -30,8 +31,15 @@ export function registerSettingsChannels(
       model: z.string().min(1).optional(),
       headers: z.record(z.string(), z.string()).optional(),
       proxy: z.string().optional(),
+      imageProvider: z.string().min(1).optional(),
       imageModel: z.string().optional(),
-      imageBaseUrl: z.string().optional()
+      imageBaseUrl: z.string().optional(),
+      imageHeaders: z.record(z.string(), z.string()).optional(),
+      imageKeyProvider: ProviderIdSchema.optional(),
+      videoProvider: z.string().min(1).optional(),
+      videoBaseUrl: z.string().optional(),
+      videoHeaders: z.record(z.string(), z.string()).optional(),
+      videoKeyProvider: ProviderIdSchema.optional()
     }),
     (input) => {
       const saved = llmConfig!.set(input)

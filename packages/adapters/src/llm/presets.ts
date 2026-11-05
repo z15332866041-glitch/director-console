@@ -86,7 +86,7 @@ export const LLM_PRESETS: LlmPreset[] = [
     id: 'opencode-go',
     label: 'opencode go 订阅（OpenAI 家族）',
     provider: 'openai',
-    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    baseUrl: 'https://opencode.ai/inference/go/v1',
     models: ['deepseek-v4.1-flash', 'glm-5.3-flash', 'kimi-k3', 'minimax-m3.1-flash', 'longcat-2.0'],
     headers: { 'user-agent': 'director-console/1.0' },
     notes:
