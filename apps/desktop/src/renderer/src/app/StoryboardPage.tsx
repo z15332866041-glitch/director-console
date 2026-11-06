@@ -32,6 +32,8 @@ interface Row {
   visual: string
   line: string | null
   speaker: string | null
+  /** 台词分类：dialogue / vo / inner / action（保存时原样带回，避免心声被当成对白） */
+  lineKind?: string | null
   sound: string | null
 }
 
@@ -121,6 +123,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
         visual: sh.visual,
         line: sh.line ?? null,
         speaker: sh.speaker ?? null,
+        lineKind: sh.lineKind ?? null,
         sound: sh.sound ?? null
       }))
     )
@@ -136,6 +139,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
         visual: s.visual,
         line: s.line ?? undefined,
         speaker: s.speaker ?? undefined,
+        kind: (s.lineKind ?? undefined) as ShotDraft['kind'],
         sound: s.sound ?? undefined,
         durSec: s.durSec
       }))

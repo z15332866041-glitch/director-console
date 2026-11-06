@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { appError, ScriptStructuredSchema } from '@dc/contracts'
+import { appError, ScriptStructuredSchema, genreOrDefault } from '@dc/contracts'
 import type { ShotDraft } from '@dc/contracts'
 import { planSegments, validateStoryboard } from '@dc/core'
 import type { Issue } from '@dc/core'
-import { buildStoryboardRequest, parseStoryboard } from './storyboardPrompt'
+import { buildGenreEvalRequest, buildStoryboardRequest, parseGenreEval, parseStoryboard } from './storyboardPrompt'
 import { commitAll, tag } from './workspaceService'
 import type { LlmLike } from './scriptService'
 
@@ -27,11 +27,13 @@ export interface StoryboardShotRow {
   visual: string
   line: string | null
   speaker: string | null
+  /** 台词分类：dialogue 开口对白 / vo 旁白 / inner 心声 / action 动作 */
+  lineKind: string | null
   sound: string | null
 }
 
 export interface StoryboardView {
-  segments: { no: number; status: string; version: number; timing: { requestedSec: number; frames: number; actualSec: number; contentSec: number }; shots: StoryboardShotRow[] }[]
+  segments: { no: number; status: string; version: number; genre: string; timing: { requestedSec: number; frames: number; actualSec: number; contentSec: number }; shots: StoryboardShotRow[] }[]
 }
 
 export interface StoryboardService {
@@ -67,6 +69,57 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
     return name || null
   }
 
+  /**
+   * 分镜生成完成后，用 LLM 一次性评估所有段的剧情类型（文戏/武戏）并落库。
+   * 评估失败不阻断出分镜：全部按文戏保留，提示词页仍可手动切换。
+   */
+  async function classifyGenres(
+    db: DatabaseSync,
+    projectId: string,
+    llm: LlmLike
+  ): Promise<{ applied: number; action: number; note: string }> {
+    const segs = db.prepare('SELECT id, no, scene FROM segment WHERE project_id = ? ORDER BY no').all(projectId) as {
+      id: string
+      no: number
+      scene: string | null
+    }[]
+    if (segs.length === 0) return { applied: 0, action: 0, note: '' }
+    const shotStmt = db.prepare('SELECT visual, speaker, line FROM shot WHERE segment_id = ? ORDER BY no')
+    const payload = segs.map((seg) => ({
+      no: seg.no,
+      scene: seg.scene,
+      shots: shotStmt.all(seg.id) as { visual: string; speaker: string | null; line: string | null }[]
+    }))
+
+    try {
+      const result = await llm.completeJson(buildGenreEvalRequest(payload), parseGenreEval)
+      if (!result.ok) {
+        return { applied: 0, action: 0, note: '剧情类型评估失败，全部先按文戏；可在提示词页手动切换。' }
+      }
+      const byNo = new Map(result.data.genres.map((g) => [g.no, g.genre]))
+      let applied = 0
+      let action = 0
+      const update = db.prepare('UPDATE segment SET genre = ? WHERE project_id = ? AND no = ?')
+      for (const seg of segs) {
+        const genre = byNo.get(seg.no)
+        if (!genre) continue
+        update.run(genre, projectId, seg.no)
+        applied++
+        if (genre === 'action') action++
+      }
+      if (applied === 0) {
+        return { applied, action, note: '剧情类型评估没返回有效段号，全部先按文戏。' }
+      }
+      return {
+        applied,
+        action,
+        note: `剧情类型已评估：武戏 ${action} 段 / 文戏 ${applied - action} 段（可在提示词页手动切换）。`
+      }
+    } catch {
+      return { applied: 0, action: 0, note: '剧情类型评估失败，全部先按文戏；可在提示词页手动切换。' }
+    }
+  }
+
   return {
     get({ projectPath }) {
       const db = deps.getDb(projectPath)
@@ -81,6 +134,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             no: Number(g['no']),
             status: String(g['status']),
             version: Number(g['current_version']),
+            genre: genreOrDefault(g['genre']),
             timing: {
               requestedSec: Number(g['requested_sec']),
               frames: Number(g['frames']),
@@ -97,6 +151,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
               visual: String(s['visual']),
               line: (s['line'] as string | null) ?? null,
               speaker: (s['speaker'] as string | null) ?? null,
+              lineKind: (s['line_kind'] as string | null) ?? null,
               sound: (s['sound'] as string | null) ?? null
             }))
           }
@@ -227,8 +282,20 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             const d = byId.get(s.id)
             if (!d) throw new Error(`内部错误：找不到镜头 ${s.id}`)
             db.prepare(
-              'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            ).run(randomUUID(), segId, k + 1, s.durSec, d.size ?? null, d.camera ?? null, d.visual, d.line ?? null, d.speaker ?? null, d.sound ?? null)
+              'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            ).run(
+              randomUUID(),
+              segId,
+              k + 1,
+              s.durSec,
+              d.size ?? null,
+              d.camera ?? null,
+              d.visual,
+              d.line ?? null,
+              d.speaker ?? null,
+              d.kind ?? null,
+              d.sound ?? null
+            )
           })
         }
         db.exec('COMMIT')
@@ -313,7 +380,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             const draft = byId.get(s.id)
             if (!draft) throw new Error(`内部错误：找不到镜头 ${s.id}`)
             db.prepare(
-              'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             ).run(
               randomUUID(),
               segId,
@@ -324,6 +391,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
               draft.visual,
               draft.line ?? null,
               draft.speaker ?? null,
+              draft.kind ?? null,
               draft.sound ?? null
             )
             segShots.push(draft)
@@ -336,6 +404,18 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         throw e
       }
 
+      // 生成完成后一次性用 LLM 判文戏/武戏；失败只降级成 drama，不影响分镜
+      const genres = await classifyGenres(db, row.project_id, llm)
+      const genreByNo = new Map(
+        (db.prepare('SELECT no, genre FROM segment WHERE project_id = ?').all(row.project_id) as {
+          no: number
+          genre: string | null
+        }[]).map((r) => [Number(r.no), genreOrDefault(r.genre)])
+      )
+      for (const seg of payload.segments as { no: number; genre?: string }[]) {
+        seg.genre = genreByNo.get(seg.no) ?? 'drama'
+      }
+
       writeFileSync(join(projectPath, '剧本', '分镜.json'), JSON.stringify(payload, null, 2), 'utf-8')
       commitAll(
         projectPath,
@@ -345,7 +425,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         segments: plan.segments.length,
         shots: shots.length,
         totalSec: plan.totalSec,
-        notes: result.data.notes
+        notes: genres.note ? [...result.data.notes, genres.note] : result.data.notes
       }
     }
   }

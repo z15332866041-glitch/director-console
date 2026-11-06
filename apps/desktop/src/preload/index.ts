@@ -215,7 +215,7 @@ const api = {
   },
   prompt: {
     styles: (): Promise<DcResult<unknown>> => invoke(IPC.prompt.styles),
-    render: (input: { projectPath: string; styleId: string }): Promise<DcResult<unknown>> =>
+    render: (input: { projectPath: string; styleId: string; no?: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.prompt.render, input),
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.prompt.list, input),
     save: (input: { projectPath: string; no: number; text: string }): Promise<DcResult<unknown>> =>
@@ -226,7 +226,46 @@ const api = {
     exportDraft: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.prompt.exportDraft, input),
     chatEdit: (input: { projectPath: string; no: number; instruction: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.prompt.chatEdit, input)
+      invoke(IPC.prompt.chatEdit, input),
+    setLevel: (input: {
+      projectPath: string
+      level: 'simple' | 'emotion' | 'detailed' | null
+      no?: number
+    }): Promise<DcResult<unknown>> => invoke(IPC.prompt.setLevel, input),
+    setGenre: (input: { projectPath: string; no: number; genre: 'drama' | 'action' }): Promise<DcResult<unknown>> =>
+      invoke(IPC.prompt.setGenre, input),
+    aiRerunPreview: (input: {
+      projectPath: string
+      no: number
+      issue: string
+      desired?: string
+      shotNo?: number | null
+      atSec?: number | null
+    }): Promise<DcResult<unknown>> => invoke(IPC.prompt.aiRerunPreview, input),
+    commitRerun: (input: {
+      projectPath: string
+      no: number
+      issue: string
+      desired?: string
+      shotNo?: number | null
+      atSec?: number | null
+      accepted: boolean
+      text?: string
+      baseRev?: number
+    }): Promise<DcResult<unknown>> => invoke(IPC.prompt.commitRerun, input),
+    recordRerun: (input: {
+      projectPath: string
+      no: number
+      issue: string
+      desired?: string
+      shotNo?: number | null
+      atSec?: number | null
+      accepted: boolean
+      promptBefore: string
+      promptAfter: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.prompt.recordRerun, input),
+    feedbackList: (input: { projectPath: string; limit?: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.prompt.feedbackList, input)
   },
   storyboard: {
     generate: (input: {

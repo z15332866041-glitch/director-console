@@ -1061,3 +1061,71 @@
 }
 .file-pick-name { font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-pick-name.empty { color: var(--muted); }
+
+.asset-prompt {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.video-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.88);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 24px;
+}
+.video-modal-head,
+.video-modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+}
+.video-modal-head .badge { margin-left: 2px; }
+.video-modal-player {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: #000;
+  border-radius: 10px;
+  object-fit: contain;
+}
+.video-modal-foot {
+  justify-content: flex-end;
+}
+.preview-expand {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.approval-preview { position: relative; }
+
+/* ---------- 重跑反馈对话框 ---------- */
+.rerun-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.rerun-target .spacer { flex: 1 1 auto; }
+.rerun-chips { margin: 6px 0 8px; }
+.rerun-preview { display: flex; flex-direction: column; gap: 8px; }
+/* 重跑对话框比默认弹窗宽一点：diff 要能看清 */
+.modal:has(.rerun-target) { width: min(760px, 94vw); }

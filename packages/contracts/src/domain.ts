@@ -179,12 +179,22 @@ export function buildNightScenePrompt(basePrompt: string): string {
   return `${text}；${NIGHT_SCENE_PROMPT_CONSTRAINT}（夜间灯光，建筑与陈设位置不变）`
 }
 
+/**
+ * 台词三分类：
+ * - dialogue 对白：画面角色开口，口型匹配，用该角色自己的 10s 音色；
+ * - vo 介绍旁白：局外旁白，画面里所有人物都不开口，用全篇统一的旁白音色；
+ * - inner 心声：画面中某角色的内心活动，该角色不开口，用该角色本人的 10s 音色；
+ * - action 动作描写：不是台词，不出声（保留旧值）。
+ */
+export const ScriptDialogueKindSchema = z.enum(['dialogue', 'vo', 'inner', 'action'])
+export type ScriptDialogueKind = z.infer<typeof ScriptDialogueKindSchema>
+
 export const ScriptDialogueSchema = z.object({
   id: z.string(),
   sceneIndex: z.number().int().nonnegative(),
   speaker: z.string(),
   text: z.string(),
-  kind: z.enum(['dialogue', 'vo', 'action']).default('dialogue')
+  kind: ScriptDialogueKindSchema.default('dialogue')
 })
 export type ScriptDialogue = z.infer<typeof ScriptDialogueSchema>
 
@@ -247,6 +257,8 @@ export const ShotDraftSchema = z.object({
   visual: z.string(),
   line: z.string().optional(),
   speaker: z.string().optional(),
+  /** 台词的分类；旧分镜没有该字段，按说话人与文本兜底判断。 */
+  kind: ScriptDialogueKindSchema.optional(),
   sound: z.string().optional(),
   durSec: z.number().positive().max(20)
 })

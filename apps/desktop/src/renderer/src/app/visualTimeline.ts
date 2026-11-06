@@ -8,6 +8,8 @@ export interface ShotLike {
   visual: string
   line?: string | null
   speaker?: string | null
+  /** 台词分类：dialogue 对白 / vo 旁白 / inner 心声 / action 动作 */
+  lineKind?: string | null
   sound?: string | null
 }
 

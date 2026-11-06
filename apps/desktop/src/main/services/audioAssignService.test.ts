@@ -123,3 +123,58 @@ describe('audioAssignService 旁白', () => {
     projects.close({ path: project.path })
   })
 })
+
+describe('audioAssignService 台词三分类', () => {
+  it('配角心声也用它本人的 10s 音色', () => {
+    const { projects, project, db, src, voice, characters, assign } = setup()
+    db.prepare("DELETE FROM shot WHERE id = 'h1'").run()
+    db.prepare("UPDATE shot SET line_kind = 'inner' WHERE id = 'h2'").run()
+    voice.add({ projectPath: project.path, character: '小红', sourcePath: src, durationSec: 10 })
+    characters.upsert({ projectPath: project.path, name: '小红', importance: 'support' })
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
+    expect(r.clips.map((c) => c.character)).toEqual(['小红'])
+    expect(r.note).toContain('本人')
+    projects.close({ path: project.path })
+  })
+
+  it('心声没有本人 10s 样本时不借用主角音色，本段不给参考音频', () => {
+    const { projects, project, db, assign } = setup()
+    db.prepare("DELETE FROM shot WHERE id = 'h1'").run()
+    db.prepare("UPDATE shot SET line_kind = 'inner' WHERE id = 'h2'").run()
+    db.prepare("DELETE FROM voice_profile WHERE character_id = '小红'").run()
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
+    expect(r.clips).toHaveLength(0)
+    expect(r.missing).toContain('小红')
+    expect(r.note).toContain('不借用')
+    projects.close({ path: project.path })
+  })
+
+  it('旁白段（vo）用旁白音色，画面人物不占', () => {
+    const { projects, project, db, src, voice, assign } = setup()
+    db.prepare("UPDATE shot SET speaker = '旁白', line_kind = 'vo' WHERE id = 'h1'").run()
+    db.prepare("UPDATE shot SET line_kind = 'inner' WHERE id = 'h2'").run()
+    voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 10 })
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
+    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
+    expect(r.totalSec).toBe(10)
+    projects.close({ path: project.path })
+  })
+
+  it('三人同框只统计开口对白：主角只有心声时给开口的配角', () => {
+    const { projects, project, db, src, voice, characters, assign } = setup()
+    db.prepare("UPDATE shot SET line_kind = 'inner' WHERE id = 'h1'").run()
+    db.prepare("UPDATE shot SET line_kind = 'dialogue' WHERE id = 'h2'").run()
+    db.prepare(
+      "INSERT INTO shot (id, segment_id, no, dur_sec, visual, size, camera, line, speaker, line_kind) VALUES ('h3','s1',3,5,'c','中景','固定','车来了。','丙','dialogue')"
+    ).run()
+    voice.add({ projectPath: project.path, character: '小红', sourcePath: src, durationSec: 10 })
+    voice.add({ projectPath: project.path, character: '丙', sourcePath: src, durationSec: 10 })
+    characters.upsert({ projectPath: project.path, name: '小明', importance: 'lead' })
+    characters.upsert({ projectPath: project.path, name: '小红', importance: 'support' })
+    characters.upsert({ projectPath: project.path, name: '丙', importance: 'npc' })
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
+    expect(r.clips.map((c) => c.character)).toEqual(['小红'])
+    expect(r.missing).toEqual(['小明', '丙'])
+    projects.close({ path: project.path })
+  })
+})

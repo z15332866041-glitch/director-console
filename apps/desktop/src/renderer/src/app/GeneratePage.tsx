@@ -8,6 +8,8 @@ import { Chips, Drawer, Pager } from '../ui/wallUi'
 import { pageSlice } from '../ui/wall'
 import { useFirstFrame } from '../ui/thumb'
 import { failureReason } from '../ui/errors'
+import { RerunFeedbackDialog, shotRefsOf } from './RerunFeedbackDialog'
+import type { RerunTarget } from './RerunFeedbackDialog'
 import {
   buildSegmentCards,
   cardHint,
@@ -67,6 +69,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [hoverNo, setHoverNo] = useState<number | null>(null)
   const [openNo, setOpenNo] = useState<number | null>(null)
+  const [rerunTarget, setRerunTarget] = useState<RerunTarget | null>(null)
 
   const [drawerRefs, setDrawerRefs] = useState<RefItem[]>([])
   const [drawerVersions, setDrawerVersions] = useState<VersionItem[]>([])
@@ -277,6 +280,11 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       toast.warn('该段还没有提示词，先到「提示词」页渲染')
       return
     }
+    // 已经有成片时是「重跑」：先收反馈；参考图缺失只在首次生成时提醒
+    if (card.taskId) {
+      openRerunDialog(card)
+      return
+    }
     const m = await window.dc.asset.manifest({ projectPath, segmentNo: card.no })
     const refs = m.ok ? m.data.refs.length : 0
     if (refs === 0) {
@@ -284,6 +292,64 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       if (!go) return
     }
     await rerunOne(card)
+  }
+
+  const openRerunDialog = (card: SegmentCard): void => {
+    if (!prompts[card.no]) {
+      toast.warn('该段还没有提示词，先到「提示词」页渲染')
+      return
+    }
+    const seg = segments.find((s) => s.no === card.no)
+    const shots = ((seg?.shots ?? []) as { no: number; durSec: number }[]).map((s) => ({
+      no: Number(s.no),
+      durSec: Number(s.durSec)
+    }))
+    setRerunTarget({ segmentNo: card.no, shots: shotRefsOf(shots) })
+  }
+
+  const onRerunConfirmed = async (input: {
+    mode: 'ai' | 'direct'
+    text: string
+    feedback: {
+      no: number
+      issue: string
+      desired?: string
+      shotNo?: number | null
+      atSec?: number | null
+    }
+  }): Promise<void> => {
+    const target = rerunTarget
+    setRerunTarget(null)
+    if (!target) return
+    const prompt = input.mode === 'ai' ? input.text : (prompts[target.segmentNo] ?? '')
+    if (!prompt) {
+      toast.warn('该段还没有提示词，先去「提示词」页渲染')
+      return
+    }
+    // 直接重抽：提示词不变，只把反馈落库
+    if (input.mode === 'direct') {
+      const rec = await window.dc.prompt.recordRerun({
+        projectPath,
+        ...input.feedback,
+        accepted: false,
+        promptBefore: prompt,
+        promptAfter: prompt
+      })
+      if (!rec.ok) {
+        toast.error(`${rec.error.code}: ${rec.error.message}`)
+        return
+      }
+    }
+    const r = await window.dc.generation.start({
+      projectPath,
+      segmentNo: target.segmentNo,
+      prompt,
+      ...(profileId ? { profileId } : {})
+    })
+    if (r.ok) {
+      toast.ok(`第 ${target.segmentNo} 段已按${input.mode === 'ai' ? ' AI 修改稿' : '原提示词'}加入队列`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const approveOne = async (card: SegmentCard): Promise<void> => {
@@ -558,7 +624,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               >
                 通过
               </Button>
-              <Button type="button" onClick={() => void rerunOne(openCard)}>
+              <Button type="button" onClick={() => openRerunDialog(openCard)}>
                 重跑
               </Button>
               <Button
@@ -672,6 +738,14 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           </>
         ) : null}
       </Drawer>
+
+      <RerunFeedbackDialog
+        open={rerunTarget !== null}
+        target={rerunTarget}
+        projectPath={projectPath}
+        onClose={() => setRerunTarget(null)}
+        onConfirmed={onRerunConfirmed}
+      />
 
       <details className="panel" style={{ marginTop: 12 }}>
         <summary>工作流档案与导入（{profiles.length}）</summary>

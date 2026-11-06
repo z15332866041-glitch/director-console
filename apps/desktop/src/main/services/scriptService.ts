@@ -8,7 +8,13 @@ import { commitAll } from './workspaceService'
 import { applyExtractedCharacters } from './characterService'
 import { syncExtractionAssets } from './extractionAssetSync'
 import { parseScript, parseText } from './scriptParser'
-import { buildExtractionRequest, normalizeExtractionAppearance, parseDialogueFallback, parseExtraction } from './scriptStructure'
+import {
+  buildExtractionRequest,
+  normalizeExtractionAppearance,
+  normalizeExtractionScenes,
+  parseDialogueFallback,
+  parseExtraction
+} from './scriptStructure'
 import { extOf, extractDocxText, extractPdfText } from './scriptExtract'
 import { formatStorySetting, hasStorySettingContent, writeStorySetting } from './storySetting'
 
@@ -88,7 +94,7 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       const request = buildExtractionRequest(structured)
       const result = await llm.completeJson(request, parseExtraction)
       if (!result.ok) throw result.error
-      const extraction = result.data
+      const extraction = normalizeExtractionScenes(result.data)
       if (extraction.dialogue.length === 0) {
         const fallback = parseDialogueFallback(structured)
         if (fallback.length > 0) {
@@ -122,7 +128,7 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
         .prepare('SELECT id, structured FROM script_doc ORDER BY rowid DESC LIMIT 1')
         .get() as { id: string; structured: string } | undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '还没有导入剧本')
-      const parsed = normalizeExtractionAppearance(ScriptExtractionSchema.parse(extraction))
+      const parsed = normalizeExtractionScenes(normalizeExtractionAppearance(ScriptExtractionSchema.parse(extraction)))
       const structured = ScriptStructuredSchema.parse(JSON.parse(row.structured))
       const merged: ScriptStructured = { ...structured, extraction: parsed }
       db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), row.id)

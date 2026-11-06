@@ -6,6 +6,9 @@ export type SegFilter = 'all' | 'running' | 'failed' | 'waiting' | 'idle'
 export interface SegmentLike {
   no: number
   timing: { actualSec: number; contentSec: number }
+  /** storyboard.get 会带镜头；生成页重跑对话框用来自动带出镜头号与秒点 */
+  shots?: { no: number; durSec: number }[]
+  genre?: string
 }
 
 export interface GenTaskLike {

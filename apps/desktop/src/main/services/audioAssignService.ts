@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { AUDIO_LIMITS, allocateAudioRefs, validateAudioPlan } from '@dc/core'
-import type { AudioAllocation, AudioTarget, VoiceSample } from '@dc/core'
+import type { AudioAllocation, AudioLine, AudioTarget, VoiceSample } from '@dc/core'
 import { commitAll } from './workspaceService'
 import { readNarrator } from './narrator'
 
@@ -45,8 +45,14 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
     const db = dbOf(projectPath)
     const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(segmentNo) as { id: string } | undefined
     if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
-    const shots = db.prepare('SELECT speaker FROM shot WHERE segment_id = ? ORDER BY no').all(seg.id) as { speaker: string | null }[]
+    const shots = db
+      .prepare('SELECT speaker, line, line_kind FROM shot WHERE segment_id = ? ORDER BY no')
+      .all(seg.id) as { speaker: string | null; line: string | null; line_kind: string | null }[]
     const speakers = [...new Set(shots.map((s) => (s.speaker ?? '').trim()).filter((s) => s && s !== '未知'))]
+    // 每句台词带上分类（dialogue 开口 / vo 旁白 / inner 心声）：旁白走旁白音色，心声用本人音色
+    const lines: AudioLine[] = shots
+      .map((s) => ({ speaker: (s.speaker ?? '').trim(), text: s.line, kind: s.line_kind }))
+      .filter((l) => l.speaker && l.speaker !== '未知')
     const limits = AUDIO_LIMITS[target]
     const importance = Object.fromEntries(
       (db.prepare('SELECT name, importance FROM character').all() as { name: string; importance: string }[]).map((r) => [
@@ -61,6 +67,7 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
       maxTotalSec: limits.maxTotalSec,
       perClipMax: limits.perClipMax,
       importance,
+      lines,
       narrator: narrator ? { name: narrator.name, aliases: narrator.aliases, useLead: narrator.useLead } : undefined
     })
     const check = validateAudioPlan(target, {

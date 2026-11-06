@@ -157,4 +157,43 @@ describe('storyboardService', () => {
     expect(r.shots).toBe(1)
     projects.close({ path: project.path })
   })
+
+  it('生成后用 LLM 一次性评估文戏/武戏并落库', async () => {
+    const { projects, project, board } = await setup()
+    let genreCalls = 0
+    const llm = {
+      completeJson: async <T,>(req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => {
+        const system = (req as { system?: string }).system ?? ''
+        if (system.includes('剧情类型')) {
+          genreCalls++
+          return { ok: true, data: parse({ genres: [{ no: 1, genre: 'action' }, { no: 2, genre: 'drama' }] }) }
+        }
+        return {
+          ok: true,
+          data: parse({
+            shots: [
+              { ...shot(1, 5), visual: '两人近身扭打，拳头砸向对方肩膀' },
+              { ...shot(2, 6), visual: '走廊里停下说话' }
+            ],
+            notes: []
+          })
+        }
+      }
+    }
+    const r = await board.generate({ projectPath: project.path, llm, mode: 'all' })
+    expect(genreCalls).toBe(1)
+    expect(r.notes.some((n) => n.includes('剧情类型已评估'))).toBe(true)
+
+    const db = projects.getDb(project.path)!
+    const segs = db.prepare('SELECT no, genre FROM segment ORDER BY no').all() as { no: number; genre: string }[]
+    expect(segs.length).toBeGreaterThan(0)
+    expect(segs[0]!.genre).toBe('action')
+    const view = board.get({ projectPath: project.path })
+    expect(view.segments[0]!.genre).toBe('action')
+    const snapshot = JSON.parse(readFileSync(join(project.path, '剧本', '分镜.json'), 'utf-8')) as {
+      segments: { no: number; genre?: string }[]
+    }
+    expect(snapshot.segments[0]!.genre).toBe('action')
+    projects.close({ path: project.path })
+  })
 })

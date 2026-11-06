@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project } from '@dc/contracts'
+import { PROMPT_LEVELS, PROMPT_LEVEL_LABELS, SEGMENT_GENRE_LABELS } from '@dc/contracts'
+import type { PromptLevel, SegmentGenre } from '@dc/contracts'
 import { Button, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
@@ -12,6 +14,8 @@ import type { DiffRow } from './promptDiff'
 import { knownRevs, recallRev, rememberRev } from './promptRevs'
 import { colorVar, rulerTicks, segmentSeconds, speakerTone, trackLayout } from './visualTimeline'
 import type { SegmentLike, TrackBlock } from './visualTimeline'
+import { RerunFeedbackDialog, shotRefsOf } from './RerunFeedbackDialog'
+import type { RerunTarget } from './RerunFeedbackDialog'
 
 interface Style {
   id: string
@@ -26,6 +30,10 @@ interface Segment {
   rev: number
   styleId: string | null
   edited: boolean
+  promptLevel: PromptLevel | null
+  effectiveLevel: PromptLevel
+  projectLevel: PromptLevel
+  genre: SegmentGenre
 }
 
 interface VoiceClip {
@@ -84,6 +92,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const [editing, setEditing] = useState<Record<number, boolean>>({})
   const [instr, setInstr] = useState<Record<number, string>>({})
   const [issues, setIssues] = useState<{ level: string; code: string; message: string }[] | null>(null)
+  const [rerunTarget, setRerunTarget] = useState<RerunTarget | null>(null)
   const inFlight = useRef<Set<number>>(new Set())
 
   const projectPath = project?.path ?? ''
@@ -278,6 +287,133 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     setSegments(segments.map((s) => (s.no === no ? { ...s, text } : s)))
   }
 
+  const projectLevel: PromptLevel = segments[0]?.projectLevel ?? 'simple'
+
+  /** 项目默认档位：保存后整片重渲染，规则立即生效。 */
+  const changeProjectLevel = async (level: PromptLevel): Promise<void> => {
+    setBusy(true)
+    const saved = await window.dc.prompt.setLevel({ projectPath, level })
+    if (!saved.ok) {
+      setBusy(false)
+      toast.error(`${saved.error.code}: ${saved.error.message}`)
+      return
+    }
+    const r = await window.dc.prompt.render({ projectPath, styleId })
+    setBusy(false)
+    if (r.ok) {
+      setSelectedRev({})
+      toast.ok(`项目默认档位改为「${PROMPT_LEVEL_LABELS[level]}」，已按新档位重渲染 ${r.data.segments.length} 段`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  /** 段级档位：保存后只重渲染该段。 */
+  const changeSegmentLevel = async (seg: Segment, level: PromptLevel | null): Promise<void> => {
+    setBusy(true)
+    const saved = await window.dc.prompt.setLevel({ projectPath, no: seg.no, level })
+    if (!saved.ok) {
+      setBusy(false)
+      toast.error(`${saved.error.code}: ${saved.error.message}`)
+      return
+    }
+    const r = await window.dc.prompt.render({ projectPath, styleId, no: seg.no })
+    setBusy(false)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    setSelectedRev((prev) => {
+      const next = { ...prev }
+      delete next[seg.no]
+      return next
+    })
+    toast.ok(
+      `第 ${seg.no} 段档位：${level ? PROMPT_LEVEL_LABELS[level] : `跟随项目默认（${PROMPT_LEVEL_LABELS[saved.data.projectLevel]}）`}`
+    )
+    void load()
+  }
+
+  /** 文戏/武戏：保存后重渲染该段，武戏规则才进提示词。 */
+  const changeGenre = async (seg: Segment, genre: SegmentGenre): Promise<void> => {
+    setBusy(true)
+    const saved = await window.dc.prompt.setGenre({ projectPath, no: seg.no, genre })
+    if (!saved.ok) {
+      setBusy(false)
+      toast.error(`${saved.error.code}: ${saved.error.message}`)
+      return
+    }
+    const r = await window.dc.prompt.render({ projectPath, styleId, no: seg.no })
+    setBusy(false)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    setSelectedRev((prev) => {
+      const next = { ...prev }
+      delete next[seg.no]
+      return next
+    })
+    toast.ok(`第 ${seg.no} 段已改为${SEGMENT_GENRE_LABELS[genre]}并重渲染`)
+    void load()
+  }
+
+  const openRerun = (seg: Segment): void => {
+    if (!seg.text.trim()) {
+      toast.warn('该段还没有提示词，先重渲染一次')
+      return
+    }
+    const blocks = tracks[seg.no]?.blocks ?? []
+    setRerunTarget({
+      segmentNo: seg.no,
+      shots: shotRefsOf(blocks.map((b) => ({ no: b.no, durSec: b.durSec })))
+    })
+  }
+
+  const onRerunConfirmed = async (input: {
+    mode: 'ai' | 'direct'
+    text: string
+    feedback: {
+      no: number
+      issue: string
+      desired?: string
+      shotNo?: number | null
+      atSec?: number | null
+    }
+  }): Promise<void> => {
+    const target = rerunTarget
+    setRerunTarget(null)
+    if (!target) return
+    const seg = segments.find((s) => s.no === target.segmentNo)
+    if (!seg) return
+
+    if (input.mode === 'ai') {
+      toast.ok(`第 ${seg.no} 段已保存 AI 修改稿，可直接编辑或到生成页重跑`)
+      void load()
+      return
+    }
+
+    // 直接重抽：按当前档位/类型重渲染本段，再用新旧正文落一份真实反馈
+    const before = seg.text
+    setBusy(true)
+    const r = await window.dc.prompt.render({ projectPath, styleId, no: seg.no })
+    setBusy(false)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    const after = r.data.segments[0]?.text ?? before
+    const rec = await window.dc.prompt.recordRerun({
+      projectPath,
+      ...input.feedback,
+      accepted: false,
+      promptBefore: before || after,
+      promptAfter: after
+    })
+    if (!rec.ok) toast.warn(`反馈未落库：${rec.error.message}`)
+    toast.ok(`第 ${seg.no} 段已重渲染（提示词未改）`)
+    void load()
+  }
+
   const versionsOf = (seg: Segment): { rev: number; known: boolean }[] => {
     if (seg.rev < 1) return []
     const known = new Set(knownRevs(projectPath, seg.no))
@@ -325,11 +461,21 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       <div className="vis-top">
         <div>
           <h2>提示词</h2>
-          <p className="subtitle">
-            每段一张卡：顶部 15s 时间条按镜头分段着色，右侧 9 格参考图。版本可切换并高亮差异（绿=新增、红=删除、黄=修改）。
-          </p>
         </div>
         <div className="vis-actions">
+          <span className="muted small">项目默认档位</span>
+          <Select
+            value={projectLevel}
+            onChange={(e) => void changeProjectLevel(e.target.value as PromptLevel)}
+            aria-label="项目默认提示词档位"
+            disabled={busy}
+          >
+            {PROMPT_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {PROMPT_LEVEL_LABELS[level]}
+              </option>
+            ))}
+          </Select>
           <Select value={styleId} onChange={(e) => setStyleId(e.target.value)} aria-label="提示词模板">
             {styles.map((s) => (
               <option key={s.id} value={s.id}>
@@ -362,7 +508,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
           共 {segments.length} 段 · 手改 {segments.filter((s) => s.edited).length} 段 · 当前页 {visible.length} 段
         </span>
         <span className="muted" style={{ marginLeft: 'auto' }}>
-          重渲染会覆盖手改，旧版本保留在 rev 历史
+          重渲染会覆盖手改，旧版本保留在 rev 历史；单段重跑请用卡片内「重渲染本段」（会先收集反馈）
         </span>
       </div>
 
@@ -412,6 +558,39 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                     </span>
                     {s.edited ? <span className="tag tag-warn">手改</span> : <span className="tag">模板</span>}
                     {s.styleId ? <span className="muted small">{s.styleId}</span> : null}
+                    <Select
+                      className="mini-select"
+                      value={s.promptLevel ?? 'default'}
+                      aria-label={`第 ${s.no} 段提示词档位`}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const v = e.target.value
+                        void changeSegmentLevel(s, v === 'default' ? null : (v as PromptLevel))
+                      }}
+                    >
+                      <option value="default">档位：默认（{PROMPT_LEVEL_LABELS[s.projectLevel]}）</option>
+                      {PROMPT_LEVELS.map((level) => (
+                        <option key={level} value={level}>
+                          档位：{PROMPT_LEVEL_LABELS[level]}
+                        </option>
+                      ))}
+                    </Select>
+                    <span className="chips" role="group" aria-label={`第 ${s.no} 段文戏武戏`}>
+                      {(['drama', 'action'] as SegmentGenre[]).map((genre) => (
+                        <button
+                          key={genre}
+                          type="button"
+                          className={s.genre === genre ? 'chip on' : 'chip'}
+                          aria-pressed={s.genre === genre}
+                          disabled={busy}
+                          onClick={() => {
+                            if (s.genre !== genre) void changeGenre(s, genre)
+                          }}
+                        >
+                          {SEGMENT_GENRE_LABELS[genre]}
+                        </button>
+                      ))}
+                    </span>
                     <span className="spacer" />
                     <span className="vis-vchips" role="group" aria-label={`第 ${s.no} 段版本`}>
                       {vers.map((v) => (
@@ -559,6 +738,15 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                         <Button type="button" onClick={() => void save(s)} disabled={busy || !s.text.trim()}>
                           保存本段
                         </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => openRerun(s)}
+                          disabled={busy || !s.text.trim()}
+                          title="重渲染前先收一次反馈，落库到 rerun_feedback"
+                        >
+                          重渲染本段
+                        </Button>
                         <input
                           className="input"
                           placeholder="改写指令（如：更克制、缩短到 3 行）"
@@ -598,6 +786,14 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
           />
         </>
       )}
+
+      <RerunFeedbackDialog
+        open={rerunTarget !== null}
+        target={rerunTarget}
+        projectPath={projectPath}
+        onClose={() => setRerunTarget(null)}
+        onConfirmed={onRerunConfirmed}
+      />
     </section>
   )
 }

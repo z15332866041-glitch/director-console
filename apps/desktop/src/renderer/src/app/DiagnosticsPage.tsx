@@ -9,6 +9,7 @@ interface Item {
   ok: boolean
   detail: string
   hint?: string
+  optional?: boolean
 }
 
 export function DiagnosticsPage({ project }: { project: Project | null }): React.JSX.Element {
@@ -63,7 +64,7 @@ export function DiagnosticsPage({ project }: { project: Project | null }): React
             {items.map((i) => (
               <tr key={i.name}>
                 <td>{i.name}</td>
-                <td className={i.ok ? 'muted' : 'issue-warn'}>{i.ok ? '通过' : '失败'}</td>
+                <td className={i.ok ? 'muted' : 'issue-warn'}>{i.ok ? '通过' : i.optional ? '可选' : '失败'}</td>
                 <td className="muted">{i.detail}</td>
                 <td className="muted">{i.hint ?? ''}</td>
               </tr>

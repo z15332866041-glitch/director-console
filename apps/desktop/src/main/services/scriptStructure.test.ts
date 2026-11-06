@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { EXTRACTION_SYSTEM, buildExtractionRequest, normalizeExtractionAppearance, parseDialogueFallback, parseExtraction } from './scriptStructure'
+import {
+  EXTRACTION_SYSTEM,
+  buildExtractionRequest,
+  normalizeExtractionAppearance,
+  normalizeExtractionScenes,
+  parseDialogueFallback,
+  parseExtraction
+} from './scriptStructure'
 import type { ScriptStructured } from '@dc/contracts'
 
 function structured(texts: string[]): ScriptStructured {
@@ -120,5 +127,55 @@ describe('parseDialogueFallback', () => {
 
   it('returns empty for prose without colons', () => {
     expect(parseDialogueFallback(structured(['他走进房间，坐下。']))).toEqual([])
+  })
+
+  it('distinguishes 旁白（画外）from 角色（心声）', () => {
+    const d = parseDialogueFallback(
+      structured([
+        [
+          '第1场 便利店',
+          '旁白（画外）：五年后。',
+          '小明（心声）：我不能再等了',
+          '（内心）小红：他变了',
+          '小红（独白）：这话我说不出口',
+          '旁白：二〇二一年三月十三号，他在这家便利店借过两千一百块钱'
+        ].join('\n')
+      ])
+    )
+    expect(d).toHaveLength(5)
+    expect(d[0]).toMatchObject({ speaker: '旁白', text: '五年后。', kind: 'vo' })
+    expect(d[1]).toMatchObject({ speaker: '小明', text: '我不能再等了', kind: 'inner' })
+    expect(d[2]).toMatchObject({ speaker: '小红', text: '他变了', kind: 'inner' })
+    expect(d[3]).toMatchObject({ speaker: '小红', kind: 'inner' })
+    expect(d[4]).toMatchObject({ speaker: '旁白', kind: 'vo' })
+  })
+
+  it('抽取 prompt 写明三分类判断规则与例子', () => {
+    expect(EXTRACTION_SYSTEM).toContain('"inner"')
+    expect(EXTRACTION_SYSTEM).toContain('介绍旁白')
+    expect(EXTRACTION_SYSTEM).toContain('五年后')
+    expect(EXTRACTION_SYSTEM).toContain('他心想')
+    expect(EXTRACTION_SYSTEM).toContain('纯动作/画面描写不是台词')
+  })
+})
+
+describe('normalizeExtractionScenes', () => {
+  it('merges scenes with the same normalized name and unions day/night', () => {
+    const extraction = normalizeExtractionScenes({
+      docType: 'mixed',
+      characters: [],
+      scenes: [
+        { name: '便利店门口', prompt: '白天，卷帘门，雨棚', timeOfDay: ['day'] },
+        { name: '便利店门口 ', prompt: '夜晚，路灯，湿地面', timeOfDay: ['night'] },
+        { name: '街道', prompt: '路灯，积水', timeOfDay: ['night'] }
+      ],
+      dialogue: [],
+      suggestions: []
+    })
+    expect(extraction.scenes).toHaveLength(2)
+    const store = extraction.scenes.find((item) => item.name === '便利店门口')!
+    expect(store.prompt).toBe('白天，卷帘门，雨棚')
+    expect(store.timeOfDay).toEqual(['day', 'night'])
+    expect(extraction.scenes.some((item) => item.name === '街道')).toBe(true)
   })
 })

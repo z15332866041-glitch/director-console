@@ -212,3 +212,87 @@ describe('旁白', () => {
     expect(r.clips.map((c) => c.character)).toEqual(['小明'])
   })
 })
+
+describe('台词三分类：心声 / 旁白 / 开口对白', () => {
+  const v = (character: string, durationSec = 10, isLead = false) => ({
+    character,
+    path: `${character}-${durationSec}.wav`,
+    durationSec,
+    isLead
+  })
+
+  it('心声用本人 10s 音色（配角也可以有心声）', () => {
+    const r = allocateAudioRefs(['甲', '乙'], [v('甲', 10, true), v('乙')], {
+      importance: { 甲: 'lead', 乙: 'support' },
+      lines: [{ speaker: '乙', kind: 'inner' }]
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['乙'])
+    expect(r.totalSec).toBe(10)
+    expect(r.note).toContain('本人')
+  })
+
+  it('心声没有本人 10s 样本时不借用主角或旁白音色', () => {
+    const r = allocateAudioRefs(['甲', '乙'], [v('甲', 10, true), v('旁白')], {
+      importance: { 甲: 'lead', 乙: 'support' },
+      narrator: { name: '旁白' },
+      lines: [{ speaker: '乙', kind: 'inner' }]
+    })
+    expect(r.clips).toHaveLength(0)
+    expect(r.totalSec).toBe(0)
+    expect(r.missing).toContain('乙')
+    expect(r.note).toContain('不借用')
+  })
+
+  it('文本里的（心声）标记也能认出心声', () => {
+    const r = allocateAudioRefs(['乙'], [v('甲', 10, true), v('乙')], {
+      importance: { 甲: 'lead', 乙: 'support' },
+      lines: [{ speaker: '乙', text: '（心声）我不能再等了' }]
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['乙'])
+  })
+
+  it('旁白段用旁白样本，画面里的人物不占音色', () => {
+    const r = allocateAudioRefs(['旁白', '甲'], [v('旁白'), v('甲', 10, true)], {
+      narrator: { name: '旁白' },
+      importance: { 甲: 'lead' },
+      lines: [{ speaker: '旁白', text: '五年后', kind: 'vo' }]
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
+    expect(r.note).toContain('旁白优先')
+  })
+
+  it('三人同框只统计开口对白：主角只有心声时给开口的配角', () => {
+    const r = allocateAudioRefs(['甲', '乙', '丙'], [v('甲', 10, true), v('乙'), v('丙')], {
+      importance: { 甲: 'lead', 乙: 'support', 丙: 'npc' },
+      lines: [
+        { speaker: '甲', text: '他不能再等了', kind: 'inner' },
+        { speaker: '乙', text: '你走吧。', kind: 'dialogue' },
+        { speaker: '丙', text: '车来了。', kind: 'dialogue' }
+      ]
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['乙'])
+    expect(r.missing).toEqual(['甲', '丙'])
+  })
+
+  it('开口对白和心声同段时先保开口对白（口型必须对上）', () => {
+    const r = allocateAudioRefs(['甲', '乙'], [v('甲', 10, true), v('乙')], {
+      importance: { 甲: 'lead', 乙: 'support' },
+      lines: [
+        { speaker: '甲', text: '走。', kind: 'dialogue' },
+        { speaker: '乙', text: '他心想，走不了了', kind: 'inner' }
+      ]
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['甲'])
+    expect(r.missing).toEqual(['乙'])
+    expect(r.note).toContain('心声')
+  })
+
+  it('心声说话人是 NPC 时不参与音色分配', () => {
+    const r = allocateAudioRefs(['丙'], [v('甲', 10, true), v('丙')], {
+      importance: { 甲: 'lead', 丙: 'npc' },
+      lines: [{ speaker: '丙', kind: 'inner' }]
+    })
+    expect(r.clips).toHaveLength(0)
+    expect(r.note).toContain('NPC')
+  })
+})

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { KeyTestResult, Project, ProviderId, SecretInfo } from '@dc/contracts'
 import { Button, Input, Select } from './ui/primitives'
+import { RunningHubGuide } from './app/RunningHubGuide'
 import './settings.css'
 
 interface LlmPresetView {
@@ -128,6 +129,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
 
   const [videoKey, setVideoKey] = useState('')
   const [videoProvider, setVideoProvider] = useState('')
+  const [guideOpen, setGuideOpen] = useState(false)
   const [videoBaseUrl, setVideoBaseUrl] = useState('')
   const [videoHeaders, setVideoHeaders] = useState('{}')
   const [savedVideoHeaders, setSavedVideoHeaders] = useState<Record<string, string>>({})
@@ -803,6 +805,13 @@ export default function Settings({ project }: { project: Project | null }): Reac
 
       <section className="settings-block" aria-labelledby="settings-video-title">
         <h2 id="settings-video-title">生视频模型</h2>
+        {videoProvider === 'runninghub' ? (
+          <div className="row row-tight">
+            <Button type="button" variant="ghost" onClick={() => setGuideOpen(true)}>
+              接入向导
+            </Button>
+          </div>
+        ) : null}
 
         <div className="settings-rows">
           <div className="settings-row">
@@ -1091,6 +1100,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
           </ul>
         )}
       </section>
+      <RunningHubGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   )
 }

@@ -71,7 +71,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   }
   const aliasCount = (extraction?.characters ?? []).reduce((a, c) => a + c.aliases.length, 0)
   const dialogueKinds = useMemo(() => {
-    const out = { dialogue: 0, vo: 0, action: 0 }
+    const out = { dialogue: 0, vo: 0, inner: 0, action: 0 }
     for (const l of extraction?.dialogue ?? []) out[l.kind] += 1
     return out
   }, [extraction])
@@ -266,7 +266,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
             <Stat
               label="台词条数"
               value={extraction?.dialogue.length ?? 0}
-              hint={extraction ? `对白 ${dialogueKinds.dialogue} · 画外 ${dialogueKinds.vo} · 动作 ${dialogueKinds.action}` : '还没有抽取结果'}
+              hint={extraction ? `对白 ${dialogueKinds.dialogue} · 旁白 ${dialogueKinds.vo} · 心声 ${dialogueKinds.inner} · 动作 ${dialogueKinds.action}` : '还没有抽取结果'}
             />
           </div>
 
@@ -602,12 +602,13 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
                               value={l.kind}
                               onChange={(e) =>
                                 patch((d) => {
-                                  d.dialogue[i]!.kind = e.target.value as 'dialogue' | 'vo' | 'action'
+                                  d.dialogue[i]!.kind = e.target.value as 'dialogue' | 'vo' | 'inner' | 'action'
                                 })
                               }
                             >
                               <option value="dialogue">对白</option>
-                              <option value="vo">画外</option>
+                              <option value="vo">旁白</option>
+                              <option value="inner">心声</option>
                               <option value="action">动作</option>
                             </Select>
                           </td>

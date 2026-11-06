@@ -7,7 +7,7 @@ import { mediaUrl } from '../ui/media'
 import { baseName } from '../ui/format'
 import { Chips, Drawer, Pager } from '../ui/wallUi'
 import { pageSlice } from '../ui/wall'
-import { AUDIO_RULES, IMPORTANCE_LABEL, IMPORTANCE_OPTIONS, audioBudgetOf } from '../ui/roleRules'
+import { IMPORTANCE_LABEL, IMPORTANCE_OPTIONS, audioBudgetOf } from '../ui/roleRules'
 import {
   CHAR_FILTERS,
   characterSummary,
@@ -45,10 +45,6 @@ const PAGE_SIZES = [12, 20, 40]
 
 function roleClass(importance: CharacterLike['importance']): string {
   return importance === 'lead' ? 'r-lead' : importance === 'support' ? 'r-support' : 'r-npc'
-}
-
-function importanceHint(importance: CharacterLike['importance']): string {
-  return `${IMPORTANCE_LABEL[importance]} · 音频预算 ${audioBudgetOf(importance)}`
 }
 
 export function CharacterPage({ project }: { project: Project | null }): React.JSX.Element {
@@ -688,9 +684,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
           <>
             <div>
               <div className="section-title">人设图（{openImages.length}）</div>
-              {openImages.length === 0 ? (
-                <p className="inline-note">还没有人设图；点底部「绑定人设图」选一张，同一角色可多张。</p>
-              ) : (
+              {openImages.length > 0 ? (
                 <div className="gallery">
                   {openImages.map((img) => (
                     <div key={img.sha256} className="g" title={img.path}>
@@ -698,9 +692,9 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
                     </div>
                   ))}
                 </div>
-              )}
+              ) : null}
               <p className="inline-note" style={{ marginTop: 6 }}>
-                {segLoading ? '段引用计算中…' : `被 ${openRefSegs.length} 段引用；解绑只解除段里的引用，人设图仍保留在「资产」页。`}
+                {segLoading ? '…' : `被 ${openRefSegs.length} 段引用`}
               </p>
             </div>
 
@@ -726,9 +720,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
               </div>
               {refPicker ? (
                 <div className="ref-picker">
-                  {openImages.length === 0 ? (
-                    <p className="inline-note">还没有人设图可勾选，可以直接从本地选图。</p>
-                  ) : (
+                  {openImages.length > 0 ? (
                     <div className="ref-pick-grid">
                       {openImages.map((img) => (
                         <button
@@ -742,7 +734,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
                         </button>
                       ))}
                     </div>
-                  )}
+                  ) : null}
                   <div className="row row-tight">
                     <Button type="button" variant="ghost" onClick={() => void pickLocalRefs()}>
                       从本地选图
@@ -795,7 +787,6 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
                   ))}
                 </Select>
                 <div className="inline-note" style={{ marginTop: 4 }}>
-                  {importanceHint(openRow.importance)}
                 </div>
               </dd>
               <dt>出场</dt>
@@ -821,11 +812,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
                   >
                     保存外形提示词
                   </Button>
-                  <span className="inline-note">{appearanceDraft.trim().length} 字</span>
-                </div>
-                <div className="inline-note" style={{ marginTop: 4 }}>
-                  不填则用模板默认描述；填写后会拼进设定图提示词（主角 40–80 字 / 配角 25–50 字 / NPC 15–30 字且要有区分度）。
-                </div>
+                  </div>
               </dd>
               <dt>别名</dt>
               <dd>
@@ -842,7 +829,6 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
                 </div>
               </dd>
             </dl>
-            <p className="inline-note">{AUDIO_RULES.join('')}</p>
           </>
           )
         ) : null}

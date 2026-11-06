@@ -27,6 +27,7 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
   const [notes, setNotes] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const noteRef = useRef<HTMLInputElement | null>(null)
+  const [zoom, setZoom] = useState(false)
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
@@ -114,6 +115,10 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (busy) return
       const el = e.target as HTMLElement | null
+      if (e.key === 'Escape') {
+        setZoom(false)
+        return
+      }
       if (isTypingTarget(el?.tagName ?? '', el?.isContentEditable ?? false)) return
       const action = shortcutOf(e.key)
       if (!action) return
@@ -215,15 +220,26 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
                   <strong>段 {String(selected.no).padStart(2, '0')}</strong>
                   <span className={`badge ${verdictBadge(selected).cls}`}>{verdictBadge(selected).text}</span>
                   <span className="muted small">v{selected.version || '—'}</span>
+                  <span className="spacer" />
+                  {selected.file ? (
+                    <button type="button" className="btn btn-ghost preview-zoom" onClick={() => setZoom(true)}>
+                      全屏预览
+                    </button>
+                  ) : null}
                 </div>
                 {selected.file ? (
-                  <video
-                    key={selected.file}
-                    className="preview-video"
-                    src={mediaUrl(selected.file)}
-                    controls
-                    preload="metadata"
-                  />
+                  <>
+                    <video
+                      key={selected.file}
+                      className="preview-video"
+                      src={mediaUrl(selected.file)}
+                      controls
+                      preload="metadata"
+                    />
+                    <button type="button" className="preview-expand" onClick={() => setZoom(true)}>
+                      放大
+                    </button>
+                  </>
                 ) : (
                   <p className="inline-note">该段还没有成片。到「生成」页出片后再回来审批。</p>
                 )}
@@ -275,7 +291,36 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
                   <kbd className="kbd">J</kbd>
                   <kbd className="kbd">K</kbd> 切换段 · <kbd className="kbd">A</kbd> 通过 · <kbd className="kbd">R</kbd> 驳回
                 </p>
-              </>
+          
+      {zoom && selected?.file ? (
+        <div className="video-modal" role="dialog" aria-modal="true" aria-label={`第 ${selected.no} 段预览`}>
+          <div className="video-modal-head">
+            <strong>段 {String(selected.no).padStart(2, '0')}</strong>
+            <span className={`badge ${verdictBadge(selected).cls}`}>{verdictBadge(selected).text}</span>
+            <span className="spacer" />
+            <button type="button" className="btn btn-ghost" onClick={() => setZoom(false)}>
+              关闭
+            </button>
+          </div>
+          <video className="video-modal-player" src={mediaUrl(selected.file)} controls autoPlay preload="metadata" />
+          <div className="video-modal-foot">
+            <input
+              className="input"
+              placeholder="驳回原因（驳回必填）"
+              value={notes[selected.no] ?? ''}
+              onChange={(e) => setNotes({ ...notes, [selected.no]: e.target.value })}
+              style={{ maxWidth: 320 }}
+            />
+            <button type="button" className="btn btn-primary" onClick={() => void submit(selected.no, 'pass')}>
+              通过
+            </button>
+            <button type="button" className="btn btn-ghost reject" onClick={() => void submit(selected.no, 'reject')}>
+              驳回
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
             ) : (
               <p className="inline-note">选一张卡片看预览。</p>
             )}

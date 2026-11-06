@@ -1,6 +1,7 @@
 import { ScriptExtractionSchema, appError } from '@dc/contracts'
 import type { LlmRequest } from '@dc/contracts'
-import type { ScriptExtraction, ScriptStructured } from '@dc/contracts'
+import type { ScriptDialogueKind, ScriptExtraction, ScriptStructured } from '@dc/contracts'
+import { isNarratorSpeaker } from '@dc/core'
 import { ethnicityConstraint, hasEthnicityConstraint, resolveStorySetting } from './storySetting'
 
 const MAX_CHARS = 14000
@@ -13,14 +14,21 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
   "characters": [{"name": string, "aliases": string[], "appearance": string?, "voice": string?, "notes": string?}],
   "scenes": [{"name": string, "era": string?, "light": string?, "mood": string?, "prompt": string?, "timeOfDay": string[]?}],
   "props": [{"name": string, "prompt": string?, "scene": string?}],
-  "dialogue": [{"id": string, "sceneIndex": number, "speaker": string, "text": string, "kind": "dialogue"|"vo"|"action"}],
+  "dialogue": [{"id": string, "sceneIndex": number, "speaker": string, "text": string, "kind": "dialogue"|"vo"|"inner"|"action"}],
   "suggestions": string[]
 }
 规则：
 1. dialogue 必须逐条列出剧本里的每一句台词，一行一条，不能返回空数组（除非剧本确实没有台词）。
 2. 识别格式：「小明：走。」「小明:走」「（画外）小明：…」「小明（低语）：…」都要抽；括号内是表演提示，不是台词。
-3. speaker 填说话人；旁白/画外音 kind 填 "vo"；纯动作描写不要放进 dialogue。
-4. 台词 text 保留原句，不要改写、不要合并多句。
+3. speaker 填说话人。台词分三类，kind 必须判准：
+   - "dialogue" 对白：画面里的角色开口说话（有引号/冒号的对白，正常开口）；
+   - "vo" 介绍旁白：局外旁白/画外音式的介绍叙述，画面里所有人都不开口，speaker 一律填「旁白」。
+     例：「二〇二一年三月十三号，他在这家便利店借过两千一百块钱」「五年后」「那天雨很大，街上没什么人」这类叙述 → vo；
+   - "inner" 心声：画面中某个角色的第一人称内心活动，该角色不开口，speaker 填该角色本人。
+     例：「他心想」「心里默念」「我不能再等了」「他暗暗发誓」这类心理活动 → inner；
+   - "action"：纯动作/画面描写不是台词，不要放进 dialogue（宁可省略）。
+   判断口诀：开口说出来的 → dialogue；对观众讲的介绍叙述 → vo；只在心里想的 → inner。主角、配角都可以有心声。
+4. 台词 text 保留原句，不要改写、不要合并多句。心声只保留心里想的内容，不要加「他心想：」「（心声）」这类引导语；旁白不要加「旁白：」前缀。
 5. 场景名尽量用剧本里的叫法；无法确定说话人写“未知”。
 6. 先判断故事设定，再写角色外形。从剧本的年代线索、道具、称谓、场景、物价、台词推断：
    - setting.era：年代，如 "1990年代"、"当代"、"民国"、"清末"；
@@ -65,15 +73,15 @@ export function buildExtractionRequest(structured: ScriptStructured): LlmRequest
   }
 }
 
-/** LLM 漏抽台词时的程序兜底：识别「名字：台词」行 */
+/** LLM 漏抽台词时的程序兜底：识别「名字：台词」行，并区分旁白 / 心声 / 对白 */
 export function parseDialogueFallback(structured: ScriptStructured): {
   id: string
   sceneIndex: number
   speaker: string
   text: string
-  kind: 'dialogue' | 'vo'
+  kind: ScriptDialogueKind
 }[] {
-  const out: { id: string; sceneIndex: number; speaker: string; text: string; kind: 'dialogue' | 'vo' }[] = []
+  const out: { id: string; sceneIndex: number; speaker: string; text: string; kind: ScriptDialogueKind }[] = []
   for (const scene of structured.scenes) {
     const lines = scene.text.split(/\r?\n/)
     for (const line of lines) {
@@ -83,7 +91,12 @@ export function parseDialogueFallback(structured: ScriptStructured): {
       const speaker = m[2] ?? '未知'
       const text = m[4] ?? ''
       if (!text || text.length < 1) continue
-      const kind = /画外|旁白|VO|os/i.test(hint) ? 'vo' : 'dialogue'
+      // 心声标记优先：(心声)/(内心)/(独白) 都是心里在说、嘴不动；其余画外/旁白/叙述者写法则归旁白
+      const kind: ScriptDialogueKind = /心声|内心|独白/.test(hint)
+        ? 'inner'
+        : /画外|旁白|叙述|VO|OS/i.test(hint) || isNarratorSpeaker(speaker)
+          ? 'vo'
+          : 'dialogue'
       out.push({ id: `fallback-${out.length + 1}`, sceneIndex: scene.index, speaker, text, kind })
     }
   }
@@ -113,4 +126,29 @@ export function normalizeExtractionAppearance(extraction: ScriptExtraction): Scr
     return { ...character, appearance: `${appearance}，${ethnicity}` }
   })
   return changed ? { ...extraction, characters } : extraction
+}
+
+/**
+ * 合并同名场景：同一地点多次出现时只保留一条，昼夜需求取并集。
+ * 名称做去空白/全半角括号归一后再比较，避免「便利店门口」「便利店门口 」被当成两个场景。
+ */
+export function normalizeExtractionScenes(extraction: ScriptExtraction): ScriptExtraction {
+  const keyOf = (name: string): string => name.trim().replace(/\s+/g, '').replace(/[（）()]/g, '')
+  const map = new Map<string, ScriptExtraction['scenes'][number]>()
+  for (const scene of extraction.scenes) {
+    const key = keyOf(scene.name)
+    if (!key) continue
+    const existing = map.get(key)
+    if (!existing) {
+      map.set(key, { ...scene, name: scene.name.trim() })
+      continue
+    }
+    const mergedTime = new Set([...(existing.timeOfDay ?? []), ...(scene.timeOfDay ?? [])])
+    map.set(key, {
+      ...existing,
+      ...(mergedTime.size ? { timeOfDay: [...mergedTime] } : {}),
+      ...(existing.prompt?.trim() ? {} : { prompt: scene.prompt })
+    })
+  }
+  return { ...extraction, scenes: [...map.values()] }
 }

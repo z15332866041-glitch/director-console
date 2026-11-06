@@ -56,7 +56,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
   const [size, setSize] = useState(24)
   const [openId, setOpenId] = useState<string | null>(null)
 
-  const [kind, setKind] = useState('character')
+  const [kind, setKind] = useState('all')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [segmentNo, setSegmentNo] = useState('1')
@@ -624,6 +624,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
 
 function AssetTile({ card, onOpen }: { card: AssetCard; onOpen: () => void }): React.JSX.Element {
   const first = card.asset.images[0]
+  const prompt = typeof card.asset.features?.['prompt'] === 'string' ? card.asset.features['prompt'] : ''
   return (
     <div
       className={card.used ? 'asset-card' : 'asset-card unused'}
@@ -652,8 +653,13 @@ function AssetTile({ card, onOpen }: { card: AssetCard; onOpen: () => void }): R
         </div>
         <div className="asset-meta">
           <span className={card.used ? '' : 'is-unused'}>{refText(card.segments.length)}</span>
-          <span>{card.imageCount ? `${card.imageCount} 图` : '缺图'}</span>
+          <span>{card.imageCount ? `${card.imageCount} 图` : prompt ? '待生成' : '缺图'}</span>
         </div>
+        {card.asset.kind !== 'character' && prompt ? (
+          <div className="asset-prompt" title={prompt}>
+            {prompt}
+          </div>
+        ) : null}
       </div>
     </div>
   )

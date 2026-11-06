@@ -9,6 +9,8 @@ export interface DiagItem {
   ok: boolean
   detail: string
   hint?: string
+  /** 可选能力：不影响基本流程 */
+  optional?: boolean
 }
 
 export interface DiagPaths {
@@ -47,8 +49,8 @@ export function createDiagnosticsService(deps: {
   return {
     async run({ projectPath }) {
       const items: DiagItem[] = []
-      const add = (name: string, ok: boolean, detail: string, hint?: string): void => {
-        items.push({ name, ok, detail, ...(hint ? { hint } : {}) })
+      const add = (name: string, ok: boolean, detail: string, hint?: string, optional?: boolean): void => {
+        items.push({ name, ok, detail, ...(hint ? { hint } : {}), ...(optional ? { optional } : {}) })
       }
 
       add(
@@ -65,7 +67,7 @@ export function createDiagnosticsService(deps: {
       }
 
       const ping = await deps.pingSidecar()
-      add('Python sidecar', ping.ok, ping.ok ? `pong ${ping.version ?? ''}` : (ping.message ?? '无响应'), '重装应用或查看安装目录下 sidecar')
+      add('Python sidecar', ping.ok, ping.ok ? `pong ${ping.version ?? ''}` : (ping.message ?? '无响应'), '重装应用或查看安装目录下 sidecar', true)
 
       const tpl = deps.templatesDir()
       add('模板目录', existsSync(join(tpl, 'styles')), tpl)
@@ -109,11 +111,12 @@ export function createDiagnosticsService(deps: {
           add('磁盘剩余', false, String(e))
         }
       } else {
-        add('项目', false, '未打开项目，跳过数据库/磁盘检查')
+        add('项目', false, '未打开项目，跳过数据库/磁盘检查', undefined, true)
       }
 
-      const failCount = items.filter((i) => !i.ok).length
-      return { items, okCount: items.length - failCount, failCount }
+      const failCount = items.filter((i) => !i.ok && !i.optional).length
+      const optionalFail = items.filter((i) => !i.ok && i.optional).length
+      return { items, okCount: items.filter((i) => i.ok).length, failCount, optionalFail }
     },
 
     async exportBundle({ projectPath }) {

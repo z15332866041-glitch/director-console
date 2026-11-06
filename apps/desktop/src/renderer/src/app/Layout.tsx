@@ -47,7 +47,6 @@ const NAV_GROUPS: { key: string; label: string; items: { key: RouteKey; label: s
     key: 'system',
     label: '系统',
     items: [
-      { key: 'assistant', label: '助手' },
       { key: 'diagnostics', label: '自检' },
       { key: 'settings', label: '设置' }
     ]

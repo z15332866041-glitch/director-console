@@ -39,8 +39,8 @@ export const ROUTE_LABELS: Record<RouteKey, string> = {
   approval: '审批',
   report: '报告',
   usage: '用量',
-  voice: '音色',
   assistant: '助手',
+  voice: '音色',
   diagnostics: '自检',
   settings: '设置'
 }

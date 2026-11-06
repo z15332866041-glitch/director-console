@@ -128,7 +128,7 @@ export function HomePage({ version, project }: { version: string; project: Proje
 
       {diag && diag.failCount > 0 ? (
         <p className="hint">
-          环境自检有 {diag.failCount} 项未通过（{diag.okCount} 项通过），
+          环境自检有 {diag.failCount} 项需要处理（{diag.okCount} 项通过），
           <a className="link" href="#/diagnostics">
             去看看缺什么
           </a>

@@ -239,11 +239,58 @@ ALTER TABLE character ADD COLUMN narrator_use_lead INTEGER NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_character_narrator ON character(project_id) WHERE is_narrator = 1;
 `
 
+/**
+ * 分镜台词的分类：dialogue 开口对白 / vo 旁白 / inner 心声 / action 动作。
+ * 旧项目没这一列时按说话人与文本兜底判断（见 core/dialogue.ts）。
+ */
+const SHOT_LINE_KIND_SQL = `
+ALTER TABLE shot ADD COLUMN line_kind TEXT;
+`
+
+/**
+ * 提示词档位 + 文戏/武戏：
+ * - project.prompt_level 项目默认档位；
+ * - segment.prompt_level 段级覆盖（NULL = 跟随项目默认）；
+ * - segment.genre 剧情类型，分镜生成后由 LLM 一次性评估。
+ */
+const PROMPT_LEVEL_GENRE_SQL = `
+ALTER TABLE project ADD COLUMN prompt_level TEXT NOT NULL DEFAULT 'simple';
+ALTER TABLE segment ADD COLUMN prompt_level TEXT;
+ALTER TABLE segment ADD COLUMN genre TEXT NOT NULL DEFAULT 'drama';
+`
+
+/**
+ * 重跑反馈：每次「重跑/重新生成」都留一条，供以后蒸馏武戏规则。
+ * accepted = 1 表示采纳了 AI 改写的提示词；直接重抽记 0。
+ */
+const RERUN_FEEDBACK_SQL = `
+CREATE TABLE IF NOT EXISTS rerun_feedback (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  segment_no INTEGER NOT NULL,
+  shot_no INTEGER,
+  at_sec REAL,
+  genre TEXT NOT NULL,
+  prompt_level TEXT NOT NULL,
+  issue TEXT NOT NULL,
+  desired TEXT,
+  prompt_before TEXT NOT NULL,
+  prompt_after TEXT NOT NULL,
+  diff TEXT,
+  accepted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (project_id) REFERENCES project(id)
+);
+CREATE INDEX IF NOT EXISTS idx_rerun_feedback_project ON rerun_feedback(project_id, segment_no);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
   { version: 3, name: 'generation_error_message', sql: ERROR_MSG_SQL },
   { version: 4, name: 'character_library', sql: CHARACTER_SQL },
   { version: 5, name: 'character_appearance', sql: CHARACTER_APPEARANCE_SQL },
-  { version: 6, name: 'character_narrator', sql: CHARACTER_NARRATOR_SQL }
+  { version: 6, name: 'character_narrator', sql: CHARACTER_NARRATOR_SQL },
+  { version: 7, name: 'shot_line_kind', sql: SHOT_LINE_KIND_SQL },
+  { version: 8, name: 'prompt_level_genre_rerun_feedback', sql: PROMPT_LEVEL_GENRE_SQL + RERUN_FEEDBACK_SQL }
 ]

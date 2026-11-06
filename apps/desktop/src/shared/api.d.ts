@@ -111,6 +111,7 @@ export interface DcApi {
   app: {
     getVersion(): Promise<DcResultOrError<string>>
     isDev(): Promise<DcResultOrError<boolean>>
+    openExternal(input: { url: string }): Promise<DcResultOrError<void>>
   }
   project: {
     create(input: { name: string; path: string; aspect?: string; fps?: number }): Promise<DcResultOrError<{ project: Project; warnings: string[] }>>
@@ -437,11 +438,23 @@ export interface DcApi {
   }
   prompt: {
     styles(): Promise<DcResultOrError<{ id: string; displayName: string; version: string; model?: string }[]>>
-    render(input: { projectPath: string; styleId: string }): Promise<
+    render(input: { projectPath: string; styleId: string; no?: number }): Promise<
       DcResultOrError<{ files: string[]; segments: { no: number; text: string }[] }>
     >
     list(input: { projectPath: string }): Promise<
-      DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }[]>
+      DcResultOrError<
+        {
+          no: number
+          text: string
+          rev: number
+          styleId: string | null
+          edited: boolean
+          promptLevel: 'simple' | 'emotion' | 'detailed' | null
+          effectiveLevel: 'simple' | 'emotion' | 'detailed'
+          projectLevel: 'simple' | 'emotion' | 'detailed'
+          genre: 'drama' | 'action'
+        }[]
+      >
     >
     save(input: { projectPath: string; no: number; text: string }): Promise<
       DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }>
@@ -451,6 +464,81 @@ export interface DcApi {
     >
     chatEdit(input: { projectPath: string; no: number; instruction: string }): Promise<
       DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }>
+    >
+    setLevel(input: {
+      projectPath: string
+      level: 'simple' | 'emotion' | 'detailed' | null
+      no?: number
+    }): Promise<DcResultOrError<{ no: number | null; level: 'simple' | 'emotion' | 'detailed' | null; projectLevel: 'simple' | 'emotion' | 'detailed' }>>
+    setGenre(input: { projectPath: string; no: number; genre: 'drama' | 'action' }): Promise<
+      DcResultOrError<{ no: number; genre: 'drama' | 'action' }>
+    >
+    aiRerunPreview(input: {
+      projectPath: string
+      no: number
+      issue: string
+      desired?: string
+      shotNo?: number | null
+      atSec?: number | null
+    }): Promise<
+      DcResultOrError<{
+        no: number
+        baseRev: number
+        promptBefore: string
+        promptAfter: string
+        changed: { type: 'same' | 'add' | 'del'; text: string }[]
+      }>
+    >
+    commitRerun(input: {
+      projectPath: string
+      no: number
+      issue: string
+      desired?: string
+      shotNo?: number | null
+      atSec?: number | null
+      accepted: boolean
+      text?: string
+      baseRev?: number
+    }): Promise<DcResultOrError<{ no: number; rev: number; text: string; feedbackId: string }>>
+    recordRerun(input: {
+      projectPath: string
+      no: number
+      issue: string
+      desired?: string
+      shotNo?: number | null
+      atSec?: number | null
+      accepted: boolean
+      promptBefore: string
+      promptAfter: string
+    }): Promise<
+      DcResultOrError<{
+        id: string
+        segmentNo: number
+        shotNo: number | null
+        atSec: number | null
+        genre: string
+        promptLevel: string
+        issue: string
+        desired: string | null
+        accepted: boolean
+        createdAt: string
+      }>
+    >
+    feedbackList(input: { projectPath: string; limit?: number }): Promise<
+      DcResultOrError<
+        {
+          id: string
+          segmentNo: number
+          shotNo: number | null
+          atSec: number | null
+          genre: string
+          promptLevel: string
+          issue: string
+          desired: string | null
+          accepted: boolean
+          createdAt: string
+        }[]
+      >
     >
     consistency(input: { projectPath: string }): Promise<
       DcResultOrError<{

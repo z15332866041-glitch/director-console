@@ -14,12 +14,12 @@ import { UsagePage } from './app/UsagePage'
 import { ReportPage } from './app/ReportPage'
 import { VoicePage } from './app/VoicePage'
 import { DiagnosticsPage } from './app/DiagnosticsPage'
-import { AssistantPage } from './app/AssistantPage'
 import { parseHash, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
 import Settings from './Settings'
 import { ConfirmHost, ToastHost } from './ui/feedback'
 import { AgentDock } from './ui/AgentDock'
+import { AssistantPage } from './app/AssistantPage'
 import { PlaceholderPage } from './app/pages'
 
 export default function App(): React.JSX.Element {

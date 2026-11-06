@@ -33,7 +33,13 @@ export const IPC = {
     exportDraft: 'dc:prompt:exportDraft',
     save: 'dc:prompt:save',
     diff: 'dc:prompt:diff',
-    chatEdit: 'dc:prompt:chatEdit'
+    chatEdit: 'dc:prompt:chatEdit',
+    setLevel: 'dc:prompt:setLevel',
+    setGenre: 'dc:prompt:setGenre',
+    aiRerunPreview: 'dc:prompt:aiRerunPreview',
+    commitRerun: 'dc:prompt:commitRerun',
+    recordRerun: 'dc:prompt:recordRerun',
+    feedbackList: 'dc:prompt:feedbackList'
   },
   asset: {
     list: 'dc:asset:list',
@@ -166,7 +172,8 @@ export const IPC = {
   },
   app: {
     version: 'dc:app:version',
-    isDev: 'dc:app:isDev'
+    isDev: 'dc:app:isDev',
+    openExternal: 'dc:app:openExternal'
   }
 } as const
 

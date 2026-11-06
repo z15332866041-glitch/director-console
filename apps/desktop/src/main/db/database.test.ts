@@ -16,6 +16,12 @@ describe('openDatabase', () => {
     expect(tables).toContain('segment')
     expect(tables).toContain('voice_profile')
     expect(tables).toContain('character')
+    expect(tables).toContain('rerun_feedback')
+    const projectColumns = (db.prepare('PRAGMA table_info(project)').all() as { name: string }[]).map((r) => r.name)
+    expect(projectColumns).toContain('prompt_level')
+    const segmentColumns = (db.prepare('PRAGMA table_info(segment)').all() as { name: string }[]).map((r) => r.name)
+    expect(segmentColumns).toContain('prompt_level')
+    expect(segmentColumns).toContain('genre')
     const characterColumns = (db.prepare('PRAGMA table_info(character)').all() as { name: string }[]).map((r) => r.name)
     expect(characterColumns).toContain('appearance')
     const v = db.prepare('PRAGMA user_version').get() as { user_version: number }

@@ -18,4 +18,7 @@ export function registerAppFileChannels(): void {
     const err = await shell.openPath(target)
     if (err) throw appError('run', 'UNEXPECTED', err)
   })
+  register(IPC.app.openExternal, z.object({ url: z.string().url() }), async ({ url }) => {
+    await shell.openExternal(url)
+  })
 }

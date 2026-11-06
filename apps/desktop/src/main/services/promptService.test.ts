@@ -64,6 +64,39 @@ describe('promptService', () => {
     projects.close({ path: project.path })
   })
 
+  it('台词按三分类标注：对白开口、旁白/心声画外不开口', async () => {
+    const { projects, project } = await setup()
+    const db = projects.getDb(project.path)!
+    const seg = db.prepare('SELECT id FROM segment ORDER BY no LIMIT 1').get() as { id: string }
+    db.prepare("UPDATE shot SET line = '走。', speaker = '小明', line_kind = 'dialogue' WHERE segment_id = ?").run(seg.id)
+    const insert = db.prepare(
+      'INSERT INTO shot (id, segment_id, no, dur_sec, visual, line, speaker, line_kind) VALUES (?, ?, ?, 4, ?, ?, ?, ?)'
+    )
+    insert.run('k1', seg.id, 2, '便利店招牌', '五年后', '旁白', 'vo')
+    insert.run('k2', seg.id, 3, '小明特写', '我不能再等了', '小明', 'inner')
+    // 旧数据没有 line_kind：旁白按说话人兜底，心声按文本标记兜底
+    insert.run('k3', seg.id, 4, '雨夜街道', '那天的雨很大', '旁白', null)
+    insert.run('k4', seg.id, 5, '小红低头', '（心声）他早就变了', '小红', null)
+
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    const r = svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const text = r.segments[0]!.text
+
+    expect(text).toContain('（开口 · 口型匹配）')
+    expect(text).toContain('（旁白 · 画外 · 画面人物不开口）')
+    expect(text).toContain('（内心独白 · 画外 · 不说话不开口）')
+
+    const lineOf = (label: string): string => text.split('\n').find((l) => l.includes(label)) ?? ''
+    expect(lineOf('五年后')).toContain('（旁白 · 画外 · 画面人物不开口）')
+    expect(lineOf('我不能再等了')).toContain('（内心独白 · 画外 · 不说话不开口）')
+    expect(lineOf('走。')).toContain('（开口 · 口型匹配）')
+    // 旁白/心声都不能再写口型幅度
+    for (const label of ['五年后', '那天的雨很大', '我不能再等了', '（心声）他早就变了']) {
+      expect(lineOf(label)).not.toContain('口型幅度')
+    }
+    projects.close({ path: project.path })
+  })
+
   it('lists rendered revisions and saves manual edits', async () => {
     const { projects, project } = await setup()
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
@@ -150,6 +183,190 @@ describe('promptService', () => {
     const { projects, project } = await setup()
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
     expect(() => svc.render({ projectPath: project.path, styleId: 'nope' })).toThrowError(/找不到模板/)
+    projects.close({ path: project.path })
+  })
+
+  it('三档规则注入差异：简约 / 情绪 / 细致（段级可覆盖项目默认）', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+
+    const simple = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
+    expect(simple).toContain('【表演档位】简约')
+    expect(simple).toContain('只写必要动作')
+    expect(simple).not.toContain('面部微表情')
+
+    svc.setLevel({ projectPath: project.path, level: 'emotion' })
+    const emotion = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
+    expect(emotion).toContain('【表演档位】情绪')
+    expect(emotion).toContain('面部微表情')
+    expect(emotion).toContain('禁止「伤心」「开心」「生气」')
+    expect(svc.list({ projectPath: project.path })[0]!.effectiveLevel).toBe('emotion')
+
+    // 段级覆盖优先于项目默认
+    svc.setLevel({ projectPath: project.path, no: 1, level: 'detailed' })
+    const detailed = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
+    expect(detailed).toContain('【表演档位】细致')
+    expect(detailed).toContain('动作工序（先……再……）')
+    expect(detailed).toContain('最多 2–3 个关键动作')
+
+    // 清空段级覆盖后回到项目默认
+    svc.setLevel({ projectPath: project.path, no: 1, level: null })
+    const back = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
+    expect(back).toContain('【表演档位】情绪')
+    projects.close({ path: project.path })
+  })
+
+  it('武戏段注入蓄力/发力/接触/反馈规则，文戏不注入', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+
+    svc.setGenre({ projectPath: project.path, no: 1, genre: 'action' })
+    const action = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
+    for (const keyword of ['【武戏动作】', '蓄力', '发力', '接触点', '反馈', '禁止「激烈打斗」']) {
+      expect(action).toContain(keyword)
+    }
+    expect(svc.list({ projectPath: project.path })[0]!.genre).toBe('action')
+
+    svc.setGenre({ projectPath: project.path, no: 1, genre: 'drama' })
+    const drama = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
+    expect(drama).not.toContain('【武戏动作】')
+    expect(drama).not.toContain('蓄力')
+    expect(drama).not.toContain('接触点')
+    expect(drama).not.toContain('声音滞后')
+    projects.close({ path: project.path })
+  })
+
+  it('AI 重跑预览只返回改动句，不返回未改动正文', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const before = svc.list({ projectPath: project.path })[0]!
+    const after = before.text.replace(
+      '只写必要动作，一个动作交代清楚就收；不铺陈微表情与表演细节。',
+      '只写必要动作：抬手挡一下，立刻收住。'
+    )
+    expect(after).not.toBe(before.text)
+    const llm = {
+      completeJson: async (): Promise<{ ok: false; error: ReturnType<typeof appError> }> => ({
+        ok: false,
+        error: appError('run', 'PROVIDER_ERROR', 'unused')
+      }),
+      complete: async (): Promise<{ ok: true; data: string }> => ({ ok: true, data: after })
+    }
+    const preview = await svc.aiRerunPreview({
+      projectPath: project.path,
+      no: 1,
+      issue: '动作太小',
+      desired: '动作大一点',
+      llm
+    })
+    expect(preview.promptAfter).toBe(after.trim())
+    expect(preview.baseRev).toBe(before.rev)
+    expect(preview.changed.length).toBeGreaterThan(0)
+    expect(preview.changed.every((l) => l.type !== 'same')).toBe(true)
+    expect(preview.changed.some((l) => l.text.includes('抬手挡一下'))).toBe(true)
+    // 预览不落库、不产生新版本
+    expect(svc.list({ projectPath: project.path })[0]!.rev).toBe(before.rev)
+    expect(svc.listFeedback({ projectPath: project.path })).toHaveLength(0)
+    projects.close({ path: project.path })
+  })
+
+  it('直接重抽不改提示词，但把反馈落库', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const before = svc.list({ projectPath: project.path })[0]!
+
+    const r = svc.commitRerun({
+      projectPath: project.path,
+      no: 1,
+      issue: '动作太小',
+      desired: '再大一点',
+      shotNo: 1,
+      atSec: 2.5,
+      accepted: false
+    })
+    expect(r.rev).toBe(before.rev)
+    expect(r.text).toBe(before.text)
+    expect(svc.list({ projectPath: project.path })[0]!.rev).toBe(before.rev)
+
+    const db = projects.getDb(project.path)!
+    const row = db.prepare('SELECT * FROM rerun_feedback').get() as {
+      project_id: string
+      segment_no: number
+      shot_no: number
+      at_sec: number
+      genre: string
+      prompt_level: string
+      issue: string
+      desired: string
+      prompt_before: string
+      prompt_after: string
+      diff: string
+      accepted: number
+      created_at: string
+    }
+    expect(row.segment_no).toBe(1)
+    expect(row.shot_no).toBe(1)
+    expect(row.at_sec).toBe(2.5)
+    expect(row.genre).toBe('drama')
+    expect(row.prompt_level).toBe('simple')
+    expect(row.issue).toBe('动作太小')
+    expect(row.desired).toBe('再大一点')
+    expect(row.prompt_before).toBe(before.text)
+    expect(row.prompt_after).toBe(before.text)
+    expect(JSON.parse(row.diff)).toEqual([])
+    expect(row.accepted).toBe(0)
+    expect(row.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    projects.close({ path: project.path })
+  })
+
+  it('采纳 AI 修改稿：生成新版本并记录 accepted=1 与改动 diff', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const before = svc.list({ projectPath: project.path })[0]!
+    const after = `${before.text}\n- 补一句：收手时手腕先落。`
+
+    const r = svc.commitRerun({
+      projectPath: project.path,
+      no: 1,
+      issue: '动作太小',
+      accepted: true,
+      text: after,
+      baseRev: before.rev
+    })
+    expect(r.rev).toBe(before.rev + 1)
+    expect(svc.list({ projectPath: project.path })[0]!.text).toBe(after)
+    expect(readFileSync(join(project.path, '提示词', '段-001.md'), 'utf-8')).toBe(after)
+
+    const db = projects.getDb(project.path)!
+    const row = db.prepare('SELECT * FROM rerun_feedback').get() as { accepted: number; diff: string; prompt_after: string }
+    expect(row.accepted).toBe(1)
+    expect(row.prompt_after).toBe(after)
+    const diff = JSON.parse(row.diff) as { type: string; text: string }[]
+    expect(diff.every((l) => l.type !== 'same')).toBe(true)
+    expect(diff.some((l) => l.type === 'add' && l.text.includes('收手时手腕先落'))).toBe(true)
+    projects.close({ path: project.path })
+  })
+
+  it('AI 修改删掉台词时拒绝保存', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const before = svc.list({ projectPath: project.path })[0]!
+    const after = before.text.replace(/镜1 小明：走。（开口 · 口型匹配）\n?/, '')
+    expect(after).not.toBe(before.text)
+    const llm = {
+      completeJson: async (): Promise<{ ok: false; error: ReturnType<typeof appError> }> => ({
+        ok: false,
+        error: appError('run', 'PROVIDER_ERROR', 'unused')
+      }),
+      complete: async (): Promise<{ ok: true; data: string }> => ({ ok: true, data: after })
+    }
+    await expect(
+      svc.aiRerunPreview({ projectPath: project.path, no: 1, issue: '情绪不对', llm })
+    ).rejects.toThrowError(/台词/)
     projects.close({ path: project.path })
   })
 })

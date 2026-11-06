@@ -79,6 +79,7 @@ export function countOccurrences(pieces: TextPiece[], index: number): number {
 
 export function dialogueKindLabel(kind: string): string {
   if (kind === 'vo') return '画外'
+  if (kind === 'inner') return '心声'
   if (kind === 'action') return '动作'
   return '对白'
 }

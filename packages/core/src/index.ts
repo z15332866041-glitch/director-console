@@ -6,6 +6,7 @@ export * from './consistency'
 export * from './asrMatch'
 export * from './ocrDetect'
 export * from './faceConsistency'
+export * from './dialogue'
 export * from './audioRefs'
 
 export const CORE_VERSION = '0.1.0'
