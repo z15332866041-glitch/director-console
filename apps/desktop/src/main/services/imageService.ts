@@ -29,6 +29,10 @@ export interface ImageGenerateInput {
   kind?: ImageAssetKind
   /** 资产名；character/scene/prop 命中同名资产时追加图片，否则新建 */
   name?: string
+  /** 阶段图：把这张图标记为某个阶段的图（features.phases 由调用方维护） */
+  phaseId?: string
+  /** false = 调用方已自行拼好全剧风格，imageService 不再前置风格提示词（阶段图用） */
+  appendStyle?: boolean
   /** 目标尺寸（如 1024x1536）；由供应商适配器决定是否直接使用 */
   size?: string
   /** 宽高比回退（如 2:3）：供应商不支持上面的尺寸时使用 */
@@ -52,6 +56,18 @@ interface StoredImage {
   path: string
   sha256: string
   bytes: number
+  /** 阶段图归属；普通资产图没有该字段 */
+  phaseId?: string
+}
+
+function parseFeatureRecord(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
 }
 
 function absoluteReference(projectPath: string, ref: string): string {
@@ -107,14 +123,14 @@ export function createImageService(deps: {
   onUsage?: (info: { projectPath: string; assetId: string; provider: string; references: number }) => void
 }): ImageService {
   return {
-    async generate({ projectPath, prompt, segmentNo, references: explicit, kind = 'generated', name, size, ratio, provider }) {
+    async generate({ projectPath, prompt, segmentNo, references: explicit, kind = 'generated', name, phaseId, appendStyle = true, size, ratio, provider }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
       // 道具图只画物品本身：去掉环境从句并强制白底/无桌面约束，避免把桌子带进画面
       const rawPrompt = kind === 'prop' ? buildPropPrompt(prompt) : prompt
       const style = kind === 'character' ? null : readStoryStyle(db)
-      const effectivePrompt = style ? `${style.prompt}\n${rawPrompt}` : rawPrompt
+      const effectivePrompt = style && appendStyle ? `${style.prompt}\n${rawPrompt}` : rawPrompt
       const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
 
@@ -149,33 +165,41 @@ export function createImageService(deps: {
       const rel = file.slice(projectPath.length + 1).replace(/\\/g, '/')
       const assetName = (name ?? '').trim() || (segmentNo ? `生成-第${segmentNo}段` : '生成图')
       const existing = db
-        .prepare('SELECT id, images FROM asset WHERE project_id = ? AND kind = ? AND name = ?')
-        .get(project.id, kind, assetName) as { id: string; images: string | null } | undefined
+        .prepare('SELECT id, images, features FROM asset WHERE project_id = ? AND kind = ? AND name = ?')
+        .get(project.id, kind, assetName) as { id: string; images: string | null; features: string | null } | undefined
       const images: StoredImage[] = existing?.images ? (JSON.parse(existing.images) as StoredImage[]) : []
       // 同名资产直接追加（角色设定图挂到人设图；场景/道具按名字累积参考图）
-      images.push({ path: rel, sha256: sha, bytes: result.data.bytes.length })
+      images.push({
+        path: rel,
+        sha256: sha,
+        bytes: result.data.bytes.length,
+        ...(phaseId ? { phaseId } : {})
+      })
 
       const id = existing?.id ?? randomUUID()
-      const features = JSON.stringify({
+      // 保留已有 features（尤其 features.phases / 夜图 baseAssetId），只覆盖本次生成相关字段
+      const features = {
+        ...parseFeatureRecord(existing?.features),
         prompt: effectivePrompt,
         provider: provider.id,
         references: referencesUsed.length,
         kind,
         ...(segmentNo ? { segmentNo } : {}),
+        ...(phaseId ? { lastPhaseId: phaseId } : {}),
         ...(size ? { size } : {}),
         ...(ratio ? { ratio } : {})
-      })
+      }
       if (existing) {
         db.prepare('UPDATE asset SET images = ?, features = ?, status = ? WHERE id = ?').run(
           JSON.stringify(images),
-          features,
+          JSON.stringify(features),
           'ready',
           id
         )
       } else {
         db.prepare(
           'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        ).run(id, project.id, kind, assetName, JSON.stringify([]), JSON.stringify(images), features, 'ready')
+        ).run(id, project.id, kind, assetName, JSON.stringify([]), JSON.stringify(images), JSON.stringify(features), 'ready')
       }
       commitAll(projectPath, `[⑤资产] 生成: ${kind}/${assetName} ← ${rel}（参考 ${referencesUsed.length}）`)
       deps.onUsage?.({ projectPath, assetId: id, provider: provider.id, references: referencesUsed.length })

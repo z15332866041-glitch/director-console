@@ -1,7 +1,8 @@
+import { PHASE_AUTO_LIMITS } from '@dc/contracts'
 import { ScriptExtractionSchema, appError } from '@dc/contracts'
 import type { LlmRequest } from '@dc/contracts'
 import type { ScriptDialogueKind, ScriptExtraction, ScriptStructured } from '@dc/contracts'
-import { isNarratorSpeaker } from '@dc/core'
+import { capScriptPhases, isNarratorSpeaker } from '@dc/core'
 import { ethnicityConstraint, hasEthnicityConstraint, resolveStorySetting } from './storySetting'
 
 const MAX_CHARS = 14000
@@ -11,8 +12,8 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
 {
   "docType": "prose" | "shotlist" | "mixed",
   "setting": {"era": string?, "country": string?, "region": string?, "note": string?},
-  "characters": [{"name": string, "aliases": string[], "appearance": string?, "voice": string?, "voicePrompt": string?, "voicePreview": string?, "notes": string?}],
-  "scenes": [{"name": string, "era": string?, "light": string?, "mood": string?, "prompt": string?, "timeOfDay": string[]?}],
+  "characters": [{"name": string, "aliases": string[], "appearance": string?, "voice": string?, "voicePrompt": string?, "voicePreview": string?, "notes": string?, "phases": [{"name": string, "prompt": string, "parentName": string?, "trigger": string?}]?}],
+  "scenes": [{"name": string, "era": string?, "light": string?, "mood": string?, "prompt": string?, "timeOfDay": string[]?, "phases": [{"name": string, "prompt": string, "parentName": string?, "trigger": string?}]?}],
   "props": [{"name": string, "prompt": string?, "scene": string?}],
   "dialogue": [{"id": string, "sceneIndex": number, "speaker": string, "text": string, "kind": "dialogue"|"vo"|"inner"|"action"}],
   "suggestions": string[]
@@ -59,6 +60,13 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
    - 旁白单独写一条 character（name 固定填「旁白」），按「非主角旁白」写：四十岁上下的男性旁白，中低音，音色干净稳，共鸣位置靠前，
      咬字标准但不端播音腔，语速中等偏慢、句末留白，语气冷静旁观、略带悲悯，用于短剧开场与段落过场，不要播音腔，不要戏剧化表演。
    - 同性别角色至少在音高档位 / 语速档位 / 口音咬字 / 音质 / 能量里拉开 2 项；主角要有一个可反复认出的声学锚点（沙哑颗粒/鼻腔共鸣/尾音上扬/气声多），配角不得与主角同锚点。
+14. 阶段树（角色/场景通用，phases 可选，没有真实变化就不给该字段或给空数组）：
+   只提取剧本里确有变化的阶段——换装、受伤、变强/蜕变、场景被毁、翻新/改造等；同一造型从始至终没变过，就不要写 phases，不要为了凑数编造。
+   - name：阶段名，用剧本里的叫法或最简描述（如「受伤」「西装」「被砸毁」）；
+   - prompt：本阶段相对上一个阶段真正改变的外形/环境提示词（中文）。角色写脸、发型、服装、伤妆、气质的变化；场景写损坏、翻新、陈设与光线变化。只写变化部分，不要重复整段基准外形/环境；
+   - parentName：父阶段名，必须与同一条目里另一个 phases[].name 完全一致；根阶段省略。阶段是树，不要合并分支；
+   - trigger：剧本里触发该阶段的线索关键词（如「受伤」「换上西装」「雨夜被砸」），用顿号分隔 2–4 个短词，供按段选参考图命中；根阶段可不写。
+   数量上限（只统计自动抽取）：主角/重要配角最多 9 个阶段，NPC 最多 2 个，场景最多 3 个；没有足够变化时少给甚至不给。根阶段优先放第一个。
 不要编造不存在的角色或台词。`
 
 export function buildExtractionRequest(structured: ScriptStructured): LlmRequest {
@@ -118,10 +126,35 @@ export function parseDialogueFallback(structured: ScriptStructured): {
 
 export function parseExtraction(value: unknown): ScriptExtraction {
   try {
-    return normalizeExtractionAppearance(ScriptExtractionSchema.parse(value))
+    return capExtractionPhases(normalizeExtractionAppearance(ScriptExtractionSchema.parse(value)))
   } catch (e) {
     throw appError('validate', 'VALIDATION', `抽取结果不符合 schema：${e instanceof Error ? e.message : String(e)}`)
   }
+}
+
+/**
+ * 自动抽取阶段上限（软限）：角色 9、场景 3；NPC 的 2 在资产同步时按角色重要度再收紧。
+ * 手动保存（saveExtraction）不经过这里，可以超过上限。
+ */
+export function capExtractionPhases(extraction: ScriptExtraction): ScriptExtraction {
+  let changed = false
+  const characters = extraction.characters.map((character) => {
+    const phases = character.phases ?? []
+    if (phases.length === 0) return character
+    const capped = capScriptPhases(phases, PHASE_AUTO_LIMITS.character)
+    if (capped.length === phases.length) return character
+    changed = true
+    return { ...character, phases: capped }
+  })
+  const scenes = extraction.scenes.map((scene) => {
+    const phases = scene.phases ?? []
+    if (phases.length === 0) return scene
+    const capped = capScriptPhases(phases, PHASE_AUTO_LIMITS.scene)
+    if (capped.length === phases.length) return scene
+    changed = true
+    return { ...scene, phases: capped }
+  })
+  return changed ? { ...extraction, characters, scenes } : extraction
 }
 
 /**

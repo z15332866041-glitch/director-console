@@ -1,6 +1,7 @@
 export * from './errors'
 export * from './result'
 export * from './domain'
+export * from './phase'
 export * from './propPrompt'
 export * from './prompt-style'
 export * from './prompt-level'

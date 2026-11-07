@@ -196,6 +196,11 @@
   min-height: 240px;
 }
 
+/* 场景/人物细节里带阶段树：右侧信息列加宽 */
+.lightbox.with-phases {
+  grid-template-columns: minmax(0, 1fr) 420px;
+}
+
 .lightbox-media img {
   max-width: 100%;
   max-height: 86vh;
@@ -1229,4 +1234,168 @@
   color: var(--muted);
   font-size: 12px;
   text-align: right;
+}
+
+/* ---------- 资产阶段树（人物/场景抽屉） ---------- */
+.phase-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.phase-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.phase-head .section-title {
+  margin-bottom: 0;
+}
+
+.phase-head .btn {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.phase-node {
+  min-width: 0;
+}
+
+.phase-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.phase-caret {
+  width: 14px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  flex: none;
+}
+
+span.phase-caret {
+  display: inline-block;
+  cursor: default;
+}
+
+.phase-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.phase-parent {
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 6px;
+  flex: none;
+}
+
+.phase-cover {
+  font-size: 10px;
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  padding: 0 6px;
+  flex: none;
+}
+
+.phase-thumb {
+  margin-left: auto;
+  width: 30px;
+  height: 38px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  color: var(--muted);
+  overflow: hidden;
+  flex: none;
+}
+
+.phase-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.phase-prompt {
+  margin: 2px 0 0 20px;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phase-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 4px 0 0 20px;
+}
+
+.phase-actions .btn {
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.phase-images {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 6px 0 0 20px;
+}
+
+.phase-image {
+  width: 36px;
+  height: 46px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  background: var(--panel-2);
+}
+
+.phase-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.phase-form {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin: 6px 0 2px 20px;
+}
+
+.phase-form .input {
+  min-width: 90px;
+}
+
+.phase-progress {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.phase-unassigned .phase-images {
+  margin-left: 0;
 }

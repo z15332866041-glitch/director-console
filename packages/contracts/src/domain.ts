@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ScriptPhaseSchema } from './phase'
 
 /* ---------- 通用 ---------- */
 
@@ -158,7 +159,9 @@ export const ScriptCharacterSchema = z.object({
   voicePrompt: z.string().optional(),
   /** 参考音试听文本（第一人称自我介绍，42–50 字 ≈ 10s） */
   voicePreview: z.string().optional(),
-  notes: z.string().optional()
+  notes: z.string().optional(),
+  /** 剧本里确有变化的阶段（换装/受伤/变强…）；旧抽取结果没有该字段 */
+  phases: z.array(ScriptPhaseSchema).optional()
 })
 export type ScriptCharacter = z.infer<typeof ScriptCharacterSchema>
 
@@ -170,7 +173,9 @@ export const ScriptSceneSchema = z.object({
   /** 场景基准生图提示词（中文，只写环境，不出现人物）。旧数据没有该字段。 */
   prompt: z.string().optional(),
   /** 该场景在剧本里出现的时段：'day' / 'night'，可同时出现。旧数据缺省按 ['day']。 */
-  timeOfDay: z.array(z.string()).optional()
+  timeOfDay: z.array(z.string()).optional(),
+  /** 剧本里确有变化的阶段（被毁/翻新/改造…）；旧抽取结果没有该字段 */
+  phases: z.array(ScriptPhaseSchema).optional()
 })
 export type ScriptScene = z.infer<typeof ScriptSceneSchema>
 
@@ -353,13 +358,25 @@ export type PromptRev = z.infer<typeof PromptRevSchema>
 
 /* ---------- 资产 ---------- */
 
+/** 资产图片条目：旧项目可能是纯路径字符串，新项目带 sha/bytes，阶段图带 phaseId。 */
+export const AssetImageEntrySchema = z
+  .object({
+    path: z.string().min(1),
+    sha256: z.string().optional(),
+    bytes: z.number().int().nonnegative().optional(),
+    /** 该图属于哪个阶段（角色/场景阶段树）；普通资产图没有该字段 */
+    phaseId: z.string().optional()
+  })
+  .passthrough()
+export type AssetImageEntry = z.infer<typeof AssetImageEntrySchema>
+
 export const AssetSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   kind: z.enum(['character', 'scene', 'prop', 'crowd']),
   name: z.string(),
   aliases: z.array(z.string()).default([]),
-  images: z.array(z.string()).default([]),
+  images: z.array(z.union([z.string(), AssetImageEntrySchema])).default([]),
   features: z.record(z.string(), z.unknown()).default({}),
   status: z.enum(['missing', 'draft', 'confirmed']).default('missing')
 })

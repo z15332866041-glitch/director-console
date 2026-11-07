@@ -7,15 +7,15 @@ import { ScriptPage } from './app/ScriptPage'
 import { StoryboardPage } from './app/StoryboardPage'
 import { PromptPage } from './app/PromptPage'
 import { AssetsPage } from './app/AssetsPage'
-import { CharacterPage } from './app/CharacterPage'
 import { GeneratePage } from './app/GeneratePage'
 import { ApprovalPage } from './app/ApprovalPage'
 import { UsagePage } from './app/UsagePage'
 import { ReportPage } from './app/ReportPage'
 import { VoicePage } from './app/VoicePage'
 import { DiagnosticsPage } from './app/DiagnosticsPage'
-import { parseHash, ROUTE_LABELS } from './app/router'
+import { parseHash, parseHashQuery, ROUTE_LABELS } from './app/router'
 import type { RouteKey } from './app/router'
+import type { AssetFilter } from './app/assetsWall'
 import Settings from './Settings'
 import { ConfirmHost, ToastHost } from './ui/feedback'
 import { AgentDock } from './ui/AgentDock'
@@ -23,15 +23,32 @@ import { AssistantPage } from './app/AssistantPage'
 import { PlaceholderPage } from './app/pages'
 import { EpisodeProvider } from './app/EpisodeContext'
 
+const ASSET_FILTERS: AssetFilter[] = ['all', 'character', 'scene', 'prop', 'generated']
+
+function filterOf(hash: string): AssetFilter | undefined {
+  const raw = parseHashQuery(hash)['filter']
+  return raw && (ASSET_FILTERS as string[]).includes(raw) ? (raw as AssetFilter) : undefined
+}
+
 export default function App(): React.JSX.Element {
-  const [route, setRoute] = useState<RouteKey>(() => parseHash(window.location.hash))
+  const [hash, setHash] = useState(() => window.location.hash)
   const [version, setVersion] = useState('…')
   const [project, setProject] = useState<Project | null>(null)
+  const route = parseHash(hash)
 
   useEffect(() => {
-    const onHash = (): void => setRoute(parseHash(window.location.hash))
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    const sync = (): void => {
+      const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0] ?? ''
+      if (raw === 'characters') {
+        // 旧地址迁移：角色库已并入资产页，停在「人物」
+        window.location.replace('#/assets?filter=character')
+        return
+      }
+      setHash(window.location.hash)
+    }
+    sync()
+    window.addEventListener('hashchange', sync)
+    return () => window.removeEventListener('hashchange', sync)
   }, [])
 
   useEffect(() => {
@@ -42,7 +59,7 @@ export default function App(): React.JSX.Element {
 
   const navigate = (key: RouteKey): void => {
     window.location.hash = `#/${key}`
-    setRoute(key)
+    setHash(`#/${key}`)
   }
 
   const body =
@@ -61,10 +78,8 @@ export default function App(): React.JSX.Element {
       <StoryboardPage project={project} />
     ) : route === 'prompt' ? (
       <PromptPage project={project} />
-    ) : route === 'characters' ? (
-      <CharacterPage project={project} />
     ) : route === 'assets' ? (
-      <AssetsPage project={project} />
+      <AssetsPage project={project} initialFilter={filterOf(hash)} />
     ) : route === 'generate' ? (
       <GeneratePage project={project} />
     ) : route === 'approval' ? (

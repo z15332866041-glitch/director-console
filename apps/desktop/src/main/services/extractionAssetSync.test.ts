@@ -134,3 +134,190 @@ describe('syncExtractionAssets', () => {
     db.close()
   })
 })
+
+describe('syncExtractionAssets phases', () => {
+  it('creates a character asset with phases even when it has no image', () => {
+    const { db } = setup()
+    const result = syncExtractionAssets(
+      db,
+      extraction({
+        scenes: [],
+        props: [],
+        characters: [
+          {
+            name: '赵建飞',
+            aliases: [],
+            phases: [
+              { name: '常态', prompt: '四十岁男性，深灰夹克，短寸头' },
+              { name: '受伤', prompt: '左脸擦伤，夹克破口，脸色苍白', parentName: '常态', trigger: '受伤' }
+            ]
+          }
+        ]
+      })
+    )
+    expect(result).toMatchObject({ characters: 1, phases: 2 })
+    const row = assets(db).find((asset) => asset.kind === 'character' && asset.name === '赵建飞')
+    expect(row).toBeTruthy()
+    expect(JSON.parse(row!.images)).toEqual([])
+    const phases = parseAssetFeatures(row!.features)['phases'] as { id: string; name: string; parentId?: string; trigger?: string }[]
+    expect(phases.map((phase) => phase.name)).toEqual(['常态', '受伤'])
+    expect(phases[1]!.parentId).toBe(phases[0]!.id)
+    expect(phases[1]!.trigger).toBe('受伤')
+    db.close()
+  })
+
+  it('keeps existing/manual phases and never overwrites their prompt, and adds new ones after them', () => {
+    const { db } = setup()
+    db.prepare(
+      'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      'asset-char',
+      'p-1',
+      'character',
+      '赵建飞',
+      '[]',
+      '[]',
+      JSON.stringify({
+        kind: 'character',
+        phases: [
+          { id: 'manual-root', name: '常态', order: 0, prompt: '用户手改的常态提示词' },
+          { id: 'manual-extra', name: '西装', order: 1, prompt: '用户手加的西装阶段' }
+        ]
+      }),
+      'missing'
+    )
+    const result = syncExtractionAssets(
+      db,
+      extraction({
+        scenes: [],
+        props: [],
+        characters: [
+          {
+            name: '赵建飞',
+            aliases: [],
+            phases: [
+              { name: '常态', prompt: '自动抽取的常态提示词（不应覆盖）' },
+              { name: '受伤', prompt: '左脸擦伤，夹克破口', parentName: '常态', trigger: '受伤' }
+            ]
+          }
+        ]
+      })
+    )
+    expect(result.phases).toBe(1)
+    const row = assets(db).find((asset) => asset.id === 'asset-char')!
+    const phases = parseAssetFeatures(row.features)['phases'] as {
+      id: string
+      name: string
+      order: number
+      parentId?: string
+      prompt: string
+    }[]
+    expect(phases.map((phase) => phase.id)).toEqual(['manual-root', 'manual-extra', expect.any(String)])
+    expect(phases[0]!.prompt).toBe('用户手改的常态提示词')
+    expect(phases[1]!.prompt).toBe('用户手加的西装阶段')
+    expect(phases[2]!.name).toBe('受伤')
+    expect(phases[2]!.parentId).toBe('manual-root')
+    expect(phases[2]!.order).toBeGreaterThan(phases[1]!.order)
+    db.close()
+  })
+
+  it('caps automatic phases at character 9 / npc 2 / scene 3 and never trims manual phases', () => {
+    const { db } = setup()
+    const roots = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => ({ name: `${prefix}${index}`, prompt: `${prefix}提示词${index}` }))
+    // NPC：角色表里是 npc，自动阶段只留 2 个
+    db.prepare(
+      'INSERT INTO character (id, project_id, name, aliases, importance) VALUES (?, ?, ?, ?, ?)'
+    ).run('c-npc', 'p-1', '保安', '[]', 'npc')
+    syncExtractionAssets(
+      db,
+      extraction({
+        scenes: [{ name: '客厅', prompt: '客厅，木家具', phases: roots('场景', 5) }],
+        props: [],
+        characters: [
+          { name: '赵建飞', aliases: [], phases: roots('主角', 12) },
+          { name: '保安', aliases: [], phases: roots('NPC', 5) }
+        ]
+      })
+    )
+    const rows = assets(db)
+    const lead = rows.find((row) => row.kind === 'character' && row.name === '赵建飞')!
+    const npc = rows.find((row) => row.kind === 'character' && row.name === '保安')!
+    const scene = rows.find((row) => row.kind === 'scene' && row.name === '客厅')!
+    expect((parseAssetFeatures(lead.features)['phases'] as unknown[]).length).toBe(9)
+    expect((parseAssetFeatures(npc.features)['phases'] as unknown[]).length).toBe(2)
+    expect((parseAssetFeatures(scene.features)['phases'] as unknown[]).length).toBe(3)
+
+    // 手动已超过上限：再次同步不裁剪，也不回删
+    const scenePhaseIds = (parseAssetFeatures(scene.features)['phases'] as { id: string }[]).map((phase) => phase.id)
+    syncExtractionAssets(
+      db,
+      extraction({
+        scenes: [{ name: '客厅', prompt: '客厅，木家具', phases: roots('场景', 5) }],
+        props: [],
+        characters: []
+      })
+    )
+    const after = assets(db).find((row) => row.id === scene.id)!
+    const afterIds = (parseAssetFeatures(after.features)['phases'] as { id: string }[]).map((phase) => phase.id)
+    expect(afterIds).toEqual(scenePhaseIds)
+    db.close()
+  })
+
+  it('manual saves bypass the soft cap (autoLimits:false) so users can exceed 9/2/3', () => {
+    const { db } = setup()
+    const roots = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => ({ name: `${prefix}${index}`, prompt: `${prefix}提示词${index}` }))
+    const manual = extraction({
+      scenes: [{ name: '客厅', prompt: '客厅，木家具', phases: roots('场景', 5) }],
+      props: [],
+      characters: [{ name: '赵建飞', aliases: [], phases: roots('手改', 12) }]
+    })
+    syncExtractionAssets(db, manual, { autoLimits: false })
+    const rows = assets(db)
+    const lead = rows.find((row) => row.kind === 'character' && row.name === '赵建飞')!
+    const scene = rows.find((row) => row.kind === 'scene' && row.name === '客厅')!
+    expect((parseAssetFeatures(lead.features)['phases'] as unknown[]).length).toBe(12)
+    expect((parseAssetFeatures(scene.features)['phases'] as unknown[]).length).toBe(5)
+    db.close()
+  })
+
+  it('keeps the tree order A → B → D and drops children whose parent was cut by the cap', () => {
+    const { db } = setup()
+    const roots = (prefix: string, count: number, offset = 0) =>
+      Array.from({ length: count }, (_, index) => ({ name: `${prefix}${index + offset}`, prompt: `${prefix}提示词` }))
+    syncExtractionAssets(
+      db,
+      extraction({
+        scenes: [],
+        props: [],
+        characters: [
+          {
+            name: '赵建飞',
+            aliases: [],
+            phases: [
+              { name: 'A', prompt: 'A提示词' },
+              { name: 'B', prompt: 'B提示词', parentName: 'A' },
+              { name: 'D', prompt: 'D提示词', parentName: 'B' },
+              { name: 'E', prompt: 'E提示词', parentName: 'D' },
+              { name: 'F', prompt: 'F提示词', parentName: 'E' },
+              { name: 'G', prompt: 'G提示词', parentName: 'F' },
+              { name: 'H', prompt: 'H提示词', parentName: 'G' },
+              { name: 'I', prompt: 'I提示词', parentName: 'H' },
+              { name: 'J', prompt: 'J提示词', parentName: 'I' },
+              { name: 'Z', prompt: 'Z提示词', parentName: 'J' },
+              ...roots('R', 2, 1)
+            ]
+          }
+        ]
+      })
+    )
+    const row = assets(db).find((asset) => asset.kind === 'character' && asset.name === '赵建飞')!
+    const phases = parseAssetFeatures(row.features)['phases'] as { name: string; parentId?: string }[]
+    expect(phases.map((phase) => phase.name)).toEqual(['A', 'B', 'D', 'E', 'F', 'G', 'H', 'I', 'J'])
+    expect(phases.map((phase) => phase.parentId).filter(Boolean).length).toBe(8)
+    // Z 的父阶段 J 在边界之内，但新增已达 9 上限，Z 不再加入，也不造悬空节点
+    expect(phases.some((phase) => phase.name === 'Z')).toBe(false)
+    db.close()
+  })
+})

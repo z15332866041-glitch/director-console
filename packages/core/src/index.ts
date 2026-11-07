@@ -8,6 +8,7 @@ export * from './ocrDetect'
 export * from './faceConsistency'
 export * from './dialogue'
 export * from './audioRefs'
+export * from './phases'
 
 export const CORE_VERSION = '0.1.0'
 

@@ -7,6 +7,7 @@ import type { AssetKind, AssetService } from '../services/assetService'
 import { MAX_IMAGE_REFERENCES } from '../services/imageService'
 import type { ImageGenProvider, ImageService } from '../services/imageService'
 import type { AssetImageGenerationService } from '../services/assetImageGeneration'
+import type { AssetPhaseService } from '../services/assetPhaseService'
 
 const project = z.object({ projectPath: z.string().min(1) })
 const imageKind = z.enum(['generated', 'character', 'scene', 'prop'])
@@ -24,7 +25,8 @@ export function registerAssetChannels(
   svc: AssetService,
   images: ImageService,
   getProvider: () => ImageGenProvider,
-  assetImages: AssetImageGenerationService
+  assetImages: AssetImageGenerationService,
+  assetPhases: AssetPhaseService
 ): void {
   register(IPC.asset.list, project, ({ projectPath }) => svc.list({ projectPath }))
   register(
@@ -66,7 +68,10 @@ export function registerAssetChannels(
     project.extend({
       segmentNo: z.number().int().positive(),
       episodeId: z.string().min(1).optional(),
-      profileId: z.string().optional()
+      profileId: z.string().optional(),
+      phaseHints: z
+        .array(z.object({ assetName: z.string().min(1), phaseId: z.string().min(1) }))
+        .optional()
     }),
     (input) => svc.manifest(input)
   )
@@ -86,6 +91,49 @@ export function registerAssetChannels(
     IPC.asset.updatePrompt,
     project.extend({ assetId: z.string().min(1), prompt: z.string() }),
     (input) => svc.setPrompt(input)
+  )
+  // 角色/场景阶段图：根阶段文生图，子阶段以父阶段最新图为参考图；父阶段没图会拒绝并提示
+  const phaseInput = project.extend({
+    kind: z.enum(['character', 'scene']),
+    name: z.string().min(1),
+    references: imageReferences
+  })
+  register(IPC.asset.generatePhase, phaseInput.extend({ phaseId: z.string().min(1) }), (input) =>
+    assetPhases.generatePhase({ ...input, provider: getProvider() })
+  )
+  // 批量一键生成：按阶段树串行（先根后子），失败不中断；进度通过 dc:event:progress 推给渲染层
+  register(IPC.asset.generatePhaseTree, phaseInput, ({ projectPath, kind, name, references }) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    return assetPhases.generateTree({
+      projectPath,
+      kind,
+      name,
+      ...(references ? { references } : {}),
+      provider: getProvider(),
+      onProgress: (progress) => {
+        win?.webContents.send(IPC.event.progress, { scope: 'assetPhases', ...progress })
+      }
+    })
+  })
+  // 手动阶段树保存（加/改名/改提示词/删除/设封面）：有子阶段时拒绝删除
+  register(
+    IPC.asset.savePhases,
+    project.extend({
+      assetId: z.string().min(1),
+      phases: z
+        .array(
+          z.object({
+            id: z.string().min(1),
+            name: z.string().min(1),
+            parentId: z.string().min(1).optional(),
+            prompt: z.string(),
+            trigger: z.string().optional()
+          })
+        )
+        .max(200),
+      coverPhaseId: z.string().nullable().optional()
+    }),
+    (input) => assetPhases.savePhases(input)
   )
   // 一键生成缺失场景/物品图：串行、失败不中断；进度通过 dc:event:progress 推给渲染层
   register(IPC.asset.generateMissing, project, ({ projectPath }) => {

@@ -144,7 +144,8 @@ export interface AssetImageView {
   kind: string
   name: string
   status: string
-  images: { path: string; sha256: string; bytes: number }[]
+  /** 阶段图带 phaseId；角色设定图 / 普通资产图没有 */
+  images: { path: string; sha256: string; bytes: number; phaseId?: string }[]
   /** 场景/道具提示词、夜图变体信息等 */
   features?: Record<string, unknown>
 }
@@ -184,6 +185,68 @@ export interface AssetImageGenerationSummary {
     path?: string
     message?: string
   }[]
+}
+
+/** 角色/场景阶段（asset.features.phases 的一项） */
+export interface AssetPhaseView {
+  id: string
+  name: string
+  order: number
+  parentId?: string
+  prompt: string
+  trigger?: string
+}
+
+export interface AssetPhaseGenerationResult {
+  assetId: string
+  kind: 'character' | 'scene'
+  name: string
+  phaseId: string
+  phaseName: string
+  parentPhaseId?: string
+  parentPhaseName?: string
+  path: string
+  sha256: string
+  references: number
+  referencesUsed: string[]
+}
+
+/** 手动保存阶段树的单项（order 由主进程按树序重排） */
+export interface AssetPhaseSaveInput {
+  id: string
+  name: string
+  parentId?: string
+  prompt: string
+  trigger?: string
+}
+
+export interface AssetPhaseSaveResult {
+  assetId: string
+  phases: AssetPhaseView[]
+  coverPhaseId?: string
+}
+
+export interface AssetPhaseTreeSummary {
+  total: number
+  generated: number
+  failed: number
+  skipped: number
+  items: {
+    phaseId: string
+    phaseName: string
+    status: 'generated' | 'failed' | 'skipped'
+    path?: string
+    message?: string
+  }[]
+}
+
+export interface AssetPhaseProgress {
+  scope: 'assetPhases'
+  index: number
+  total: number
+  phaseId: string
+  phaseName: string
+  status: 'generated' | 'failed' | 'skipped'
 }
 
 /** 导入剧本的返回：多集文本先只给预览（needsConfirm=true），确认后才写库。 */
@@ -555,7 +618,26 @@ export interface DcApi {
     upsert(input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResultOrError<unknown>>
     updatePrompt(input: { projectPath: string; assetId: string; prompt: string }): Promise<DcResultOrError<AssetImageView>>
     generateMissing(input: { projectPath: string }): Promise<DcResultOrError<AssetImageGenerationSummary>>
-    onProgress(handler: (progress: AssetImageProgress) => void): () => void
+    generatePhase(input: {
+      projectPath: string
+      kind: 'character' | 'scene'
+      name: string
+      phaseId: string
+      references?: string[]
+    }): Promise<DcResultOrError<AssetPhaseGenerationResult>>
+    generatePhaseTree(input: {
+      projectPath: string
+      kind: 'character' | 'scene'
+      name: string
+      references?: string[]
+    }): Promise<DcResultOrError<AssetPhaseTreeSummary>>
+    savePhases(input: {
+      projectPath: string
+      assetId: string
+      phases: AssetPhaseSaveInput[]
+      coverPhaseId?: string | null
+    }): Promise<DcResultOrError<AssetPhaseSaveResult>>
+    onProgress(handler: (progress: AssetImageProgress | AssetPhaseProgress) => void): () => void
     pick(input: { multiple?: boolean }): Promise<DcResultOrError<string[]>>
     bind(input: { projectPath: string; segmentNo: number; episodeId?: string; assetIds: string[] }): Promise<DcResultOrError<unknown>>
     gap(input: { projectPath: string }): Promise<DcResultOrError<{ segmentNo: number; reason: string }[]>>
@@ -569,7 +651,14 @@ export interface DcApi {
     }): Promise<
       DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>
     >
-    manifest(input: { projectPath: string; segmentNo: number; episodeId?: string; profileId?: string }): Promise<
+    manifest(input: {
+      projectPath: string
+      segmentNo: number
+      episodeId?: string
+      profileId?: string
+      /** 手动指定某资产用哪个阶段图（优先于 trigger 命中与根阶段） */
+      phaseHints?: { assetName: string; phaseId: string }[]
+    }): Promise<
       DcResultOrError<{
         refs: {
           order: number

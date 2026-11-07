@@ -84,6 +84,7 @@ export function Pager({
 /** 右侧抽屉：贴边、可滚动正文、固定底部操作区。 */
 export function Drawer({
   open,
+  wide,
   title,
   badge,
   onClose,
@@ -91,6 +92,8 @@ export function Drawer({
   footer
 }: {
   open: boolean
+  /** 阶段树等横向内容多的抽屉加宽 */
+  wide?: boolean
   title: string
   badge?: ReactNode
   onClose: () => void
@@ -107,7 +110,7 @@ export function Drawer({
   }, [open, onClose])
 
   return (
-    <aside className={open ? 'drawer open' : 'drawer'} aria-hidden={!open}>
+    <aside className={open ? (wide ? 'drawer open wide' : 'drawer open') : 'drawer'} aria-hidden={!open}>
       <div className="drawer-head">
         <strong>{title}</strong>
         {badge}

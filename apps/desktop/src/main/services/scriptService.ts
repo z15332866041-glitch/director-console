@@ -385,11 +385,11 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')
       // 抽取即把外形提示词写进角色表，角色库能直接看到并继续手改
       const appearanceWritten = applyExtractedCharacters(db, extraction.characters)
-      // 场景/道具提示词同步到资产表：只写 features.prompt，不生成图片
-      const assetSync = syncExtractionAssets(db, extraction)
+      // 场景/道具提示词同步到资产表：只写 features.prompt/阶段，不生成图片；自动抽取套阶段上限
+      const assetSync = syncExtractionAssets(db, extraction, { autoLimits: true })
       commitAll(
         projectPath,
-        `[②剧本] 结构化: ${extraction.docType}，设定 ${formatStorySetting(extraction.setting)}，角色 ${extraction.characters.length} / 场景 ${extraction.scenes.length} / 道具 ${extraction.props?.length ?? 0} / 台词 ${extraction.dialogue.length}（外形 ${appearanceWritten}，场景资产 ${assetSync.scenes}，道具资产 ${assetSync.props}，夜图 ${assetSync.nightVariants}）`
+        `[②剧本] 结构化: ${extraction.docType}，设定 ${formatStorySetting(extraction.setting)}，角色 ${extraction.characters.length} / 场景 ${extraction.scenes.length} / 道具 ${extraction.props?.length ?? 0} / 台词 ${extraction.dialogue.length}（外形 ${appearanceWritten}，场景资产 ${assetSync.scenes}，道具资产 ${assetSync.props}，夜图 ${assetSync.nightVariants}，阶段 ${assetSync.phases}）`
       )
       return extraction
     },
@@ -411,10 +411,11 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       if (hasStorySettingContent(parsed.setting)) writeStorySetting(db, parsed.setting)
       // 角色表同步：已有角色只补别名/外形，不覆盖用户选的重要度
       const appearanceWritten = applyExtractedCharacters(db, parsed.characters)
-      const assetSync = syncExtractionAssets(db, parsed)
+      // 手动保存不套自动阶段上限（软限），页面里手动加的阶段可以超过 9/2/3
+      const assetSync = syncExtractionAssets(db, parsed, { autoLimits: false })
       commitAll(
         projectPath,
-        `[②剧本] 编辑: 设定 ${formatStorySetting(parsed.setting)}，角色 ${parsed.characters.length} / 场景 ${parsed.scenes.length} / 道具 ${parsed.props?.length ?? 0} / 台词 ${parsed.dialogue.length}（外形 ${appearanceWritten}，场景资产 ${assetSync.scenes}，道具资产 ${assetSync.props}，夜图 ${assetSync.nightVariants}）`
+        `[②剧本] 编辑: 设定 ${formatStorySetting(parsed.setting)}，角色 ${parsed.characters.length} / 场景 ${parsed.scenes.length} / 道具 ${parsed.props?.length ?? 0} / 台词 ${parsed.dialogue.length}（外形 ${appearanceWritten}，场景资产 ${assetSync.scenes}，道具资产 ${assetSync.props}，夜图 ${assetSync.nightVariants}，阶段 ${assetSync.phases}）`
       )
       return parsed
     },

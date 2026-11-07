@@ -14,10 +14,11 @@ import {
   sceneIsNightOnly,
   sceneTimeOfDay
 } from '@dc/contracts'
-import type { ModelCapabilityLimits, ScriptScene } from '@dc/contracts'
+import type { ModelCapabilityLimits, Phase, ScriptScene } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 import { resolveSegmentRef } from './episodeService'
 import { parseAssetFeatures } from './extractionAssetSync'
+import { buildSegmentText, phaseLabelSuffix, pickPhaseImage, readAssetPhases } from './assetPhaseRefs'
 
 export type AssetKind = 'character' | 'scene' | 'prop' | 'generated'
 
@@ -78,6 +79,8 @@ export interface AssetService {
     segmentNo: number
     episodeId?: string
     profileId?: string
+    /** 手动指定某资产用哪个阶段图（优先于 trigger 命中与根阶段） */
+    phaseHints?: { assetName: string; phaseId: string }[]
   }): {
     refs: ManifestRef[]
     warnings: string[]
@@ -126,7 +129,21 @@ interface SceneResolution {
   asset: AssetRow | null
   image: AssetImage | null
   manual: boolean
+  /** 命中的阶段（trigger / 手动指定 / 根阶段），用于 source 标签 */
+  phase: Phase | null
   blocking: ManifestBlocking | null
+}
+
+/** phaseHints → 资产名 → 阶段 id；同名多次指定取最后一次。 */
+function phaseHintMap(phaseHints?: { assetName: string; phaseId: string }[]): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const hint of phaseHints ?? []) {
+    const assetName = (hint.assetName ?? '').trim()
+    const phaseId = (hint.phaseId ?? '').trim()
+    if (!assetName || !phaseId) continue
+    map.set(assetName, phaseId)
+  }
+  return map
 }
 
 function sceneMissingMessage(segmentNo: number, scene: string, reason: 'empty' | 'pending' | 'no_asset' | 'missing_file'): string {
@@ -196,7 +213,8 @@ export function resolveSegmentScene(
   db: DatabaseSync,
   projectPath: string,
   segmentNo: number,
-  episodeId?: string
+  episodeId?: string,
+  phaseHints?: { assetName: string; phaseId: string }[]
 ): SceneResolution {
   // 多集段号会重复：先定集再取段，旧调用不传 episodeId 时落到默认集
   const ref = resolveSegmentRef(db, segmentNo, episodeId)
@@ -212,10 +230,28 @@ export function resolveSegmentScene(
   const manualScenes = cast
     .map((id) => byId.get(id))
     .filter((a): a is AssetRow => Boolean(a && a.kind === 'scene'))
+  // 阶段选图：段提示词 + 镜头台词/画面描述里命中的 trigger
+  const promptRow = db
+    .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+    .get(seg.id) as { text: string } | undefined
+  const shots = db.prepare('SELECT line, visual FROM shot WHERE segment_id = ? ORDER BY no').all(seg.id) as {
+    line: string | null
+    visual: string | null
+  }[]
+  const segmentText = buildSegmentText(promptRow?.text ?? '', shots)
+  const hints = phaseHintMap(phaseHints)
+  const phasePick = (asset: AssetRow): { image: AssetImage | null; phase: Phase | null } => {
+    const picked = pickPhaseImage(asset.images, readAssetPhases(asset.features), {
+      text: segmentText,
+      hintPhaseId: hints.get(asset.name)
+    })
+    return { image: picked.pick?.image ?? null, phase: picked.pick?.phase ?? null }
+  }
 
   // 手动 cast 里的场景资产也算有场景：优先于 segment.scene 名字自动匹配
   for (const asset of manualScenes.slice().reverse()) {
-    const image = asset.images[asset.images.length - 1]
+    const picked = phasePick(asset)
+    const image = picked.image ?? asset.images[asset.images.length - 1]
     if (!image) continue
     const scene = named || asset.name
     const abs = join(projectPath, image.path)
@@ -223,6 +259,7 @@ export function resolveSegmentScene(
       scene,
       asset,
       image,
+      phase: picked.phase,
       manual: true,
       blocking: existsSync(abs) ? null : { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, scene, 'missing_file') }
     }
@@ -233,6 +270,7 @@ export function resolveSegmentScene(
       scene,
       asset: manualScenes[0]!,
       image: null,
+      phase: null,
       manual: true,
       blocking: { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, scene, 'no_asset') }
     }
@@ -243,6 +281,7 @@ export function resolveSegmentScene(
       scene: named,
       asset: null,
       image: null,
+      phase: null,
       manual: false,
       blocking: { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, named, 'empty') }
     }
@@ -252,6 +291,7 @@ export function resolveSegmentScene(
       scene: named,
       asset: null,
       image: null,
+      phase: null,
       manual: false,
       blocking: { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, named, 'pending') }
     }
@@ -275,9 +315,6 @@ export function resolveSegmentScene(
     }
     return bestName ? latestEntry(rows.filter((a) => a.name === bestName)) : null
   }
-  const promptRow = db
-    .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
-    .get(seg.id) as { text: string } | undefined
   const night = isNightSceneSegment(named, extractionScenes(db), promptRow?.text ?? '')
   const entry = night
     ? exact(nightSceneName(baseName)) ?? exact(baseName) ?? containment(dayAssets, baseName)
@@ -287,15 +324,20 @@ export function resolveSegmentScene(
       scene: named,
       asset: null,
       image: null,
+      phase: null,
       manual: false,
       blocking: { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, named, 'no_asset') }
     }
   }
-  const abs = join(projectPath, entry.image.path)
+  // 自动匹配到的场景资产也可能有阶段树（被毁/翻新）：命中阶段就用阶段图
+  const picked = phasePick(entry.asset)
+  const image = picked.image ?? entry.image
+  const abs = join(projectPath, image.path)
   return {
     scene: named,
     asset: entry.asset,
-    image: entry.image,
+    image,
+    phase: picked.phase,
     manual: false,
     blocking: existsSync(abs) ? null : { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, named, 'missing_file') }
   }
@@ -400,7 +442,8 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     projectPath: string,
     segmentNo: number,
     profileId?: string,
-    episodeId?: string
+    episodeId?: string,
+    phaseHints?: { assetName: string; phaseId: string }[]
   ): { refs: ManifestRef[]; warnings: string[]; blocking?: ManifestBlocking; capability: ManifestCapability } {
     // 与场景解析同一套集内取段，避免跨集同号段拿错 cast
     const ref = resolveSegmentRef(db, segmentNo, episodeId)
@@ -413,9 +456,38 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     const assets = assetsOf(db)
     const byId = new Map(assets.map((a) => [a.id, a]))
     const capability = resolveProfileCapability(db, profileId)
-    const sceneRes = resolveSegmentScene(db, projectPath, segmentNo, episodeId)
+    const sceneRes = resolveSegmentScene(db, projectPath, segmentNo, episodeId, phaseHints)
     const warnings: string[] = []
     if (sceneRes.blocking) warnings.push(sceneRes.blocking.message)
+
+    // 段文本 = 最新提示词 + 该段镜头台词/画面描述，阶段 trigger 命中用
+    const promptRow = db
+      .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+      .get(seg.id) as { text: string } | undefined
+    const prompt = promptRow?.text ?? ''
+    const shots = db.prepare('SELECT speaker, line, visual FROM shot WHERE segment_id = ? ORDER BY no').all(seg.id) as {
+      speaker: string | null
+      line: string | null
+      visual: string | null
+    }[]
+    const segmentText = buildSegmentText(prompt, shots)
+    const hints = phaseHintMap(phaseHints)
+    const phaseHostNames = new Set(
+      assets.filter((asset) => asset.kind === 'character' || asset.kind === 'scene').map((asset) => asset.name)
+    )
+    for (const assetName of hints.keys()) {
+      if (!phaseHostNames.has(assetName)) warnings.push(`手动指定的阶段资产不存在：${assetName}`)
+    }
+
+    /** 角色/场景按阶段选图：手动指定 > trigger 命中 > 根阶段 > 最新图兜底。 */
+    function phasePickFor(asset: AssetRow, label: string): { image: AssetImage | null; phase: Phase | null } {
+      const picked = pickPhaseImage(asset.images, readAssetPhases(asset.features), {
+        text: segmentText,
+        hintPhaseId: hints.get(asset.name)
+      })
+      for (const warning of picked.warnings) warnings.push(`${label}：${warning}`)
+      return { image: picked.pick?.image ?? null, phase: picked.pick?.phase ?? null }
+    }
 
     const refs: ManifestRef[] = []
     const seen = new Set<string>()
@@ -457,7 +529,12 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
 
     // a. 场景图必须排第一：手动 cast 的场景资产已经由 resolveSegmentScene 解析出来
     if (sceneRes.asset && sceneRes.image) {
-      add(sceneRes.asset, sceneRes.image, sceneRes.manual ? '手动' : `场景:${sceneRes.scene}`, sceneRes.manual)
+      add(
+        sceneRes.asset,
+        sceneRes.image,
+        sceneRes.manual ? `手动${phaseLabelSuffix(sceneRes.phase)}` : `场景:${sceneRes.scene}${phaseLabelSuffix(sceneRes.phase)}`,
+        sceneRes.manual
+      )
     } else if (manualScenes.length > 0) {
       const hasImage = manualScenes.some((a) => a.images.length > 0)
       if (!hasImage) warnings.push(`手动绑定的场景「${manualScenes[0]!.name}」没有图片`)
@@ -490,7 +567,8 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       rank: number
     }[] = []
     manualCharacters.forEach((asset, index) => {
-      const image = latest(asset)
+      const picked = phasePickFor(asset, `角色「${asset.name}」`)
+      const image = picked.image ?? latest(asset)
       if (!image) {
         warnings.push(`手动绑定的角色「${asset.name}」没有图片`)
         return
@@ -498,16 +576,13 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       characterCandidates.push({
         asset,
         image,
-        source: '手动',
+        source: `手动${phaseLabelSuffix(picked.phase)}`,
         manual: true,
         order: index,
         rank: rankOfAsset(asset)
       })
     })
     const manualCharacterNames = new Set(manualCharacters.flatMap((a) => [a.name, ...a.aliases]))
-    const shots = db.prepare('SELECT speaker FROM shot WHERE segment_id = ? ORDER BY no').all(seg.id) as {
-      speaker: string | null
-    }[]
     const speakers = [...new Set(shots.map((s) => (s.speaker ?? '').trim()).filter((s) => s && !SKIP_SPEAKERS.has(s)))]
     if (speakers.length > 0) {
       const characterAssets = assets.filter((a) => a.kind === 'character')
@@ -521,10 +596,11 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
         .filter((x): x is { entry: ImageEntry; index: number; rank: number } => x.entry !== null)
       for (const { entry, index, rank } of resolved) {
         if (manualCharacterNames.has(entry.asset.name)) continue
+        const picked = phasePickFor(entry.asset, `角色「${entry.asset.name}」`)
         characterCandidates.push({
           asset: entry.asset,
-          image: entry.image,
-          source: `角色:${entry.asset.name}`,
+          image: picked.image ?? entry.image,
+          source: `角色:${entry.asset.name}${phaseLabelSuffix(picked.phase)}`,
           manual: false,
           order: index,
           rank
@@ -560,10 +636,6 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       }
       if (!add(asset, image, '手动', true)) warnings.push(`道具「${asset.name}」因参考图已满 ${capability.maxImages} 张被丢弃`)
     }
-    const promptRow = db
-      .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
-      .get(seg.id) as { text: string } | undefined
-    const prompt = promptRow?.text ?? ''
     if (prompt) {
       const propAssets = assets.filter((a) => a.kind === 'prop')
       const names = [...new Set(propAssets.map((a) => a.name))]
@@ -686,10 +758,10 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       return { segmentNo, cast: assetIds }
     },
 
-    manifest({ projectPath, segmentNo, episodeId, profileId }) {
+    manifest({ projectPath, segmentNo, episodeId, profileId, phaseHints }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      return resolveManifest(db, projectPath, segmentNo, profileId, episodeId)
+      return resolveManifest(db, projectPath, segmentNo, profileId, episodeId, phaseHints)
     },
 
     consistency({ projectPath }) {

@@ -278,6 +278,25 @@ const api = {
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.generate, input),
     generateMissing: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.generateMissing, input),
+    generatePhase: (input: {
+      projectPath: string
+      kind: 'character' | 'scene'
+      name: string
+      phaseId: string
+      references?: string[]
+    }): Promise<DcResult<unknown>> => invoke(IPC.asset.generatePhase, input),
+    generatePhaseTree: (input: {
+      projectPath: string
+      kind: 'character' | 'scene'
+      name: string
+      references?: string[]
+    }): Promise<DcResult<unknown>> => invoke(IPC.asset.generatePhaseTree, input),
+    savePhases: (input: {
+      projectPath: string
+      assetId: string
+      phases: { id: string; name: string; parentId?: string; prompt: string; trigger?: string }[]
+      coverPhaseId?: string | null
+    }): Promise<DcResult<unknown>> => invoke(IPC.asset.savePhases, input),
     updatePrompt: (input: { projectPath: string; assetId: string; prompt: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.updatePrompt, input),
     onProgress: (handler: (payload: unknown) => void): (() => void) => {
@@ -292,6 +311,7 @@ const api = {
       segmentNo: number
       episodeId?: string
       profileId?: string
+      phaseHints?: { assetName: string; phaseId: string }[]
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.manifest, input),
     consistency: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.consistency, input)

@@ -4,6 +4,29 @@ export interface AssetImageLike {
   path: string
   sha256?: string
   bytes?: number
+  /** 阶段图归属；角色设定图 / 普通资产图没有 */
+  phaseId?: string
+}
+
+/** asset.features.phases 的一项（阶段树） */
+export interface AssetPhaseLike {
+  id: string
+  name: string
+  order: number
+  parentId?: string
+  prompt: string
+  trigger?: string
+}
+
+export interface AssetFeatures {
+  /** 场景/道具提示词、夜图变体信息等 */
+  prompt?: string
+  phases?: AssetPhaseLike[]
+  /** 每个阶段最新一张图：{ [phaseId]: 项目相对路径 } */
+  phaseImages?: Record<string, string>
+  /** 手动封面阶段；空 = 根阶段图 */
+  coverPhaseId?: string
+  [key: string]: unknown
 }
 
 export interface AssetLike {
@@ -13,7 +36,7 @@ export interface AssetLike {
   status: string
   images: AssetImageLike[]
   /** 场景/道具提示词、夜图变体信息等（旧数据可能没有） */
-  features?: Record<string, unknown>
+  features?: AssetFeatures
 }
 
 /** manifest 运行时会带 assetId（共享声明里没列），这里按运行时形状取。 */
@@ -32,7 +55,7 @@ export type AssetFilter = 'all' | 'character' | 'scene' | 'prop' | 'generated'
 
 export const ASSET_FILTERS: { key: AssetFilter; label: string }[] = [
   { key: 'all', label: '全部' },
-  { key: 'character', label: '角色' },
+  { key: 'character', label: '人物' },
   { key: 'scene', label: '场景' },
   { key: 'prop', label: '道具' },
   { key: 'generated', label: '生成图' }

@@ -875,6 +875,11 @@ textarea.prompt-editor:focus {
   transform: none;
 }
 
+/* 资产阶段树：列多，抽屉加宽 */
+.drawer.wide {
+  width: 520px;
+}
+
 .drawer-head {
   padding: 13px 16px;
   border-bottom: 1px solid var(--line);

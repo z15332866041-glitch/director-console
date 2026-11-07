@@ -276,7 +276,7 @@ export function HomePage({ version, project }: { version: string; project: Proje
             <strong>分镜与提示词</strong>：分镜页生成 15s 分段，提示词页逐段生成并确认。
           </li>
           <li>
-            <strong>资产与音色</strong>：角色库或资产页绑参考图；音色页统一绑 10s 样本（主角/配角都是 10s）。
+            <strong>资产与音色</strong>：资产页人物卡绑参考图与阶段树；音色页统一绑 10s 样本（主角/配角都是 10s）。
           </li>
           <li>
             <strong>生成与审批</strong>：生成页批量出片 → 审批页过片（J/K 切段、A 通过、R 驳回）。

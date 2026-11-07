@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Project } from '@dc/contracts'
+import type { ReactNode } from 'react'
+import type { Project, StorySetting } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { Chips, Pager } from '../ui/wallUi'
@@ -18,8 +19,13 @@ import {
   withAsset,
   withoutAsset
 } from './assetsWall'
-import { useEpisode } from './EpisodeContext'
 import type { AssetCard, AssetFilter, AssetLike, AssetUsage, SegmentRefs } from './assetsWall'
+import { coverImageOf, promptSummary } from './assetPhases'
+import { PhaseSection } from './PhaseSection'
+import { CharacterDrawer } from './CharacterDrawer'
+import { npcWithoutSheet, sortCharacters } from './characterWall'
+import type { CharacterLike } from './characterWall'
+import { useEpisode } from './EpisodeContext'
 
 interface Gap {
   segmentNo: number
@@ -45,22 +51,30 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   return out
 }
 
-export function AssetsPage({ project }: { project: Project | null }): React.JSX.Element {
+export function AssetsPage({
+  project,
+  initialFilter
+}: {
+  project: Project | null
+  /** 旧地址 / 深链带的筛选：[[#/assets?filter=character]] → 人物 */
+  initialFilter?: AssetFilter
+}): React.JSX.Element {
   const projectPath = project?.path ?? ''
   const scope = useEpisode()
   const episodeId = scope.currentEpisodeId ?? undefined
   const epScope = episodeId ? { episodeId } : {}
   const [assets, setAssets] = useState<AssetLike[]>([])
+  const [characters, setCharacters] = useState<CharacterLike[]>([])
   const [gaps, setGaps] = useState<Gap[]>([])
   const [usage, setUsage] = useState<AssetUsage | null>(null)
   const [usageNote, setUsageNote] = useState('')
-  const [filter, setFilter] = useState<AssetFilter>('all')
+  const [filter, setFilter] = useState<AssetFilter>(initialFilter ?? 'all')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(24)
   const [openId, setOpenId] = useState<string | null>(null)
 
-  const [kind, setKind] = useState('all')
+  const [kind, setKind] = useState('character')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [segmentNo, setSegmentNo] = useState('1')
@@ -92,14 +106,28 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     items: { name: string; kind: string; variant: string; status: string; message?: string }[]
   } | null>(null)
 
+  /** 项目级故事设定：生图提示词的一部分，人物/场景阶段图共用 */
+  const [storySetting, setStorySetting] = useState<StorySetting | null>(null)
+  const [settingOpen, setSettingOpen] = useState(false)
+  const [settingDraft, setSettingDraft] = useState<StorySetting>({})
+  const [settingSaving, setSettingSaving] = useState(false)
+  /** 一键生成 NPC 人设图：只挑 importance=npc 且还没图的角色 */
+  const [npcRun, setNpcRun] = useState<{ total: number; done: number; failed: string[] } | null>(null)
+  /** 旁白是固定角色条目（没有资产卡），用工具栏按钮保留音色与「用主角音色」开关 */
+  const [narratorOpen, setNarratorOpen] = useState(false)
+
   const load = async (): Promise<void> => {
     if (!projectPath) return
-    const [a, g] = await Promise.all([
+    const [a, g, c, s] = await Promise.all([
       window.dc.asset.list({ projectPath }),
-      window.dc.asset.gap({ projectPath })
+      window.dc.asset.gap({ projectPath }),
+      window.dc.character.list({ projectPath }),
+      window.dc.storySetting.get({ projectPath })
     ])
     if (a.ok) setAssets(a.data as unknown as AssetLike[])
     if (g.ok) setGaps(g.data)
+    if (c.ok) setCharacters(c.data as unknown as CharacterLike[])
+    if (s.ok) setStorySetting(s.data)
   }
 
   /** 段引用数：asset.list 不带 cast，只能按段拉 manifest 再汇总（只读、限并发）。
@@ -142,6 +170,12 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     void loadUsage()
   }, [projectPath, episodeId])
 
+  // 深链 / 旧地址：filter=character 时停在「人物」；普通 #/assets 回到全部
+  useEffect(() => {
+    setFilter(initialFilter ?? 'all')
+    setPage(1)
+  }, [initialFilter])
+
   // 一键生成进度：主进程逐张推送（只认资产页的 progress scope）
   useEffect(() => {
     if (!projectPath) return
@@ -156,6 +190,20 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
   const stats = useMemo(() => assetSummary(cards), [cards])
   const visible = pageSlice(filtered, page, size)
   const openCard = cards.find((c) => c.asset.id === openId)
+  const openCharacter =
+    openCard && openCard.asset.kind === 'character'
+      ? characters.find((row) => row.name === openCard.asset.name)
+      : undefined
+  const npcTargets = useMemo(
+    () =>
+      npcWithoutSheet(
+        sortCharacters(characters),
+        (characterName) =>
+          (assets.find((asset) => asset.kind === 'character' && asset.name === characterName)?.images.length ?? 0) > 0
+      ),
+    [characters, assets]
+  )
+  const narrator = characters.find((row) => row.isNarrator)
 
   const add = async (): Promise<void> => {
     if (!projectPath) return
@@ -264,9 +312,9 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
-  const savePrompt = async (assetId: string, prompt: string): Promise<void> => {
+  const savePrompt = async (assetId: string, promptText: string): Promise<void> => {
     if (!projectPath) return
-    const r = await window.dc.asset.updatePrompt({ projectPath, assetId, prompt })
+    const r = await window.dc.asset.updatePrompt({ projectPath, assetId, prompt: promptText })
     if (r.ok) {
       toast.ok('提示词已保存')
       void load()
@@ -312,6 +360,54 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const generateNpcSheets = async (): Promise<void> => {
+    if (!projectPath || npcRun) return
+    if (npcTargets.length === 0) {
+      toast.ok('没有待生成的 NPC：NPC 都已有人设图')
+      return
+    }
+    setNpcRun({ total: npcTargets.length, done: 0, failed: [] })
+    const failed: string[] = []
+    for (let i = 0; i < npcTargets.length; i++) {
+      const row = npcTargets[i]!
+      const r = await window.dc.character.generateViews({ projectPath, name: row.name, variant: 'sheet', references: [] })
+      if (!r.ok) failed.push(`${row.name}（${r.error.code}）`)
+      setNpcRun({ total: npcTargets.length, done: i + 1, failed: [...failed] })
+    }
+    setNpcRun(null)
+    await load()
+    if (failed.length > 0) {
+      toast.error(`NPC 人设图：成功 ${npcTargets.length - failed.length} / 失败 ${failed.length}：${failed.join('、')}`)
+    } else {
+      toast.ok(`已为 ${npcTargets.length} 个 NPC 生成人设图`)
+    }
+  }
+
+  const settingLine =
+    [storySetting?.era, storySetting?.country, storySetting?.region].filter(Boolean).join(' · ') || '当代 · 中国'
+
+  const openSettingEditor = (): void => {
+    setSettingDraft({
+      era: storySetting?.era ?? '',
+      country: storySetting?.country ?? '',
+      region: storySetting?.region ?? '',
+      note: storySetting?.note ?? ''
+    })
+    setSettingOpen(true)
+  }
+
+  const saveStorySetting = async (): Promise<void> => {
+    if (!projectPath) return
+    setSettingSaving(true)
+    const r = await window.dc.storySetting.set({ projectPath, setting: settingDraft })
+    setSettingSaving(false)
+    if (r.ok) {
+      setStorySetting(r.data)
+      setSettingOpen(false)
+      toast.ok('已保存故事设定')
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   if (!project) {
     return (
       <section className="panel">
@@ -326,6 +422,46 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
       <section className="panel">
         <h2>资产</h2>
 
+        <div className="story-setting">
+          <button type="button" className="story-setting-line" onClick={openSettingEditor}>
+            设定：{settingLine}
+          </button>
+          {settingOpen ? (
+            <div className="story-setting-pop">
+              <div className="story-setting-fields">
+                <Input
+                  placeholder="年代"
+                  value={settingDraft.era ?? ''}
+                  onChange={(e) => setSettingDraft((v) => ({ ...v, era: e.target.value }))}
+                />
+                <Input
+                  placeholder="国家"
+                  value={settingDraft.country ?? ''}
+                  onChange={(e) => setSettingDraft((v) => ({ ...v, country: e.target.value }))}
+                />
+                <Input
+                  placeholder="地域"
+                  value={settingDraft.region ?? ''}
+                  onChange={(e) => setSettingDraft((v) => ({ ...v, region: e.target.value }))}
+                />
+                <Input
+                  placeholder="题材（可选）"
+                  value={settingDraft.note ?? ''}
+                  onChange={(e) => setSettingDraft((v) => ({ ...v, note: e.target.value }))}
+                />
+              </div>
+              <div className="story-setting-actions">
+                <Button type="button" variant="ghost" onClick={() => setSettingOpen(false)} disabled={settingSaving}>
+                  取消
+                </Button>
+                <Button type="button" variant="primary" onClick={() => void saveStorySetting()} disabled={settingSaving}>
+                  {settingSaving ? '保存中…' : '保存'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
         <div className="wall-head">
           <Chips
             value={filter}
@@ -333,6 +469,8 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
             onChange={(v) => {
               setFilter(v)
               setPage(1)
+              setOpenId(null)
+              setNarratorOpen(false)
             }}
           />
           <Input
@@ -344,15 +482,43 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
             }}
             style={{ width: 160, flex: 'none', minWidth: 120 }}
           />
+          {filter === 'character' ? (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => void generateNpcSheets()}
+                disabled={busy || npcRun !== null || npcTargets.length === 0}
+                title="只生成 importance=NPC 且还没人设图的角色，逐个串行"
+              >
+                {npcRun ? `生成中 ${npcRun.done}/${npcRun.total}` : '一键生成 NPC 人设图'}
+              </Button>
+              {narrator ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setOpenId(null)
+                    setNarratorOpen(true)
+                  }}
+                  title="旁白音色与「用主角音色」开关"
+                >
+                  旁白
+                </Button>
+              ) : null}
+            </>
+          ) : null}
           <span className="wall-summary">
-            共 {stats.total} 个资产 · 未使用 {stats.unused} · 当前筛选 {filtered.length}
+            共 {stats.total} 个资产 · 人物 {stats.characters} · 未使用 {stats.unused} · 当前筛选 {filtered.length}
+            {npcRun ? ` · NPC 进度 ${npcRun.done}/${npcRun.total}` : ''}
+            {npcRun && npcRun.failed.length > 0 ? ` · 失败 ${npcRun.failed.length}` : ''}
             {usageNote ? ` · ${usageNote}` : ''}
           </span>
         </div>
 
         <div className="row row-tight">
           <Select value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="character">角色</option>
+            <option value="character">人物</option>
             <option value="scene">场景</option>
             <option value="prop">道具</option>
             <option value="generated">生成图</option>
@@ -423,7 +589,14 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
           <>
             <div className="asset-grid">
               {visible.map((card) => (
-                <AssetTile key={card.asset.id} card={card} onOpen={() => setOpenId(card.asset.id)} />
+                <AssetTile
+                  key={card.asset.id}
+                  card={card}
+                  onOpen={() => {
+                    setNarratorOpen(false)
+                    setOpenId(card.asset.id)
+                  }}
+                />
               ))}
             </div>
             <Pager
@@ -612,14 +785,50 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
       </details>
 
       {openCard ? (
-        <AssetLightbox
-          card={openCard}
-          usage={usage}
-          busy={busy}
-          onClose={() => setOpenId(null)}
-          onBind={(toSegment) => void bindAsset(openCard.asset.id, toSegment)}
-          onUnbind={(fromSegment) => void unbindAsset(openCard.asset.id, fromSegment)}
-          onSavePrompt={(prompt) => void savePrompt(openCard.asset.id, prompt)}
+        openCard.asset.kind === 'character' && openCharacter ? (
+          <CharacterDrawer
+            key={openCard.asset.id}
+            projectPath={projectPath}
+            row={openCharacter}
+            asset={openCard.asset}
+            onClose={() => setOpenId(null)}
+            onChanged={load}
+          />
+        ) : (
+          <AssetLightbox
+            card={openCard}
+            usage={usage}
+            busy={busy}
+            onClose={() => setOpenId(null)}
+            onBind={(toSegment) => void bindAsset(openCard.asset.id, toSegment)}
+            onUnbind={(fromSegment) => void unbindAsset(openCard.asset.id, fromSegment)}
+            onSavePrompt={(promptText) => void savePrompt(openCard.asset.id, promptText)}
+            phaseSection={
+              openCard.asset.kind === 'character' || openCard.asset.kind === 'scene' ? (
+                <PhaseSection
+                  projectPath={projectPath}
+                  assetId={openCard.asset.id}
+                  kind={openCard.asset.kind === 'character' ? 'character' : 'scene'}
+                  name={openCard.asset.name}
+                  phases={openCard.asset.features?.phases ?? []}
+                  images={openCard.asset.images}
+                  {...(openCard.asset.features?.coverPhaseId ? { coverPhaseId: openCard.asset.features.coverPhaseId } : {})}
+                  onChanged={load}
+                />
+              ) : undefined
+            }
+          />
+        )
+      ) : null}
+
+      {narratorOpen && narrator ? (
+        <CharacterDrawer
+          key="narrator"
+          projectPath={projectPath}
+          row={narrator}
+          asset={undefined}
+          onClose={() => setNarratorOpen(false)}
+          onChanged={load}
         />
       ) : null}
     </>
@@ -627,22 +836,25 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
 }
 
 function AssetTile({ card, onOpen }: { card: AssetCard; onOpen: () => void }): React.JSX.Element {
-  const first = card.asset.images[0]
+  const cover = coverImageOf(card.asset)
   const prompt = typeof card.asset.features?.['prompt'] === 'string' ? card.asset.features['prompt'] : ''
+  const phaseCount = card.asset.features?.phases?.length ?? 0
   return (
     <div
       className={card.used ? 'asset-card' : 'asset-card unused'}
       role="button"
       tabIndex={0}
+      data-asset-card={card.asset.name}
+      data-asset-kind={card.asset.kind}
       onClick={onOpen}
       onKeyDown={(e) => {
         if (e.key === 'Enter') onOpen()
       }}
-      title={first?.path ?? '还没有图片'}
+      title={cover?.path ?? '还没有图片'}
     >
       <div className="asset-thumb">
-        {first ? (
-          <img src={mediaUrl(first.path)} alt={card.asset.name} loading="lazy" />
+        {cover ? (
+          <img src={mediaUrl(cover.path)} alt={card.asset.name} loading="lazy" />
         ) : (
           <span className="asset-ph" aria-hidden="true">
             {card.asset.name.slice(0, 1)}
@@ -657,11 +869,14 @@ function AssetTile({ card, onOpen }: { card: AssetCard; onOpen: () => void }): R
         </div>
         <div className="asset-meta">
           <span className={card.used ? '' : 'is-unused'}>{refText(card.segments.length)}</span>
-          <span>{card.imageCount ? `${card.imageCount} 图` : prompt ? '待生成' : '缺图'}</span>
+          <span>
+            {card.imageCount ? `${card.imageCount} 图` : prompt ? '待生成' : '缺图'}
+            {phaseCount > 0 ? ` · ${phaseCount} 阶段` : ''}
+          </span>
         </div>
         {card.asset.kind !== 'character' && prompt ? (
           <div className="asset-prompt" title={prompt}>
-            {prompt}
+            {promptSummary(prompt)}
           </div>
         ) : null}
       </div>
@@ -676,7 +891,8 @@ function AssetLightbox({
   onClose,
   onBind,
   onUnbind,
-  onSavePrompt
+  onSavePrompt,
+  phaseSection
 }: {
   card: AssetCard
   usage: AssetUsage | null
@@ -685,6 +901,7 @@ function AssetLightbox({
   onBind: (segmentNo: number) => void
   onUnbind: (segmentNo: number) => void
   onSavePrompt: (prompt: string) => void
+  phaseSection?: ReactNode
 }): React.JSX.Element {
   const [index, setIndex] = useState(0)
   const [target, setTarget] = useState('1')
@@ -705,7 +922,7 @@ function AssetLightbox({
   return (
     <div className="lightbox-overlay" role="presentation" onClick={onClose}>
       <div
-        className="lightbox"
+        className={phaseSection ? 'lightbox with-phases' : 'lightbox'}
         role="dialog"
         aria-modal="true"
         aria-label={`资产 ${card.asset.name}`}
@@ -733,6 +950,8 @@ function AssetLightbox({
             {current ? <span className="muted">{formatBytes(current.bytes)}</span> : null}
             {current ? <span className="muted ellipsis" title={current.path}>{baseName(current.path)}</span> : null}
           </div>
+
+          {phaseSection}
 
           {images.length > 1 ? (
             <div className="lightbox-strip">

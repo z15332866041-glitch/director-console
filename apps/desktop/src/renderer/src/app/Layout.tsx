@@ -29,7 +29,6 @@ const NAV_GROUPS: { key: string; label: string; items: { key: RouteKey; label: s
     key: 'produce',
     label: '生产',
     items: [
-      { key: 'characters', label: '角色库' },
       { key: 'assets', label: '资产' },
       { key: 'voice', label: '音色' },
       { key: 'generate', label: '生成' },
@@ -72,7 +71,7 @@ export function Layout({
   onNavigate: (key: RouteKey) => void
 }): React.JSX.Element {
   const needsProject = !['home', 'project', 'settings'].includes(route)
-  const wide = ['generate', 'characters', 'assets', 'approval', 'report', 'voice', 'usage', 'home'].includes(route)
+  const wide = ['generate', 'assets', 'approval', 'report', 'voice', 'usage', 'home'].includes(route)
   const [theme, setTheme] = useState<Theme>(() =>
     document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light'
   )
