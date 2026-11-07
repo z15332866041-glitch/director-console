@@ -63,6 +63,27 @@ export function registerAssetChannels(
     (input) => svc.bind(input)
   )
   register(IPC.asset.gap, project, ({ projectPath }) => svc.gap({ projectPath }))
+  // 段级手动参考图覆盖（dc:segment:*）：保存后完全覆盖自动解析；空数组 = 恢复自动
+  const refOverrideItem = z.object({
+    assetId: z.string().min(1),
+    name: z.string(),
+    path: z.string().min(1),
+    phaseId: z.string().min(1).optional()
+  })
+  register(
+    IPC.segment.setRefOverride,
+    project.extend({
+      segmentNo: z.number().int().positive(),
+      episodeId: z.string().min(1).optional(),
+      refs: z.array(refOverrideItem).max(64)
+    }),
+    (input) => svc.setRefOverride(input)
+  )
+  register(
+    IPC.segment.clearRefOverride,
+    project.extend({ segmentNo: z.number().int().positive(), episodeId: z.string().min(1).optional() }),
+    (input) => svc.clearRefOverride(input)
+  )
   register(
     IPC.asset.manifest,
     project.extend({

@@ -21,6 +21,8 @@ export type ErrorCode =
   | 'GRANT_DENIED'
   | 'PROVIDER_CAPABILITY'
   | 'MISSING_SCENE'
+  | 'MISSING_REF_FILE'
+  | 'OVERRIDE_INVALID'
   | 'ENGINE_UNAVAILABLE'
   | 'NOT_IMPLEMENTED'
   | 'PATH_NOT_WRITABLE'
@@ -57,6 +59,8 @@ export const ERROR_HINTS: Record<ErrorCode, string[]> = {
   GRANT_DENIED: ['先创建单次或批次授权', '检查预算上限与有效期'],
   PROVIDER_CAPABILITY: ['换用支持该能力的供应商', '减少请求参数'],
   MISSING_SCENE: ['到资产页生成或绑定该场景的场景图', '分镜页确认每段场景'],
+  MISSING_REF_FILE: ['重新选图（原图文件已被删除）', '到资产页重新生成该图'],
+  OVERRIDE_INVALID: ['到提示词页重新选手动参考图', '确认所选资产仍有图片'],
   ENGINE_UNAVAILABLE: ['检查 Python sidecar 是否安装完整', '查看日志'],
   NOT_IMPLEMENTED: ['该能力尚未实现，查看里程碑'],
   PATH_NOT_WRITABLE: ['换一个有写权限的目录', '检查目录是否被占用'],

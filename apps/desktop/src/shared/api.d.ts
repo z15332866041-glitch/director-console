@@ -150,6 +150,16 @@ export interface AssetImageView {
   features?: Record<string, unknown>
 }
 
+/** 段级手动参考图覆盖项（segment.ref_override 的一项） */
+export interface SegmentRefOverrideView {
+  assetId: string
+  name: string
+  /** 项目相对路径，与 asset.images[].path 一致 */
+  path: string
+  /** 选的是该资产的某张阶段图 */
+  phaseId?: string
+}
+
 export interface WorkflowCapabilityView {
   maxImages: number
   maxAudioClips: number
@@ -671,13 +681,29 @@ export interface DcApi {
           manual: boolean
         }[]
         warnings: string[]
-        blocking?: { code: 'MISSING_SCENE'; message: string }
+        blocking?: { code: 'MISSING_SCENE' | 'OVERRIDE_INVALID' | 'MISSING_REF_FILE'; message: string }
         capability: WorkflowCapabilityView & { profileId: string | null; profileName: string | null }
+        /** 非空 = 手动覆盖模式（按此顺序生效）；空 = 自动 */
+        refOverride: SegmentRefOverrideView[]
       }>
     >
     consistency(input: { projectPath: string }): Promise<
       DcResultOrError<{ issues: { level: string; code: string; message: string }[] }>
     >
+  }
+  segment: {
+    /** 段级手动参考图覆盖：保存后完全覆盖自动解析；空数组 = 恢复自动 */
+    setRefOverride(input: {
+      projectPath: string
+      segmentNo: number
+      episodeId?: string
+      refs: SegmentRefOverrideView[]
+    }): Promise<DcResultOrError<{ segmentNo: number; refs: SegmentRefOverrideView[] }>>
+    clearRefOverride(input: {
+      projectPath: string
+      segmentNo: number
+      episodeId?: string
+    }): Promise<DcResultOrError<{ segmentNo: number; refs: SegmentRefOverrideView[] }>>
   }
   prompt: {
     styles(): Promise<DcResultOrError<{ id: string; displayName: string; version: string; model?: string }[]>>

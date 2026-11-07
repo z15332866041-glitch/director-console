@@ -97,7 +97,7 @@ export function createBatchService(deps: {
           .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
           .get(seg.id) as { text: string } | undefined
         if (!rev?.text) throw appError('validate', 'VALIDATION', `第 ${seg.no} 段没有提示词，先渲染`)
-        assertSegmentScene(db, projectPath, seg.no, episode.id)
+        assertSegmentScene(db, projectPath, seg.no, episode.id, profileId)
         prompts.set(seg.no, rev.text)
       }
 

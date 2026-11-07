@@ -413,7 +413,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
               const total = segmentSeconds(seg)
               const genLabel = generationLabel(Number(seg.timing?.contentSec), project.fps)
               const blocks = trackLayout(seg.shots, total)
-              const ref = firstExistingRef(refsByNo[seg.no])
+              const ref = firstExistingRef(refsByNo[seg.no]?.refs)
               return (
                 <article key={seg.no} className={seg.status === 'locked' ? 'vis-tl-seg locked' : 'vis-tl-seg'}>
                   <div className="vis-tl-head">

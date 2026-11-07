@@ -107,8 +107,8 @@ export function createGenerationService(deps: {
       const ref = resolveSegmentRef(db, segmentNo, episodeId)
       if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
       const seg = { id: ref.id, episode_id: ref.episodeId }
-      // 场景门禁：每段必须有可用场景图，缺图直接拒绝，避免无场景盲生成
-      assertSegmentScene(db, projectPath, segmentNo, episodeId)
+      // 场景门禁：每段必须有可用场景图（手动覆盖时按覆盖列表校验），缺图直接拒绝，避免无场景盲生成
+      assertSegmentScene(db, projectPath, segmentNo, episodeId, profileId)
       const resolvedRefs = references ?? deps.referencesFor?.(projectPath, segmentNo, profileId, episodeId) ?? []
       const resolvedAudioRefs = audioRefs ?? deps.audioRefsFor?.(projectPath, segmentNo, profileId, episodeId) ?? []
       const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(seg.id) as {
@@ -219,8 +219,13 @@ export function createGenerationService(deps: {
         'SELECT s.no, s.episode_id FROM generation g JOIN segment s ON s.id = g.segment_id WHERE g.id = ?'
       ).get(id) as { no: number; episode_id: string | null } | undefined
       if (!segNo) throw appError('validate', 'NOT_FOUND', '找不到任务对应分段')
-      assertSegmentScene(db, projectPath, segNo.no, segNo.episode_id ?? undefined)
+      const profileId = (row['workflow_profile_id'] as string | null) ?? undefined
+      assertSegmentScene(db, projectPath, segNo.no, segNo.episode_id ?? undefined, profileId)
       const segId = String(row['segment_id'])
+      // 重跑按当前配置重新解析参考图：段级手动覆盖（ref_override）改过之后能立即生效
+      const oldRequest = row['request'] ? (JSON.parse(String(row['request'])) as Record<string, unknown>) : {}
+      const freshRefs = deps.referencesFor?.(projectPath, segNo.no, profileId, segNo.episode_id ?? undefined)
+      const request = freshRefs !== undefined ? { ...oldRequest, references: freshRefs } : oldRequest
       const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(segId) as {
         v: number | null
       }
@@ -235,7 +240,7 @@ export function createGenerationService(deps: {
         version,
         String(row['provider']),
         (row['workflow_profile_id'] as string | null) ?? null,
-        (row['request'] as string | null) ?? null,
+        JSON.stringify(request),
         'queued'
       )
       return query(db, 'WHERE g.id = ?', [newId])[0]!

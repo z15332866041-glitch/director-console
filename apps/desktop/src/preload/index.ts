@@ -316,6 +316,20 @@ const api = {
     consistency: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.consistency, input)
   },
+  segment: {
+    /** 段级手动参考图覆盖：保存后完全覆盖自动解析；空数组 = 恢复自动 */
+    setRefOverride: (input: {
+      projectPath: string
+      segmentNo: number
+      episodeId?: string
+      refs: { assetId: string; name: string; path: string; phaseId?: string }[]
+    }): Promise<DcResult<unknown>> => invoke(IPC.segment.setRefOverride, input),
+    clearRefOverride: (input: {
+      projectPath: string
+      segmentNo: number
+      episodeId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.segment.clearRefOverride, input)
+  },
   prompt: {
     styles: (): Promise<DcResult<unknown>> => invoke(IPC.prompt.styles),
     render: (input: { projectPath: string; episodeId?: string; styleId: string; no?: number }): Promise<DcResult<unknown>> =>

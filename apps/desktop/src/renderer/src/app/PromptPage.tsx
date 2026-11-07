@@ -8,7 +8,11 @@ import { toast } from '../ui/feedback'
 import { Pager } from '../ui/wallUi'
 import { pageSlice } from '../ui/wall'
 import { RefGrid, trackStyle } from '../ui/visual'
-import { useSegmentRefs } from '../ui/segmentRefs'
+import { invalidateSegmentRef, useSegmentRefs } from '../ui/segmentRefs'
+import { hasSceneRef, modeText } from './refOverride'
+import type { RefOverrideItem } from './refOverride'
+import { RefOverrideDialog } from './RefOverrideDialog'
+import type { AssetLike } from './assetsWall'
 import { lineDiff, previousRev, diffStats } from './promptDiff'
 import type { DiffRow } from './promptDiff'
 import { knownRevs, recallRev, rememberRev } from './promptRevs'
@@ -94,6 +98,10 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const [instr, setInstr] = useState<Record<number, string>>({})
   const [issues, setIssues] = useState<{ level: string; code: string; message: string }[] | null>(null)
   const [rerunTarget, setRerunTarget] = useState<RerunTarget | null>(null)
+  const [assetLib, setAssetLib] = useState<AssetLike[]>([])
+  const [refRevision, setRefRevision] = useState(0)
+  const [refDialogNo, setRefDialogNo] = useState<number | null>(null)
+  const [refSaving, setRefSaving] = useState(false)
   const inFlight = useRef<Set<number>>(new Set())
 
   const projectPath = project?.path ?? ''
@@ -107,11 +115,12 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   }, [segments, query])
   const visible = useMemo(() => pageSlice(filtered, page, size), [filtered, page, size])
   const savedProfileId = localStorage.getItem('dc.workflowProfileId') ?? undefined
-  const refsByNo = useSegmentRefs(
+  const refState = useSegmentRefs(
     projectPath,
     visible.map((s) => s.no),
     savedProfileId,
-    episodeId
+    episodeId,
+    refRevision
   )
   const [voices, setVoices] = useState<Record<number, VoiceClip[]>>({})
   // 参考图格数跟随当前工作流档案能力（GeneratePage 会把选中的档案 id 记在 localStorage）
@@ -192,6 +201,57 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       alive = false
     }
   }, [projectPath])
+
+  // 手动参考图弹窗用的资产库（人物/场景/道具，含阶段图）
+  useEffect(() => {
+    if (!projectPath) return
+    let alive = true
+    void window.dc.asset.list({ projectPath }).then((r) => {
+      if (alive && r.ok) setAssetLib(r.data as unknown as AssetLike[])
+    })
+    return () => {
+      alive = false
+    }
+  }, [projectPath])
+
+  const openRefDialog = (no: number): void => {
+    setRefDialogNo(no)
+    if (projectPath) {
+      void window.dc.asset.list({ projectPath }).then((r) => {
+        if (r.ok) setAssetLib(r.data as unknown as AssetLike[])
+      })
+    }
+  }
+
+  /** 保存手动列表：完全覆盖该段自动解析，随后只刷新这一段。 */
+  const saveRefOverride = async (no: number, refs: RefOverrideItem[]): Promise<void> => {
+    setRefSaving(true)
+    const r = await window.dc.segment.setRefOverride({ projectPath, ...epScope, segmentNo: no, refs })
+    setRefSaving(false)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    invalidateSegmentRef(projectPath, episodeId, savedProfileId, no)
+    setRefRevision((value) => value + 1)
+    setRefDialogNo(null)
+    toast.ok(`第 ${no} 段已用手动参考图 ${r.data.refs.length} 张`)
+    if (!hasSceneRef(r.data.refs as unknown as RefOverrideItem[], assetLib)) {
+      toast.warn('手动参考图里没有场景图，生成会被拒绝')
+    }
+  }
+
+  /** 恢复自动：清空覆盖，回到 场景 → 角色 → 道具。 */
+  const clearRefOverride = async (no: number): Promise<void> => {
+    const r = await window.dc.segment.clearRefOverride({ projectPath, ...epScope, segmentNo: no })
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    invalidateSegmentRef(projectPath, episodeId, savedProfileId, no)
+    setRefRevision((value) => value + 1)
+    toast.ok(`第 ${no} 段已恢复自动参考图`)
+  }
 
   // 音色只读展示：跟生成链路一样调用 voice.allocateSegment，本页不改分配
   useEffect(() => {
@@ -326,6 +386,11 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   }
 
   const projectLevel: PromptLevel = segments[0]?.projectLevel ?? 'simple'
+  // 弹窗初值：手动列表（缓存里的稳定引用），避免每次渲染都重置选择
+  const dialogValue = useMemo<RefOverrideItem[]>(
+    () => (refDialogNo !== null ? (refState[refDialogNo]?.override ?? []) : []),
+    [refDialogNo, refState]
+  )
 
   /** 项目默认档位：保存后整片重渲染，规则立即生效。 */
   const changeProjectLevel = async (level: PromptLevel): Promise<void> => {
@@ -582,7 +647,9 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
               const vers = versionsOf(s)
               const curText = textOf(s, rev) ?? ''
               const isCurrent = rev === s.rev
-              const refs = refsByNo[s.no] ?? []
+              const refStateOf = refState[s.no]
+              const refs = refStateOf?.refs ?? []
+              const override = refStateOf?.override ?? []
               const shownRefs = refs.filter((r) => r.exists)
               const voiceClips = voices[s.no] ?? []
               const cmp = diffOn[s.no] ? diffOf(s) : null
@@ -752,6 +819,17 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                       <div className="section-title">
                         参考图 {shownRefs.length}/{Math.max(maxRefs, shownRefs.length)}
                       </div>
+                      <div className="ref-mode" data-ref-mode={override.length > 0 ? 'manual' : 'auto'}>
+                        <span className={override.length > 0 ? 'tag tag-ok' : 'tag'}>{modeText(override)}</span>
+                        <Button type="button" variant="ghost" data-ref-open onClick={() => openRefDialog(s.no)}>
+                          手动参考图
+                        </Button>
+                        {override.length > 0 ? (
+                          <Button type="button" variant="ghost" data-ref-reset onClick={() => void clearRefOverride(s.no)}>
+                            恢复自动
+                          </Button>
+                        ) : null}
+                      </div>
                       <RefGrid refs={refs} limit={Math.max(maxRefs, shownRefs.length)} />
                       <p className="vis-voice">
                         {voiceClips.length ? (
@@ -833,6 +911,19 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
         {...(episodeId ? { episodeId } : {})}
         onClose={() => setRerunTarget(null)}
         onConfirmed={onRerunConfirmed}
+      />
+
+      <RefOverrideDialog
+        open={refDialogNo !== null}
+        segmentNo={refDialogNo ?? 0}
+        assets={assetLib}
+        value={dialogValue}
+        maxImages={maxRefs}
+        busy={refSaving}
+        onCancel={() => setRefDialogNo(null)}
+        onSave={(refs) => {
+          if (refDialogNo !== null) void saveRefOverride(refDialogNo, refs)
+        }}
       />
     </section>
   )

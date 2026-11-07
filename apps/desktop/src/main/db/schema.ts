@@ -454,6 +454,16 @@ SET episode_id = (SELECT s.episode_id FROM segment s WHERE s.id = approval.segme
 WHERE episode_id IS NULL;
 `
 
+/**
+ * 段级手动参考图覆盖（v12）：
+ * - ref_override 非空 = 该段用手动列表，按数组顺序完全覆盖自动解析（场景 → 角色 → 道具）；
+ * - NULL = 自动，保持旧行为；
+ * - 结构 [{ assetId, name, path, phaseId? }]，phaseId 表示选的是该资产的某张阶段图。
+ */
+const REF_OVERRIDE_SQL = `
+ALTER TABLE segment ADD COLUMN ref_override TEXT;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
@@ -465,5 +475,6 @@ export const MIGRATIONS: Migration[] = [
   { version: 8, name: 'prompt_level_genre_rerun_feedback', sql: PROMPT_LEVEL_GENRE_SQL + RERUN_FEEDBACK_SQL },
   { version: 9, name: 'voice_design', sql: VOICE_DESIGN_SQL },
   { version: 10, name: 'episode', sql: EPISODE_SQL },
-  { version: 11, name: 'segment_unique_per_episode', sql: SEGMENT_UNIQUE_SQL, rebuild: true }
+  { version: 11, name: 'segment_unique_per_episode', sql: SEGMENT_UNIQUE_SQL, rebuild: true },
+  { version: 12, name: 'segment_ref_override', sql: REF_OVERRIDE_SQL }
 ]

@@ -10,11 +10,12 @@ import {
   isPendingScene,
   nightSceneName,
   normalizeModelCapability,
+  parseRefOverride,
   sceneBaseName,
   sceneIsNightOnly,
   sceneTimeOfDay
 } from '@dc/contracts'
-import type { ModelCapabilityLimits, Phase, ScriptScene } from '@dc/contracts'
+import type { ModelCapabilityLimits, Phase, ScriptScene, SegmentRefOverrideItem } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 import { resolveSegmentRef } from './episodeService'
 import { parseAssetFeatures } from './extractionAssetSync'
@@ -26,6 +27,8 @@ export interface AssetImage {
   path: string
   sha256: string
   bytes: number
+  /** 角色/场景阶段图归属；普通资产图没有 */
+  phaseId?: string
 }
 
 export interface AssetInfo {
@@ -38,9 +41,9 @@ export interface AssetInfo {
   features: Record<string, unknown>
 }
 
-/** manifest 的阻断项：生成入口必须拒绝并提示用户补场景图。 */
+/** manifest 的阻断项：生成入口必须拒绝并提示用户补场景图 / 重新选图。 */
 export interface ManifestBlocking {
-  code: 'MISSING_SCENE'
+  code: 'MISSING_SCENE' | 'OVERRIDE_INVALID' | 'MISSING_REF_FILE'
   message: string
 }
 
@@ -74,6 +77,18 @@ export interface AssetService {
     assetIds: string[]
   }): { segmentNo: number; cast: string[] }
   gap(input: { projectPath: string }): { segmentNo: number; reason: string }[]
+  /** 保存段级手动参考图覆盖（空数组 = 恢复自动）。 */
+  setRefOverride(input: {
+    projectPath: string
+    segmentNo: number
+    episodeId?: string
+    refs: SegmentRefOverrideItem[]
+  }): { segmentNo: number; refs: SegmentRefOverrideItem[] }
+  /** 恢复自动：清空该段覆盖。 */
+  clearRefOverride(input: { projectPath: string; segmentNo: number; episodeId?: string }): {
+    segmentNo: number
+    refs: SegmentRefOverrideItem[]
+  }
   manifest(input: {
     projectPath: string
     segmentNo: number
@@ -86,6 +101,8 @@ export interface AssetService {
     warnings: string[]
     blocking?: ManifestBlocking
     capability: ManifestCapability
+    /** 非空 = 该段处于手动覆盖模式（按此顺序生效）；空 = 自动 */
+    refOverride: SegmentRefOverrideItem[]
   }
   consistency(input: { projectPath: string }): { issues: { level: string; code: string; message: string }[] }
 }
@@ -343,13 +360,133 @@ export function resolveSegmentScene(
   }
 }
 
-/** 生成入口门禁：没有可用场景图直接抛 MISSING_SCENE，并带上可操作的错误文案。 */
+/** 读取某段的 ref_override；NULL/坏数据 = 自动（空数组）。 */
+function readSegmentOverride(db: DatabaseSync, segmentId: string): SegmentRefOverrideItem[] {
+  const row = db.prepare('SELECT ref_override FROM segment WHERE id = ?').get(segmentId) as
+    | { ref_override: string | null }
+    | undefined
+  return parseRefOverride(row?.ref_override)
+}
+
+interface OverrideManifest {
+  refs: ManifestRef[]
+  warnings: string[]
+  blocking?: ManifestBlocking
+}
+
+/**
+ * 手动覆盖解析：按 ref_override 顺序生成参考图，完全跳过自动（场景 → 角色 → 道具）。
+ * - 失效项（资产已删除 / 资产里已没有这张图）跳过并 warning；全部失效 → blocking；
+ * - 超出模型上限按顺序截断并 warning；
+ * - 图片文件不存在 → blocking，提示重新选图（生成入口据此拒绝）；
+ * - 手动列表里没有场景资产图 → blocking；自动能补场景时只提示用户手动补，不悄悄混入自动图。
+ */
+function resolveOverrideManifest(
+  db: DatabaseSync,
+  projectPath: string,
+  segmentNo: number,
+  episodeId: string | undefined,
+  items: SegmentRefOverrideItem[],
+  capability: ManifestCapability,
+  assets: AssetRow[]
+): OverrideManifest {
+  const byId = new Map(assets.map((asset) => [asset.id, asset]))
+  const refs: ManifestRef[] = []
+  const warnings: string[] = []
+  const missingFiles: string[] = []
+  let invalid = 0
+  let truncated = 0
+  for (const item of items) {
+    const asset = byId.get(item.assetId)
+    if (!asset) {
+      invalid++
+      warnings.push(`手动参考图失效：资产已删除（${item.name || item.assetId}）`)
+      continue
+    }
+    const image = asset.images.find((entry) => entry.path === item.path)
+    if (!image) {
+      invalid++
+      warnings.push(`手动参考图失效：资产「${asset.name}」里已没有这张图，请重新选图`)
+      continue
+    }
+    if (refs.length >= capability.maxImages) {
+      truncated++
+      continue
+    }
+    const exists = existsSync(join(projectPath, image.path))
+    refs.push({
+      order: refs.length + 1,
+      assetId: asset.id,
+      name: asset.name,
+      path: image.path,
+      exists,
+      source: '手动',
+      manual: true
+    })
+    if (!exists) missingFiles.push(asset.name)
+  }
+  if (truncated > 0) {
+    warnings.push(`手动参考图超过 ${capability.maxImages} 张上限，已截断 ${truncated} 张`)
+  }
+  if (refs.length === 0) {
+    return {
+      refs,
+      warnings,
+      blocking: {
+        code: 'OVERRIDE_INVALID',
+        message:
+          invalid > 0
+            ? `第 ${segmentNo} 段手动参考图全部失效：请重新选图`
+            : `第 ${segmentNo} 段手动参考图超过 ${capability.maxImages} 张上限：请减少选图`
+      }
+    }
+  }
+  if (missingFiles.length > 0) {
+    return {
+      refs,
+      warnings,
+      blocking: {
+        code: 'MISSING_REF_FILE',
+        message: `第 ${segmentNo} 段手动参考图文件缺失：${missingFiles.join('、')}，请重新选图`
+      }
+    }
+  }
+  const hasScene = refs.some((ref) => byId.get(ref.assetId)?.kind === 'scene')
+  if (!hasScene) {
+    // 覆盖语义：手动没选场景时不混入自动场景图，只提示用户手动补
+    const autoScene = resolveSegmentScene(db, projectPath, segmentNo, episodeId)?.scene ?? null
+    return {
+      refs,
+      warnings,
+      blocking: {
+        code: 'MISSING_SCENE',
+        message: autoScene
+          ? `第 ${segmentNo} 段手动参考图缺场景图：手动模式不混入自动图，请手动补选场景「${autoScene}」`
+          : `第 ${segmentNo} 段手动参考图缺场景图：请手动补选一张场景资产图`
+      }
+    }
+  }
+  return { refs, warnings }
+}
+
+/** 生成入口门禁：没有可用场景图（或手动列表不可用）直接抛错，并带上可操作的错误文案。 */
 export function assertSegmentScene(
   db: DatabaseSync,
   projectPath: string,
   segmentNo: number,
-  episodeId?: string
+  episodeId?: string,
+  profileId?: string
 ): SceneResolution {
+  const ref = resolveSegmentRef(db, segmentNo, episodeId)
+  if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+  const override = readSegmentOverride(db, ref.id)
+  if (override.length > 0) {
+    const capability = resolveProfileCapability(db, profileId)
+    const resolved = resolveOverrideManifest(db, projectPath, segmentNo, episodeId, override, capability, assetsOf(db))
+    if (resolved.blocking) throw appError('validate', resolved.blocking.code, resolved.blocking.message)
+    // 覆盖已保证有场景图；返回值只为兼容旧调用方，不再按自动场景门禁抛错
+    return resolveSegmentScene(db, projectPath, segmentNo, episodeId)
+  }
   const resolved = resolveSegmentScene(db, projectPath, segmentNo, episodeId)
   if (resolved.blocking) throw appError('validate', 'MISSING_SCENE', resolved.blocking.message)
   return resolved
@@ -444,7 +581,13 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     profileId?: string,
     episodeId?: string,
     phaseHints?: { assetName: string; phaseId: string }[]
-  ): { refs: ManifestRef[]; warnings: string[]; blocking?: ManifestBlocking; capability: ManifestCapability } {
+  ): {
+    refs: ManifestRef[]
+    warnings: string[]
+    blocking?: ManifestBlocking
+    capability: ManifestCapability
+    refOverride: SegmentRefOverrideItem[]
+  } {
     // 与场景解析同一套集内取段，避免跨集同号段拿错 cast
     const ref = resolveSegmentRef(db, segmentNo, episodeId)
     if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
@@ -456,6 +599,22 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     const assets = assetsOf(db)
     const byId = new Map(assets.map((a) => [a.id, a]))
     const capability = resolveProfileCapability(db, profileId)
+
+    // 手动覆盖：按 ref_override 顺序完全跳过自动解析（场景 → 角色 → 道具）
+    const refOverride = readSegmentOverride(db, ref.id)
+    if (refOverride.length > 0) {
+      const overridden = resolveOverrideManifest(db, projectPath, segmentNo, episodeId, refOverride, capability, assets)
+      const warnings = [...overridden.warnings]
+      if (overridden.blocking) warnings.push(overridden.blocking.message)
+      return {
+        refs: overridden.refs.map((item, index) => ({ ...item, order: index + 1 })),
+        warnings,
+        ...(overridden.blocking ? { blocking: overridden.blocking } : {}),
+        capability,
+        refOverride
+      }
+    }
+
     const sceneRes = resolveSegmentScene(db, projectPath, segmentNo, episodeId, phaseHints)
     const warnings: string[] = []
     if (sceneRes.blocking) warnings.push(sceneRes.blocking.message)
@@ -664,7 +823,8 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       refs: ordered,
       warnings,
       ...(sceneRes.blocking ? { blocking: sceneRes.blocking } : {}),
-      capability
+      capability,
+      refOverride: []
     }
   }
 
@@ -756,6 +916,56 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       db.prepare('UPDATE segment SET "cast" = ? WHERE id = ?').run(JSON.stringify(assetIds), ref.id)
       commitAll(projectPath, `[⑤资产] 绑定: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 ${assetIds.length} 个参考`)
       return { segmentNo, cast: assetIds }
+    },
+
+    setRefOverride({ projectPath, segmentNo, episodeId, refs }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const ref = resolveSegmentRef(db, segmentNo, episodeId)
+      if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      const byId = new Map(assetsOf(db).map((asset) => [asset.id, asset]))
+      const seen = new Set<string>()
+      const clean: SegmentRefOverrideItem[] = []
+      for (const item of refs) {
+        const asset = byId.get(item.assetId)
+        if (!asset) throw appError('validate', 'NOT_FOUND', `找不到资产：${item.name || item.assetId}`)
+        if (asset.kind === 'generated') throw appError('validate', 'VALIDATION', `生成图不能作为参考图：${asset.name}`)
+        const image = asset.images.find((entry) => entry.path === item.path)
+        if (!image) throw appError('validate', 'NOT_FOUND', `资产「${asset.name}」里没有这张图：${item.path}`)
+        if (seen.has(image.path)) continue
+        seen.add(image.path)
+        // phaseId 只保留资产阶段树里真实存在的阶段，避免坏引用进库
+        const phaseIds = new Set(readAssetPhases(asset.features).map((phase) => phase.id))
+        const phaseId = item.phaseId && phaseIds.has(item.phaseId) ? item.phaseId : image.phaseId && phaseIds.has(image.phaseId) ? image.phaseId : null
+        clean.push({
+          assetId: asset.id,
+          name: asset.name,
+          path: image.path,
+          ...(phaseId ? { phaseId } : {})
+        })
+      }
+      // 空列表 = 恢复自动，与 clearRefOverride 同语义
+      db.prepare('UPDATE segment SET ref_override = ? WHERE id = ?').run(
+        clean.length > 0 ? JSON.stringify(clean) : null,
+        ref.id
+      )
+      commitAll(
+        projectPath,
+        clean.length > 0
+          ? `[⑤资产] 手动参考图: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 ${clean.length} 张`
+          : `[⑤资产] 手动参考图: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 恢复自动`
+      )
+      return { segmentNo, refs: clean }
+    },
+
+    clearRefOverride({ projectPath, segmentNo, episodeId }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const ref = resolveSegmentRef(db, segmentNo, episodeId)
+      if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      db.prepare('UPDATE segment SET ref_override = NULL WHERE id = ?').run(ref.id)
+      commitAll(projectPath, `[⑤资产] 手动参考图: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 恢复自动`)
+      return { segmentNo, refs: [] }
     },
 
     manifest({ projectPath, segmentNo, episodeId, profileId, phaseHints }) {

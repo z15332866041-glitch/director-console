@@ -67,6 +67,10 @@ export const IPC = {
     consistency: 'dc:asset:consistency',
     exportGap: 'dc:asset:exportGap'
   },
+  segment: {
+    setRefOverride: 'dc:segment:setRefOverride',
+    clearRefOverride: 'dc:segment:clearRefOverride'
+  },
   workflow: {
     list: 'dc:workflow:list',
     import: 'dc:workflow:import',

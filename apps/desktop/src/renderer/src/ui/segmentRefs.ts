@@ -13,8 +13,22 @@ export interface RefItem {
   manual?: boolean
 }
 
-interface CacheEntry {
+/** segment.ref_override 的一项（手动覆盖列表）。 */
+export interface RefOverrideItem {
+  assetId: string
+  name: string
+  path: string
+  phaseId?: string
+}
+
+export interface SegmentRefState {
   refs: RefItem[]
+  /** 非空 = 该段处于手动覆盖模式（按此顺序生效）；空 = 自动 */
+  override: RefOverrideItem[]
+}
+
+interface CacheEntry {
+  state: SegmentRefState
   at: number
 }
 
@@ -22,47 +36,62 @@ interface CacheEntry {
 const TTL_MS = 15_000
 const cache = new Map<string, CacheEntry>()
 
-function fresh(key: string): RefItem[] | null {
+function cacheKey(projectPath: string, episodeId: string | undefined, profileId: string | undefined, no: number): string {
+  return `${projectPath}|${episodeId ?? ''}|${profileId ?? ''}|${no}`
+}
+
+function fresh(key: string): SegmentRefState | null {
   const hit = cache.get(key)
   if (!hit) return null
   if (Date.now() - hit.at > TTL_MS) {
     cache.delete(key)
     return null
   }
-  return hit.refs
+  return hit.state
+}
+
+/** 保存/清除手动覆盖后调用：只清该段缓存，配合 hook 的 revision 触发重取。 */
+export function invalidateSegmentRef(
+  projectPath: string,
+  episodeId: string | undefined,
+  profileId: string | undefined,
+  no: number
+): void {
+  cache.delete(cacheKey(projectPath, episodeId, profileId, no))
 }
 
 /**
  * 参考图按段懒取：时间线/提示词卡都按当前页请求，避免 156 段一次性 156 次 IPC。
  * 同段结果在内存里短缓存，翻回来不重复请求；资产/提示词变化后 15s 内自动刷新。
  * 多集之后段号只在集内唯一：缓存键与 manifest 都必须带 episodeId，否则会串集取错图。
+ * revision 变化（保存了手动参考图）时强制重取当前页。
  */
 export function useSegmentRefs(
   projectPath: string,
   nos: number[],
   profileId?: string,
-  episodeId?: string
-): Record<number, RefItem[]> {
-  const cacheKey = (no: number): string => `${projectPath}|${episodeId ?? ''}|${profileId ?? ''}|${no}`
-  const [map, setMap] = useState<Record<number, RefItem[]>>(() => {
-    const out: Record<number, RefItem[]> = {}
+  episodeId?: string,
+  revision = 0
+): Record<number, SegmentRefState> {
+  const [map, setMap] = useState<Record<number, SegmentRefState>>(() => {
+    const out: Record<number, SegmentRefState> = {}
     if (!projectPath) return out
     for (const no of nos) {
-      const hit = fresh(cacheKey(no))
+      const hit = fresh(cacheKey(projectPath, episodeId, profileId, no))
       if (hit) out[no] = hit
     }
     return out
   })
-  const key = `${episodeId ?? ''}|${profileId ?? ''}|${nos.join(',')}`
+  const key = `${episodeId ?? ''}|${profileId ?? ''}|${revision}|${nos.join(',')}`
 
   useEffect(() => {
     if (!projectPath || nos.length === 0) return
     let alive = true
-    const missing = nos.filter((no) => !fresh(cacheKey(no)))
+    const missing = nos.filter((no) => !fresh(cacheKey(projectPath, episodeId, profileId, no)))
     if (missing.length === 0) {
-      const out: Record<number, RefItem[]> = {}
+      const out: Record<number, SegmentRefState> = {}
       for (const no of nos) {
-        const hit = fresh(cacheKey(no))
+        const hit = fresh(cacheKey(projectPath, episodeId, profileId, no))
         if (hit) out[no] = hit
       }
       setMap(out)
@@ -76,15 +105,20 @@ export function useSegmentRefs(
           ...(profileId ? { profileId } : {}),
           ...(episodeId ? { episodeId } : {})
         })
-        const refs = r.ok ? (r.data.refs as unknown as RefItem[]) : []
-        cache.set(cacheKey(no), { refs, at: Date.now() })
-        return [no, refs] as const
+        const state: SegmentRefState = r.ok
+          ? {
+              refs: r.data.refs as unknown as RefItem[],
+              override: (r.data.refOverride ?? []) as unknown as RefOverrideItem[]
+            }
+          : { refs: [], override: [] }
+        cache.set(cacheKey(projectPath, episodeId, profileId, no), { state, at: Date.now() })
+        return [no, state] as const
       })
     ).then(() => {
       if (!alive) return
-      const out: Record<number, RefItem[]> = {}
+      const out: Record<number, SegmentRefState> = {}
       for (const no of nos) {
-        const hit = fresh(cacheKey(no))
+        const hit = fresh(cacheKey(projectPath, episodeId, profileId, no))
         if (hit) out[no] = hit
       }
       setMap(out)
@@ -92,7 +126,7 @@ export function useSegmentRefs(
     return () => {
       alive = false
     }
-    // key 覆盖 nos 内容与集；projectPath 变化也重取
+    // key 覆盖 nos 内容、集与 revision；projectPath 变化也重取
   }, [projectPath, key, profileId, episodeId])
 
   return map
