@@ -29,6 +29,8 @@ export interface RunningHubClient {
   createTask(input: { workflowId: string; nodeInfoList: NodeInfo[] }): Promise<Result<string>>
   queryTask(taskId: string): Promise<Result<RunningHubTask>>
   waitFor(taskId: string, opts?: { intervalMs?: number; timeoutMs?: number }): Promise<Result<RunningHubTask>>
+  /** 取消远程任务：RunningHub 取消成功后不扣费 */
+  cancel(taskId: string): Promise<Result<void>>
   getWorkflowJson?(workflowId: string): Promise<Result<string>>
 }
 
@@ -154,6 +156,15 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
       if (!r.ok) return r
       if (!r.data?.prompt) return err(appError('run', 'PROVIDER_ERROR', 'RunningHub 返回的工作流 JSON 为空'))
       return ok(r.data.prompt)
+    },
+
+    async cancel(taskId) {
+      const r = await call<null>('/task/openapi/cancel', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ apiKey: opts.apiKey, taskId })
+      })
+      return r.ok ? ok(undefined) : r
     },
 
     async waitFor(taskId, waitOpts) {

@@ -1,14 +1,9 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
-import { CHARACTER_SHEET_RATIO, CHARACTER_SHEET_SIZE, buildCharacterViewPrompt } from './characterViewPrompt'
+import { CHARACTER_SHEET_RATIO, CHARACTER_SHEET_SIZE, buildCharacterViewPrompt, buildSafeSheetPrompt } from './characterViewPrompt'
 import { readStorySetting } from './storySetting'
 import type { CharacterViewVariant } from './characterViewPrompt'
 import type { ImageGenProvider, ImageGenerateResult, ImageService } from './imageService'
-
-/** 角色没人选附加参考图时，默认取该角色人设图的前 N 张 */
-export const MAX_DEFAULT_CHARACTER_REFERENCES = 3
 
 export interface CharacterViewInput {
   projectPath: string
@@ -32,9 +27,7 @@ interface CharacterRow {
   is_narrator: number
 }
 
-interface StoredImage {
-  path: string
-}
+
 
 function parseJsonArray<T>(raw: string | null): T[] {
   if (!raw) return []
@@ -48,23 +41,13 @@ function parseJsonArray<T>(raw: string | null): T[] {
 
 /**
  * 角色库「生成角色设定图」：
- * 读 character 表补别名/定位/外形提示词，读 asset(character) 的已有图当默认参考，
- * 再用集中维护的提示词模板调 imageService（kind=character，name=角色名）。
+ * 读 character 表补别名/定位/外形提示词；默认是纯文生图重新抽卡，
+ * 只有用户手动附加参考图时才走图生图。
  */
 export function createCharacterViewService(deps: {
   getDb: (path: string) => DatabaseSync | null
   images: ImageService
 }): CharacterViewService {
-  function defaultReferences(db: DatabaseSync, projectPath: string, name: string): string[] {
-    const asset = db.prepare('SELECT images FROM asset WHERE kind = ? AND name = ?').get('character', name) as
-      | { images: string | null }
-      | undefined
-    const images = parseJsonArray<StoredImage>(asset?.images ?? null)
-    return images
-      .map((img) => join(projectPath, img.path))
-      .filter((file) => existsSync(file))
-      .slice(0, MAX_DEFAULT_CHARACTER_REFERENCES)
-  }
 
   return {
     async generate({ projectPath, name, variant, references, provider }) {
@@ -83,9 +66,8 @@ export function createCharacterViewService(deps: {
       // 项目级故事设定（年代/国家/地域）：每次生图都现读，用户改完立即生效
       const setting = readStorySetting(db)
       const explicit = (references ?? []).map((r) => r.trim()).filter(Boolean)
-      const defaults = defaultReferences(db, projectPath, character.name)
-      // 去重与 9 张上限由 imageService 统一处理；这里只负责把两组参考图交下去
-      const merged = [...explicit, ...defaults].filter((ref, i, all) => all.indexOf(ref) === i)
+      // 重新抽卡：默认不带任何参考图；只有用户手动勾选/导入的才作为图生图参考
+      const merged = explicit.filter((ref, i, all) => all.indexOf(ref) === i)
       const prompt = buildCharacterViewPrompt({
         name: character.name,
         variant,
@@ -96,16 +78,26 @@ export function createCharacterViewService(deps: {
         hasReferences: merged.length > 0
       })
 
-      return deps.images.generate({
+      const request = {
         projectPath,
-        prompt,
-        kind: 'character',
+        kind: 'character' as const,
         name: character.name,
         references: merged,
         size: CHARACTER_SHEET_SIZE,
         ratio: CHARACTER_SHEET_RATIO,
         provider
-      })
+      }
+      try {
+        return await deps.images.generate({ ...request, prompt })
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e)
+        // 平台内容审核偶发误判：用最小提示词再试一次
+        if (!/400|content_policy|无法生成该内容/.test(text)) throw e
+        return deps.images.generate({
+          ...request,
+          prompt: buildSafeSheetPrompt(character.name, character.appearance ?? '')
+        })
+      }
     }
   }
 }

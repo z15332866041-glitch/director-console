@@ -43,9 +43,13 @@ export function registerVoiceChannels(svc: VoiceService, assign?: AudioAssignSer
   )
   register(IPC.voice.remove, project.extend({ id: z.string().min(1) }), (input) => svc.remove(input))
   const target = z.enum(['h3', 'seedance-2.0', 'seedance-2.5']).optional()
-  register(IPC.voice.allocate, project.extend({ segmentNo: z.number().int().positive(), target }), (input) =>
-    assign!.allocateSegment(input)
+  register(
+    IPC.voice.allocate,
+    project.extend({ segmentNo: z.number().int().positive(), target, profileId: z.string().optional() }),
+    (input) => assign!.allocateSegment(input)
   )
-  register(IPC.voice.allocateAll, project.extend({ target }), (input) => assign!.allocateAll(input))
+  register(IPC.voice.allocateAll, project.extend({ target, profileId: z.string().optional() }), (input) =>
+    assign!.allocateAll(input)
+  )
   register(IPC.voice.exportAudio, project.extend({ target }), (input) => exporter!.exportTracks(input))
 }

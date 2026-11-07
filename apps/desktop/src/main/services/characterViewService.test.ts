@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { createAssetService } from './assetService'
 import { createCharacterService } from './characterService'
-import { createCharacterViewService, MAX_DEFAULT_CHARACTER_REFERENCES } from './characterViewService'
+import { createCharacterViewService } from './characterViewService'
 import { createStorySettingService } from './storySetting'
 import type { ImageGenProvider, ImageGenerateInput, ImageGenerateResult, ImageService } from './imageService'
 
@@ -85,7 +85,7 @@ describe('characterViewService', () => {
     expect(call?.prompt).toContain('下半')
     expect(call?.prompt).toContain('三视图')
     expect(call?.prompt).toContain('白底')
-    expect(call?.prompt).toContain('不含任何文字')
+    expect(call?.prompt).toContain('不含文字')
     // 旧项目没有 setting 时用安全默认，并且提示词最前面就是故事设定
     expect(call?.prompt.startsWith('故事设定：当代 · 中国。')).toBe(true)
     expect(call?.prompt).toContain('中国人，东亚面孔')
@@ -95,10 +95,8 @@ describe('characterViewService', () => {
     expect(call?.prompt).toContain('主角')
     expect(call?.size).toBe('1024x1536')
     expect(call?.ratio).toBe('2:3')
-    // 默认只取该角色前 3 张已有图当参考
-    expect(call?.references).toHaveLength(MAX_DEFAULT_CHARACTER_REFERENCES)
-    expect(call?.references?.[0]).toContain('资产')
-    expect(call?.references?.[0]).toContain('小明')
+    // 重新抽卡默认不带参考图（纯文生图）
+    expect(call?.references).toHaveLength(0)
     expect(r.assetId).toBe('asset-1')
     projects.close({ path: project.path })
   })
@@ -115,12 +113,9 @@ describe('characterViewService', () => {
       provider
     })
     const call = calls[0]
-    expect(call?.prompt).toContain('面部大特写')
+    expect(call?.prompt).toContain('面部特写')
     expect(call?.prompt).toContain('中性表情')
-    expect(call?.references?.[0]).toBe(picked)
-    expect(call?.references).toHaveLength(MAX_DEFAULT_CHARACTER_REFERENCES + 1)
-    // 默认参考仍是该角色的人设图
-    expect(call?.references?.slice(1).every((ref) => ref.includes('小明'))).toBe(true)
+    expect(call?.references).toEqual([picked])
     projects.close({ path: project.path })
   })
 

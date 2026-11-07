@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -15,7 +15,7 @@ function setup(prompts = true) {
   const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
   for (const no of [1, 2]) {
     db.prepare(
-      'INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, content_sec, status, current_version) VALUES (?, ?, ?, 15, 362, 15.08, 14.08, \'pending\', 0)'
+      "INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, content_sec, scene, status, current_version) VALUES (?, ?, ?, 15, 362, 15.08, 14.08, '客厅', 'pending', 0)"
     ).run(`s${no}`, pid, no)
     if (prompts) {
       db.prepare(
@@ -23,6 +23,20 @@ function setup(prompts = true) {
       ).run(`r${no}`, `s${no}`)
     }
   }
+  mkdirSync(join(project.path, '资产', 'scene'), { recursive: true })
+  writeFileSync(join(project.path, '资产', 'scene', '客厅.png'), Buffer.from('scene'))
+  db.prepare(
+    'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    'asset-scene-客厅',
+    pid,
+    'scene',
+    '客厅',
+    '[]',
+    JSON.stringify([{ path: '资产/scene/客厅.png', sha256: '0'.repeat(64), bytes: 5 }]),
+    JSON.stringify({ prompt: '客厅' }),
+    'ready'
+  )
   const gen = createGenerationService({ getDb: (p) => projects.getDb(p) })
   const batch = createBatchService({ getDb: (p) => projects.getDb(p), generation: gen })
   return { root, projects, project, gen, batch }
@@ -66,6 +80,16 @@ describe('batchService', () => {
     projects.close({ path: project.path })
   })
 
+  it('refuses to create a batch when a segment has no usable scene image', () => {
+    const { projects, project, gen } = setup()
+    const db = projects.getDb(project.path)!
+    db.prepare("UPDATE asset SET images = '[]' WHERE kind = 'scene'").run()
+    const batch = createBatchService({ getDb: (p) => projects.getDb(p), generation: gen })
+    expect(() => batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 2 })).toThrowError(/缺场景图/)
+    expect(gen.list({ projectPath: project.path })).toHaveLength(0)
+    projects.close({ path: project.path })
+  })
+
   it('inherits auto-resolved reference images in generation tasks', () => {
     const { root, projects, project, gen } = setup()
     const assets = createAssetService({ getDb: (p) => projects.getDb(p) })
@@ -99,7 +123,11 @@ describe('batchService', () => {
     batch.create({ projectPath: project.path, segmentFrom: 1, segmentTo: 1 })
 
     const task = gen.list({ projectPath: project.path })[0]
-    expect(task?.request?.['references']).toEqual([zhao.images.at(-1)?.path, bag.images.at(-1)?.path])
+    expect(task?.request?.['references']).toEqual([
+      '资产/scene/客厅.png',
+      zhao.images.at(-1)?.path,
+      bag.images.at(-1)?.path
+    ])
     projects.close({ path: project.path })
   })
 })

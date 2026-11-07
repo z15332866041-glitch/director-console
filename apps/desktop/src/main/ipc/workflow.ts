@@ -48,4 +48,16 @@ export function registerWorkflowChannels(svc: WorkflowService, getClient?: () =>
     project.extend({ id: z.string().min(1), slots: z.array(slot) }),
     (input) => svc.updateMapping(input)
   )
+  register(
+    IPC.workflow.setCapability,
+    project.extend({
+      id: z.string().min(1),
+      capability: z.object({
+        maxImages: z.number().int().nonnegative().optional(),
+        maxAudioClips: z.number().int().nonnegative().optional(),
+        maxAudioSeconds: z.number().nonnegative().optional()
+      })
+    }),
+    (input) => svc.setCapability(input)
+  )
 }

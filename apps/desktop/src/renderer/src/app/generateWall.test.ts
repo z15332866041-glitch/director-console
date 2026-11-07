@@ -52,6 +52,16 @@ describe('buildSegmentCards', () => {
     expect(byNo.get(6)).toMatchObject({ state: 'idle' })
   })
 
+  it('取消后的任务显示「已中断」而不是失败', () => {
+    const cards = buildSegmentCards({
+      segments: segments.slice(0, 1),
+      tasks: [task(1, 1, 'cancelled')],
+      approvals: []
+    })
+    expect(cards[0]).toMatchObject({ state: 'cancelled' })
+    expect(cardHint(cards[0]!)).toContain('已中断')
+  })
+
   it('卡片带时长和终版文件', () => {
     const cards = buildSegmentCards({ segments: segments.slice(0, 1), tasks: [task(1, 3, 'done')], approvals: [] })
     expect(cards[0]?.durSec).toBeCloseTo(4.3)

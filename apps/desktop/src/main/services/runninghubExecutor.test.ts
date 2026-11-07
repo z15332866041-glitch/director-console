@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -6,6 +6,27 @@ import { createProjectService } from './projectService'
 import { createGenerationService } from './generationService'
 import { createWorkflowService } from './workflowService'
 import { createRunningHubExecutor } from './runninghubExecutor'
+import type { DatabaseSync } from 'node:sqlite'
+
+/** 每次生成都过场景门禁：测试项目补一个真实存在的场景图。 */
+function seedScene(projectPath: string, db: DatabaseSync): void {
+  db.prepare("UPDATE segment SET scene = '客厅'").run()
+  const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+  mkdirSync(join(projectPath, '资产', 'scene'), { recursive: true })
+  writeFileSync(join(projectPath, '资产', 'scene', '客厅.png'), Buffer.from('scene'))
+  db.prepare(
+    'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    'asset-scene-客厅',
+    pid,
+    'scene',
+    '客厅',
+    '[]',
+    JSON.stringify([{ path: '资产/scene/客厅.png', sha256: '0'.repeat(64), bytes: 5 }]),
+    JSON.stringify({ prompt: '客厅' }),
+    'ready'
+  )
+}
 
 const graph = JSON.stringify({
   3: { class_type: 'CLIPTextEncode', inputs: { text: 'a' } },
@@ -21,6 +42,7 @@ function setup() {
   db.prepare(
     "INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, content_sec, status, current_version) VALUES ('s1', ?, 1, 15, 362, 15.08, 14.08, 'pending', 0)"
   ).run(pid)
+  seedScene(project.path, db)
   const wf = createWorkflowService({ getDb: (p) => projects.getDb(p) })
   const profile = wf.importProfile({ projectPath: project.path, name: 'wf', workflowId: 'w1', graphJson: graph })
   const gen = createGenerationService({ getDb: (p) => projects.getDb(p) })
@@ -43,6 +65,7 @@ describe('runninghub executor audio', () => {
     db.prepare(
       "INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, content_sec, status, current_version) VALUES ('s1', ?, 1, 15, 362, 15.08, 14.08, 'pending', 0)"
     ).run(pid)
+    seedScene(project.path, db)
     const wf = createWorkflowService({ getDb: (p) => projects.getDb(p) })
     const profile = wf.importProfile({
       projectPath: project.path,
@@ -71,6 +94,7 @@ describe('runninghub executor audio', () => {
         return { ok: true as const, data: 't1' }
       },
       queryTask: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const } }),
+      cancel: async () => ({ ok: true as const, data: undefined }),
       waitFor: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const, fileUrl: 'http://x/a.mp4' } })
     }
     const exec = createRunningHubExecutor(project.path, {
@@ -114,6 +138,7 @@ describe('runninghub executor', () => {
       upload: async () => ({ ok: true as const, data: 'api/x.png' }),
       createTask: async () => ({ ok: true as const, data: 't1' }),
       queryTask: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const } }),
+      cancel: async () => ({ ok: true as const, data: undefined }),
       waitFor: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const, fileUrl: 'http://x/a.mp4' } })
     }
     const exec = createRunningHubExecutor(project.path, {
@@ -142,11 +167,44 @@ describe('runninghub executor', () => {
       upload: async () => ({ ok: true as const, data: 'x' }),
       createTask: async () => ({ ok: true as const, data: 't' }),
       queryTask: async () => ({ ok: true as const, data: { taskId: 't', status: 'succeeded' as const } }),
+      cancel: async () => ({ ok: true as const, data: undefined }),
       waitFor: async () => ({ ok: true as const, data: { taskId: 't', status: 'succeeded' as const, fileUrl: 'u' } })
     }
     const exec = createRunningHubExecutor(project.path, { getDb: (p) => projects.getDb(p), client })
     await gen.runQueue({ projectPath: project.path, executor: exec })
     expect(gen.list({ projectPath: project.path }).find((x) => x.id === t.id)?.state).toBe('failed')
+    projects.close({ path: project.path })
+  })
+
+  it('等待结束后发现已中断：不下载、不落库、不记账', async () => {
+    const { projects, project, gen, task } = setup()
+    let usage = 0
+    const client = {
+      upload: async () => ({ ok: true as const, data: 'api/x.png' }),
+      createTask: async () => ({ ok: true as const, data: 't1' }),
+      queryTask: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const } }),
+      cancel: async () => ({ ok: true as const, data: undefined }),
+      waitFor: async () => {
+        gen.cancel({ projectPath: project.path, id: task.id })
+        return { ok: true as const, data: { taskId: 't1', status: 'succeeded' as const, fileUrl: 'http://x/a.mp4' } }
+      }
+    }
+    const exec = createRunningHubExecutor(project.path, {
+      getDb: (p) => projects.getDb(p),
+      client,
+      download: async () => Buffer.from([1]),
+      onUsage: () => {
+        usage++
+      }
+    })
+    const r = await gen.runQueue({ projectPath: project.path, executor: exec })
+    expect(r.cancelled).toBe(1)
+    expect(r.failed).toBe(0)
+    expect(usage).toBe(0)
+    const row = gen.list({ projectPath: project.path }).find((x) => x.id === task.id)
+    expect(row?.state).toBe('cancelled')
+    expect(row?.file).toBeNull()
+    expect(existsSync(join(project.path, '生成', '段01', '段01-V1.mp4'))).toBe(false)
     projects.close({ path: project.path })
   })
 
@@ -157,6 +215,7 @@ describe('runninghub executor', () => {
       upload: async () => ({ ok: true as const, data: 'api/x.png' }),
       createTask: async () => ({ ok: true as const, data: 't1' }),
       queryTask: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const } }),
+      cancel: async () => ({ ok: true as const, data: undefined }),
       waitFor: async () => ({
         ok: true as const,
         data: { taskId: 't1', status: 'succeeded' as const, fileUrl: 'http://x/a.mp4', costCoins: 104 }
@@ -194,6 +253,7 @@ describe('runninghub executor duration', () => {
         return { ok: true as const, data: 't1' }
       },
       queryTask: async () => ({ ok: true as const, data: { taskId: 't1', status: 'succeeded' as const } }),
+      cancel: async () => ({ ok: true as const, data: undefined }),
       waitFor: async () => ({
         ok: true as const,
         data: { taskId: 't1', status: 'succeeded' as const, fileUrl: 'http://x/a.mp4' }
@@ -210,6 +270,7 @@ describe('runninghub executor duration', () => {
     db.prepare(
       "INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, content_sec, status, current_version) VALUES ('s1', ?, 1, 15, 362, 15.08, ?, 'pending', 0)"
     ).run(pid, contentSec)
+    seedScene(project.path, db)
     const wf = createWorkflowService({ getDb: (p) => projects.getDb(p) })
     const profile = wf.importProfile({ projectPath: project.path, name: 'wf', workflowId: 'w1', graphJson })
     const gen = createGenerationService({ getDb: (p) => projects.getDb(p) })

@@ -93,7 +93,7 @@ describe('planMissingAssetImages', () => {
     expect(tasks.map((task) => task.name)).toEqual(['客厅', '客厅·夜', '搪瓷缸'])
     expect(tasks.map((task) => task.variant)).toEqual(['day', 'night', 'prop'])
     expect(tasks[1]?.baseAssetId).toBe('asset-scene-客厅')
-    expect(tasks[2]?.prompt).toContain('白底或透明背景')
+    expect(tasks[2]?.prompt).toContain('纯白或透明背景')
     expect(skipped.map((item) => item.name)).toEqual(['卧室', '旧照片'])
     db.close()
   })
@@ -120,7 +120,7 @@ describe('assetImageGenerationService.generateMissing', () => {
     // 夜图必须以基准图（刚生成的那张）为参考
     expect(images.calls[1]?.references).toEqual(['资产/scene/客厅-1.png'])
     expect(images.calls[1]?.prompt).toContain(NIGHT_SCENE_PROMPT_CONSTRAINT)
-    expect(images.calls[2]?.prompt).toContain('白底或透明背景')
+    expect(images.calls[2]?.prompt).toContain('纯白或透明背景')
 
     const scenes = db.prepare('SELECT name, images, features FROM asset WHERE kind = ? ORDER BY name').all('scene') as {
       name: string

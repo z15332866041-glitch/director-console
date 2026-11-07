@@ -179,6 +179,13 @@ export function buildNightScenePrompt(basePrompt: string): string {
   return `${text}；${NIGHT_SCENE_PROMPT_CONSTRAINT}（夜间灯光，建筑与陈设位置不变）`
 }
 
+/** 分镜阶段无法从剧本/相邻镜头确认场景时的占位值：生成门禁会把它当缺失场景拒绝。 */
+export const PENDING_SCENE = '待确认场景'
+
+export function isPendingScene(name: string | null | undefined): boolean {
+  return (name ?? '').trim() === PENDING_SCENE
+}
+
 /**
  * 台词三分类：
  * - dialogue 对白：画面角色开口，口型匹配，用该角色自己的 10s 音色；
@@ -387,14 +394,89 @@ export type DerivedVariant = z.infer<typeof DerivedVariantSchema>
 
 export const WorkflowCapabilitySchema = z.object({
   maxImages: z.number().int().nonnegative(),
+  /** 参考音频上限：条数与合计秒数都按该模型的硬上限落库，允许用户在档案里改。 */
+  maxAudioClips: z.number().int().nonnegative().default(3),
+  maxAudioSeconds: z.number().nonnegative().default(15),
   supportedSizes: z.array(z.string()).default([]),
   promptStyle: z.string().optional(),
   audioSlots: z.array(NodeSlotSchema).default([]),
+  imageSlots: z.number().int().nonnegative().default(0),
+  textSlots: z.number().int().nonnegative().default(0),
   audioRefMax: z.number().int().nonnegative().default(0),
   lengthRule: z.string().optional(),
   notes: z.string().optional()
 })
 export type WorkflowCapability = z.infer<typeof WorkflowCapabilitySchema>
+
+/** 模型能力上限（可被 workflow_profile.capability 里的用户配置覆盖）。 */
+export interface ModelCapabilityLimits {
+  maxImages: number
+  maxAudioClips: number
+  maxAudioSeconds: number
+}
+
+export const DEFAULT_MODEL_CAPABILITY: ModelCapabilityLimits = {
+  maxImages: 9,
+  maxAudioClips: 3,
+  maxAudioSeconds: 15
+}
+
+/** 按工作流/模型名识别的内置能力表；未识别的模型回落到 9 / 3 / 15。 */
+export const MODEL_CAPABILITY_PRESETS: Record<string, ModelCapabilityLimits> = {
+  'minimax-h3': { maxImages: 9, maxAudioClips: 3, maxAudioSeconds: 15 },
+  'seedance-2.0': { maxImages: 9, maxAudioClips: 3, maxAudioSeconds: 15 },
+  'seedance-2.5': { maxImages: 30, maxAudioClips: 10, maxAudioSeconds: 30 },
+  'wan3.0': { maxImages: 10, maxAudioClips: 5, maxAudioSeconds: 15 }
+}
+
+export interface CapabilityHint {
+  name?: string | null
+  workflowId?: string | null
+  model?: string | null
+  /** 工作流 JSON 里也可能带模型名，作为最后的识别线索。 */
+  graphJson?: string | null
+}
+
+/**
+ * 按档案名 / workflowId / 模型名 / 工作流 JSON 识别模型。
+ * seedance-2.5 必须先于 seedance-2.0 匹配，否则 2.5 会被当成 2.0。
+ */
+export function detectModelCapabilityKey(hint: CapabilityHint): keyof typeof MODEL_CAPABILITY_PRESETS | null {
+  const text = [hint.name, hint.workflowId, hint.model, hint.graphJson]
+    .filter((value): value is string => Boolean(value && String(value).trim()))
+    .join(' ')
+    .toLowerCase()
+  if (!text) return null
+  if (/seedance[\s._-]*2[\s._-]*5/.test(text)) return 'seedance-2.5'
+  if (/seedance[\s._-]*2[\s._-]*0/.test(text)) return 'seedance-2.0'
+  if (/wan[\s._-]*3(?:[\s._-]*0)?(?:[^0-9]|$)/.test(text)) return 'wan3.0'
+  if (/minimax[\s._-]*h3/.test(text) || /(?:^|[^a-z0-9])h3(?:[^a-z0-9]|$)/.test(text)) return 'minimax-h3'
+  return null
+}
+
+export function detectModelCapability(hint: CapabilityHint): ModelCapabilityLimits {
+  const key = detectModelCapabilityKey(hint)
+  return key ? MODEL_CAPABILITY_PRESETS[key]! : DEFAULT_MODEL_CAPABILITY
+}
+
+function positiveOr(raw: unknown, fallback: number): number {
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : fallback
+}
+
+/**
+ * 合并「档案里已保存的配置」与「按模型名识别的默认值」：
+ * 已配置的数字优先（UI 可改），缺失字段用模型默认值补，最终未知模型走 9 / 3 / 15。
+ */
+export function normalizeModelCapability(raw: unknown, hint: CapabilityHint = {}): ModelCapabilityLimits {
+  const preset = detectModelCapability(hint)
+  const source = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  return {
+    maxImages: Math.floor(positiveOr(source['maxImages'], preset.maxImages)),
+    maxAudioClips: Math.floor(positiveOr(source['maxAudioClips'], preset.maxAudioClips)),
+    maxAudioSeconds: positiveOr(source['maxAudioSeconds'], preset.maxAudioSeconds)
+  }
+}
 
 export const AuditIssueSchema = z.object({
   level: z.enum(['error', 'warn']),

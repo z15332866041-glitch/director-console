@@ -172,9 +172,12 @@ describe('imageService', () => {
       name: '客厅-夜',
       provider
     })
-    const scenes = assets.list({ projectPath: project.path }).filter((a) => a.kind === 'scene')
+    // 抽取阶段现在会给没有 prompt 的场景补占位提示词，因此资产表里已有「客厅」；
+    // 这里只关心本次新生成的「客厅-夜」不会覆盖/复用到别的场景资产。
+    const scenes = assets
+      .list({ projectPath: project.path })
+      .filter((a) => a.kind === 'scene' && a.name === '客厅-夜')
     expect(scenes).toHaveLength(1)
-    expect(scenes[0]?.name).toBe('客厅-夜')
     expect(scenes[0]?.id).toBe(r.assetId)
     expect(scenes[0]?.images).toHaveLength(1)
     projects.close({ path: project.path })

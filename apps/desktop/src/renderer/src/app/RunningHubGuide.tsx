@@ -34,8 +34,18 @@ export function RunningHubGuide({ open, onClose }: { open: boolean; onClose: () 
           </Button>
         </li>
         <li>
-          <b>回到导演台填好并测试</b>
-          <span>设置里粘贴 Key；生成页导入 JSON、填 workflowId，点测试连通性</span>
+          <b>回到导演台导入工作流</b>
+          <span>设置里粘贴 Key；生成页 → 工作流档案与导入：填 workflowId + 选 JSON 文件，点「从文件导入」</span>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              location.hash = '#/generate'
+              onClose()
+            }}
+          >
+            去生成页导入
+          </Button>
         </li>
       </ol>
     </Modal>

@@ -3,6 +3,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
+import { assertSegmentScene } from './assetService'
 
 export interface GenerationTask {
   id: string
@@ -33,7 +34,7 @@ export type GenerationExecutor = (task: {
   audioRefs?: string[]
 }) => Promise<
   | { ok: true; file: string; cost?: GenerationCost; elapsedMs?: number }
-  | { ok: false; code: string; message: string; retryable?: boolean }
+  | { ok: false; code: string; message: string; retryable?: boolean; cancelled?: boolean }
 >
 
 export interface GenerationService {
@@ -58,10 +59,15 @@ export interface GenerationService {
     maxAttempts?: number
     baseDelayMs?: number
     onRetry?: (info: { taskId: string; attempt: number; code: string }) => void
-  }): Promise<{ processed: number; failed: number; retried: number }>
+  }): Promise<{ processed: number; failed: number; retried: number; cancelled: number }>
 }
 
-export function createGenerationService(deps: { getDb: (path: string) => DatabaseSync | null }): GenerationService {
+export function createGenerationService(deps: {
+  getDb: (path: string) => DatabaseSync | null
+  /** 单段生成时自动解析参考图/参考音频；批量生成会显式传入，避免重复解析。 */
+  referencesFor?: (projectPath: string, segmentNo: number, profileId?: string) => string[]
+  audioRefsFor?: (projectPath: string, segmentNo: number, profileId?: string) => string[]
+}): GenerationService {
   function rowToTask(row: Record<string, unknown>): GenerationTask {
     return {
       id: String(row['id']),
@@ -94,19 +100,23 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
       const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(segmentNo) as { id: string } | undefined
       if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      // 场景门禁：每段必须有可用场景图，缺图直接拒绝，避免无场景盲生成
+      assertSegmentScene(db, projectPath, segmentNo)
+      const resolvedRefs = references ?? deps.referencesFor?.(projectPath, segmentNo, profileId) ?? []
+      const resolvedAudioRefs = audioRefs ?? deps.audioRefsFor?.(projectPath, segmentNo, profileId) ?? []
       const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(seg.id) as {
         v: number | null
       }
       const version = (max.v ?? 0) + 1
-      const request: Record<string, unknown> = { prompt, references: references ?? [] }
-      const requestedAudio = audioRefs?.length ?? 0
+      const request: Record<string, unknown> = { prompt, references: resolvedRefs }
+      const requestedAudio = resolvedAudioRefs.length
       if (profileId) {
         const p = db.prepare('SELECT capability FROM workflow_profile WHERE id = ?').get(profileId) as
           | { capability: string | null }
           | undefined
         if (!p) throw appError('validate', 'NOT_FOUND', '找不到工作流档案')
-        const cap = p.capability ? (JSON.parse(p.capability) as { audioSlots?: number }) : {}
-        const slots = cap.audioSlots ?? 0
+        const cap = p.capability ? (JSON.parse(p.capability) as { audioSlots?: number | unknown[] }) : {}
+        const slots = Array.isArray(cap.audioSlots) ? cap.audioSlots.length : Number(cap.audioSlots ?? 0)
         if (requestedAudio > 0 && slots === 0) {
           throw appError('validate', 'VALIDATION', '工作流档案没有音频槽位，无法注入参考音频；请换带音频节点的工作流')
         }
@@ -121,7 +131,7 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
         request['audio'] = {
           requested: requestedAudio,
           effective,
-          clips: (audioRefs ?? []).slice(0, effective),
+          clips: resolvedAudioRefs.slice(0, effective),
           degradedReason: requestedAudio > 0 && slots === 0 ? 'no_audio_slot' : effective < requestedAudio ? 'not_enough_audio_slots' : null
         }
       } else if (requestedAudio > 0) {
@@ -144,7 +154,9 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const row = db.prepare('SELECT state FROM generation WHERE id = ?').get(id) as { state: string } | undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '找不到任务')
-      if (row.state === 'done') throw appError('validate', 'VALIDATION', '已完成的任务不能取消')
+      if (row.state !== 'queued' && row.state !== 'running') {
+        throw appError('validate', 'VALIDATION', '只有排队中/运行中的任务可以中断；已完成、已失败或已中断的任务请用重试')
+      }
       db.prepare("UPDATE generation SET state = 'cancelled' WHERE id = ?").run(id)
     },
 
@@ -187,6 +199,11 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const row = db.prepare('SELECT * FROM generation WHERE id = ?').get(id) as Record<string, unknown> | undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '找不到任务')
+      const segNo = db.prepare(
+        'SELECT s.no FROM generation g JOIN segment s ON s.id = g.segment_id WHERE g.id = ?'
+      ).get(id) as { no: number } | undefined
+      if (!segNo) throw appError('validate', 'NOT_FOUND', '找不到任务对应分段')
+      assertSegmentScene(db, projectPath, segNo.no)
       const segId = String(row['segment_id'])
       const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(segId) as {
         v: number | null
@@ -220,50 +237,72 @@ export function createGenerationService(deps: { getDb: (path: string) => Databas
       let processed = 0
       let failed = 0
       let retried = 0
+      let cancelled = 0
 
       const pick = (): GenerationTask[] => query(db, "WHERE g.state = 'queued'").slice(0, Math.max(1, concurrency))
-      const claim = db.prepare("UPDATE generation SET state = 'running' WHERE id = ?")
-      const done = db.prepare("UPDATE generation SET state = 'done', file = ?, cost = ?, elapsed_ms = ? WHERE id = ?")
-      const fail = db.prepare("UPDATE generation SET state = 'failed', error_code = ?, error_message = ? WHERE id = ?")
+      // 带条件的 claim：取消可能发生在 pick 与 claim 之间，只允许 queued → running
+      const claim = db.prepare("UPDATE generation SET state = 'running' WHERE id = ? AND state = 'queued'")
+      const done = db.prepare(
+        "UPDATE generation SET state = 'done', file = ?, cost = ?, elapsed_ms = ? WHERE id = ? AND state = 'running'"
+      )
+      const fail = db.prepare(
+        "UPDATE generation SET state = 'failed', error_code = ?, error_message = ? WHERE id = ? AND state = 'running'"
+      )
+      const cancelStmt = db.prepare("UPDATE generation SET state = 'cancelled' WHERE id = ?")
+      const stateStmt = db.prepare('SELECT state FROM generation WHERE id = ?')
+      const isCancelled = (id: string): boolean =>
+        (stateStmt.get(id) as { state?: string } | undefined)?.state === 'cancelled'
+      const argsOf = (task: GenerationTask): Parameters<GenerationExecutor>[0] => {
+        const req = task.request ?? {}
+        return {
+          id: task.id,
+          segmentNo: task.segmentNo,
+          version: task.version,
+          prompt: String(req['prompt'] ?? ''),
+          references: (req['references'] as string[] | undefined) ?? [],
+          audioRefs: (req['audio'] as { clips?: string[] } | undefined)?.clips ?? []
+        }
+      }
 
       while (true) {
         const batch = pick()
         if (batch.length === 0) break
         for (const task of batch) {
-          claim.run(task.id)
+          // 开始前：已被取消的任务直接跳过，不落库、不记账
+          if (isCancelled(task.id)) continue
+          const claimed = claim.run(task.id)
+          if (Number(claimed.changes ?? 0) === 0) continue
+          if (isCancelled(task.id)) continue
           processed++
-          const req = task.request ?? {}
-          let result = await executor({
-            id: task.id,
-            segmentNo: task.segmentNo,
-            version: task.version,
-            prompt: String(req['prompt'] ?? ''),
-            references: (req['references'] as string[] | undefined) ?? [],
-            audioRefs: ((req['audio'] as { clips?: string[] } | undefined)?.clips ?? [])
-          })
+
+          let result = await executor(argsOf(task))
           let attempt = 1
-          while (!result.ok && result.retryable && attempt < attempts) {
+          while (!result.ok && result.retryable && !result.cancelled && attempt < attempts) {
+            if (isCancelled(task.id)) break
             onRetry?.({ taskId: task.id, attempt, code: result.code })
             retried++
             if (delayBase > 0) await new Promise((r) => setTimeout(r, delayBase * 2 ** (attempt - 1)))
+            if (isCancelled(task.id)) break
             attempt++
-            result = await executor({
-              id: task.id,
-              segmentNo: task.segmentNo,
-              version: task.version,
-              prompt: String(req['prompt'] ?? ''),
-              references: (req['references'] as string[] | undefined) ?? []
-            })
+            result = await executor(argsOf(task))
+          }
+
+          // 等待期间被中断：远程任务无法退款，但本地不再落库/记账
+          if (isCancelled(task.id) || (!result.ok && result.cancelled === true)) {
+            cancelled++
+            if (!isCancelled(task.id)) cancelStmt.run(task.id)
+            continue
           }
           if (result.ok) {
-            done.run(result.file, result.cost ? JSON.stringify(result.cost) : null, result.elapsedMs ?? null, task.id)
+            const written = done.run(result.file, result.cost ? JSON.stringify(result.cost) : null, result.elapsedMs ?? null, task.id)
+            if (Number(written.changes ?? 0) === 0 && isCancelled(task.id)) cancelled++
           } else {
             failed++
             fail.run(result.code, result.message, task.id)
           }
         }
       }
-      return { processed, failed, retried }
+      return { processed, failed, retried, cancelled }
     }
   }
 }

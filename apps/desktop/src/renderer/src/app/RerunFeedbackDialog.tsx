@@ -61,6 +61,7 @@ export function RerunFeedbackDialog({
   const [other, setOther] = useState('')
   const [desired, setDesired] = useState('')
   const [shotNo, setShotNo] = useState<number | null>(null)
+  const [scope, setScope] = useState<'segment' | 'shot'>('shot')
   const [atSec, setAtSec] = useState('')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [busy, setBusy] = useState<'ai' | 'direct' | 'confirm' | null>(null)
@@ -78,6 +79,7 @@ export function RerunFeedbackDialog({
     setError('')
     setBusy(null)
     const first = target?.shots?.[0]
+    setScope('shot')
     setShotNo(first?.no ?? null)
     setAtSec(first ? first.startSec.toFixed(1) : '')
   }, [open, target?.segmentNo, target?.shots])
@@ -101,7 +103,7 @@ export function RerunFeedbackDialog({
     no: target?.segmentNo ?? 0,
     issue,
     ...(desired.trim() ? { desired: desired.trim() } : {}),
-    shotNo: shot?.no ?? null,
+    shotNo: scope === 'segment' ? null : (shot?.no ?? null),
     atSec: atSec.trim() === '' ? null : Number(atSec)
   })
 
@@ -205,10 +207,22 @@ export function RerunFeedbackDialog({
     >
       <div className="rerun-target">
         <strong>
-          段 {pad2(segNo)} · {shotLabel} · 第 {atSec || '—'} 秒
+          段 {pad2(segNo)} · {scope === 'segment' ? '整段' : `${shotLabel} · 第 ${atSec || '—'} 秒`}
         </strong>
         <span className="spacer" />
-        {shots.length > 1 ? (
+        <Select value={scope} aria-label="重跑范围" onChange={(e) => {
+          const next = e.target.value as 'segment' | 'shot'
+          setScope(next)
+          if (next === 'segment') {
+            setAtSec('')
+          } else if (shot) {
+            setAtSec(shot.startSec.toFixed(1))
+          }
+        }}>
+          <option value="segment">整段</option>
+          <option value="shot">指定镜头</option>
+        </Select>
+        {scope === 'shot' && shots.length > 1 ? (
           <Select
             value={String(shotNo ?? '')}
             aria-label="选择镜头"

@@ -158,6 +158,52 @@ describe('storyboardService', () => {
     projects.close({ path: project.path })
   })
 
+  it('sceneIndex 缺失时借用相邻镜头场景', async () => {
+    const { projects, project, board } = await setup()
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({
+          shots: [
+            { sceneIndex: 0, visual: '第一镜', durSec: 3 },
+            { sceneIndex: 1, visual: '第二镜', durSec: 3 }
+          ],
+          notes: []
+        })
+      })
+    }
+    await board.generate({ projectPath: project.path, llm, mode: 'all' })
+    const db = projects.getDb(project.path)!
+    const segs = db.prepare('SELECT scene FROM segment ORDER BY no').all() as { scene: string | null }[]
+    expect(segs.every((s) => s.scene === '客厅')).toBe(true)
+    projects.close({ path: project.path })
+  })
+
+  it('整段无法确认场景时落「待确认场景」并给出提示', async () => {
+    const { projects, project, board } = await setup()
+    const db = projects.getDb(project.path)!
+    const row = db.prepare('SELECT id, structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as {
+      id: string
+      structured: string
+    }
+    const doc = JSON.parse(row.structured) as { extraction?: { scenes?: unknown[] } }
+    if (doc.extraction) doc.extraction.scenes = []
+    db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(doc), row.id)
+    const llm = {
+      completeJson: async <T,>(_req: unknown, parse: (v: unknown) => T): Promise<{ ok: true; data: T }> => ({
+        ok: true,
+        data: parse({ shots: [{ sceneIndex: 99, visual: '镜头', durSec: 5 }], notes: [] })
+      })
+    }
+    const r = await board.generate({ projectPath: project.path, llm, mode: 'all' })
+    const segs = db.prepare('SELECT scene FROM segment ORDER BY no').all() as { scene: string | null }[]
+    expect(segs[0]?.scene).toBe('待确认场景')
+    expect(r.notes.some((n) => n.includes('待确认场景'))).toBe(true)
+    const view = board.get({ projectPath: project.path })
+    expect(view.segments[0]?.scene).toBe('待确认场景')
+    projects.close({ path: project.path })
+  })
+
   it('生成后用 LLM 一次性评估文戏/武戏并落库', async () => {
     const { projects, project, board } = await setup()
     let genreCalls = 0

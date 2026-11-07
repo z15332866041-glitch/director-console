@@ -32,12 +32,10 @@ export const CHARACTER_VIEW_LABELS: Record<CharacterViewVariant, string> = {
  */
 export const CHARACTER_VIEW_TEMPLATES: Record<CharacterViewVariant, string> = {
   sheet: [
-    '竖版 2:3 角色设定图，画面从中间 1/2 处水平分开：上、下各占一半，两半内容不重叠。',
-    '上半：同一角色的面部大特写，正脸朝向镜头，中性表情，五官清晰完整，能看到完整头部与肩部，纯白底。',
-    '下半：同一角色正面、侧面、背面三视图全身，三个视角从左到右等距排列、大小一致，站姿自然，纯白底。',
-    '上下两半必须是同一个人：年龄、发型、发色、脸型、服装完全一致，人物比例一致，不要画成两个人。',
-    '纯白背景，柔和均匀的光照，不要场景、不要背景道具、不要投影，不要分栏线与画框；',
-    '画面中不含任何文字、水印、标注或边框。'
+    '竖版 2:3 角色设定图，上下各占一半，两半内容不重叠。',
+    '上半：面部特写，正脸，中性表情，五官清晰，纯白底。',
+    '下半：三视图，从左到右依次是正面、侧面、背面，三个视角等距排列、全身、站姿自然，纯白底。',
+    '下半与上半的体型、服装、肤色一致。画面不含文字、水印、边框。'
   ].join('')
 }
 
@@ -61,7 +59,13 @@ export interface CharacterViewPromptInput {
 }
 
 /** NPC 没填外形时也要有区分度：至少要求与同剧其他 NPC 明显不同。 */
-const NPC_DIFFERENTIATION = '该角色是群众角色，年龄、脸型、体型、发型、服装要与其他 NPC 明显区分，不要共用同一张脸。'
+const NPC_DIFFERENTIATION = '该角色是群众角色，请给出独立的长相、年龄、脸型、体型、发型与服装，和其他 NPC 明显区分。'
+
+/** 审核误判时的最小可用提示词：去掉设定/族裔/参考约束，只保留构图与外形。 */
+export function buildSafeSheetPrompt(name: string, appearance?: string): string {
+  const look = (appearance ?? '').trim()
+  return `${name}角色设定图，上半面部特写，下半身体三视图，白底。${look}`
+}
 
 /** 拼接最终提示词：故事设定 + 模板 + 角色名/别名/定位 + 外形 + 参考图约束。 */
 export function buildCharacterViewPrompt(input: CharacterViewPromptInput): string {
@@ -85,7 +89,7 @@ export function buildCharacterViewPrompt(input: CharacterViewPromptInput): strin
     `角色：${who}${role ? `，定位为${role}` : ''}。`,
     appearanceLine,
     input.hasReferences
-      ? '参考图是同一角色的既有形象，请保持面部特征、发型、服装与体型与参考图一致，不要改换人物。'
+      ? '参考图是该角色已有的形象，请保持面部特征、发型、服装与体型与参考图一致。'
       : '没有参考图时按角色设定构建形象，保持统一的写实短剧人物风格。'
   ].join('')
 }

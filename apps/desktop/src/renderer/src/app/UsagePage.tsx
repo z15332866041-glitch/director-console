@@ -17,6 +17,7 @@ interface Entry {
   costAmount: number
   costUnit: string | null
   refId: string | null
+  meta?: { durationSec?: number } | null
 }
 
 interface Summary {
@@ -132,7 +133,7 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
                 <th>类型</th>
                 <th>供应商</th>
                 <th>模型</th>
-                <th>输入/输出 token</th>
+                <th>数量 / token</th>
                 <th>成本</th>
               </tr>
             </thead>
@@ -144,7 +145,13 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
                   <td>{e.provider ?? '—'}</td>
                   <td>{e.model ?? '—'}</td>
                   <td>
-                    {e.promptTokens} / {e.completionTokens}
+                    {e.kind === 'image'
+                      ? '1 张'
+                      : e.kind === 'video'
+                        ? e.meta?.durationSec
+                          ? `${Number(e.meta.durationSec).toFixed(1)}s`
+                          : '—'
+                        : `${e.promptTokens} / ${e.completionTokens}`}
                   </td>
                   <td>
                     {e.costAmount} {e.costUnit ?? ''}

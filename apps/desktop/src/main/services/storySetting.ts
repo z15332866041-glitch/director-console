@@ -104,7 +104,7 @@ export function buildStorySettingPrompt(setting?: StorySetting | null): string {
     `本片所有人物（含路人、保安、服务员等 NPC）均为${ethnicity}，面部、肤色、五官必须符合该族裔，`,
     `服装、发型、道具必须符合${resolved.era}${resolved.region ? `·${resolved.region}` : ''}的年代与地域特征，`,
     resolved.note ? `社会背景/题材：${resolved.note}。` : '',
-    isChina ? '严格保持该族裔与年代设定，不要换成其他族裔。' : '族裔不得偏离设定。'
+    isChina ? '严格保持该族裔与年代设定。' : '族裔保持设定。'
   ].join('')
 }
 

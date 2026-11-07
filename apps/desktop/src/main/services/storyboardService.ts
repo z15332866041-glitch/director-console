@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { appError, ScriptStructuredSchema, genreOrDefault } from '@dc/contracts'
+import { PENDING_SCENE, appError, ScriptStructuredSchema, genreOrDefault } from '@dc/contracts'
 import type { ShotDraft } from '@dc/contracts'
 import { planSegments, validateStoryboard } from '@dc/core'
 import type { Issue } from '@dc/core'
@@ -33,7 +33,15 @@ export interface StoryboardShotRow {
 }
 
 export interface StoryboardView {
-  segments: { no: number; status: string; version: number; genre: string; timing: { requestedSec: number; frames: number; actualSec: number; contentSec: number }; shots: StoryboardShotRow[] }[]
+  segments: {
+    no: number
+    scene: string | null
+    status: string
+    version: number
+    genre: string
+    timing: { requestedSec: number; frames: number; actualSec: number; contentSec: number }
+    shots: StoryboardShotRow[]
+  }[]
 }
 
 export interface StoryboardService {
@@ -64,9 +72,38 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
     }
   }
 
-  function sceneOf(draft: ShotDraft | undefined, names: string[]): string | null {
-    const name = draft ? names[draft.sceneIndex - 1]?.trim() ?? '' : ''
-    return name || null
+  /**
+   * 每个镜头都必须有场景：优先 shot.sceneIndex 对应剧本场景；
+   * 该镜头填错/缺失时借用相邻镜头的场景；整段都确认不了才落「待确认场景」。
+   */
+  function resolveSceneNames(drafts: ShotDraft[], names: string[]): string[] {
+    const out = drafts.map((draft) => {
+      const index = Number(draft.sceneIndex)
+      if (!Number.isInteger(index) || index < 1) return null
+      return names[index - 1]?.trim() || null
+    })
+    for (let i = 1; i < out.length; i++) {
+      if (!out[i] && out[i - 1]) out[i] = out[i - 1]!
+    }
+    for (let i = out.length - 2; i >= 0; i--) {
+      if (!out[i] && out[i + 1]) out[i] = out[i + 1]!
+    }
+    return out.map((name) => name ?? PENDING_SCENE)
+  }
+
+  function sceneByShotId(drafts: ShotDraft[], names: string[]): Map<string, string> {
+    const resolved = resolveSceneNames(drafts, names)
+    return new Map(drafts.map((_, i) => [`shot-${i + 1}`, resolved[i]!]))
+  }
+
+  function segmentScene(map: Map<string, string>, shotId: string | undefined): string {
+    return (shotId ? map.get(shotId) : undefined) ?? PENDING_SCENE
+  }
+
+  function pendingSceneNote(nos: number[]): string[] {
+    return nos.length
+      ? [`第 ${nos.join('、')} 段场景未确认，已标为「${PENDING_SCENE}」；请到剧本/分镜页确认场景后再生成`]
+      : []
   }
 
   /**
@@ -132,6 +169,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             .all(String(g['id'])) as Record<string, unknown>[]
           return {
             no: Number(g['no']),
+            scene: (g['scene'] as string | null) ?? null,
             status: String(g['status']),
             version: Number(g['current_version']),
             genre: genreOrDefault(g['genre']),
@@ -255,6 +293,8 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       if (!plan.ok) throw appError('validate', 'VALIDATION', plan.message)
       const byId = new Map<string, ShotDraft>(shots.map((s, i) => [`shot-${i + 1}`, s]))
       const scenes = sceneNames(db)
+      const sceneMap = sceneByShotId(shots, scenes)
+      const pendingNos: number[] = []
 
       db.exec('BEGIN')
       try {
@@ -275,7 +315,11 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             seg.timing.leadInSec,
             seg.timing.tailOutSec,
             seg.timing.contentSec,
-            sceneOf(byId.get(seg.shots[0]?.id ?? ''), scenes),
+            (() => {
+              const scene = segmentScene(sceneMap, seg.shots[0]?.id)
+              if (scene === PENDING_SCENE) pendingNos.push(seg.index)
+              return scene
+            })(),
             JSON.stringify([])
           )
           seg.shots.forEach((s, k) => {
@@ -306,7 +350,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
 
       writeFileSync(join(projectPath, '剧本', '分镜.json'), JSON.stringify({ segments: plan.segments.length, shots }, null, 2), 'utf-8')
       commitAll(projectPath, `[③分镜] 编辑: ${plan.segments.length} 段 / ${shots.length} 镜`)
-      return { segments: plan.segments.length, shots: shots.length, totalSec: plan.totalSec, notes: [] }
+      return { segments: plan.segments.length, shots: shots.length, totalSec: plan.totalSec, notes: pendingSceneNote(pendingNos) }
     },
 
     async generate({ projectPath, llm, mode, sceneFrom, sceneTo }) {
@@ -346,6 +390,8 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
 
       const byId = new Map<string, ShotDraft>(shots.map((s, i) => [`shot-${i + 1}`, s]))
       const scenes = sceneNames(db)
+      const sceneMap = sceneByShotId(shots, scenes)
+      const pendingNos: number[] = []
       const payload: { segments: unknown[] } = { segments: [] }
       const offset = mode === 'batch' ? 1000 : 0
 
@@ -371,7 +417,11 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             seg.timing.leadInSec,
             seg.timing.tailOutSec,
             seg.timing.contentSec,
-            sceneOf(byId.get(seg.shots[0]?.id ?? ''), scenes),
+            (() => {
+              const scene = segmentScene(sceneMap, seg.shots[0]?.id)
+              if (scene === PENDING_SCENE) pendingNos.push(seg.index + offset)
+              return scene
+            })(),
             JSON.stringify([])
           )
 
@@ -396,7 +446,12 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             )
             segShots.push(draft)
           })
-          payload.segments.push({ no: seg.index + offset, timing: seg.timing, shots: segShots })
+          payload.segments.push({
+            no: seg.index + offset,
+            scene: segmentScene(sceneMap, seg.shots[0]?.id),
+            timing: seg.timing,
+            shots: segShots
+          })
         }
         db.exec('COMMIT')
       } catch (e) {
@@ -425,7 +480,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         segments: plan.segments.length,
         shots: shots.length,
         totalSec: plan.totalSec,
-        notes: genres.note ? [...result.data.notes, genres.note] : result.data.notes
+        notes: [...result.data.notes, ...pendingSceneNote(pendingNos), ...(genres.note ? [genres.note] : [])]
       }
     }
   }

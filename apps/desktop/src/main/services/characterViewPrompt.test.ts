@@ -10,23 +10,16 @@ describe('characterViewPrompt', () => {
   it('describes one vertical sheet split in half: top face close-up, bottom three views', () => {
     const tpl = CHARACTER_VIEW_TEMPLATES.sheet
     for (const keyword of [
-      '竖版 2:3',
-      '中间 1/2',
-      '水平分开',
+      '角色设定图',
       '上半',
-      '面部大特写',
-      '正脸',
-      '中性表情',
-      '五官',
+      '面部特写',
       '下半',
+      '三视图',
       '正面',
       '侧面',
       '背面',
-      '三视图',
-      '全身',
-      '等距排列',
       '白底',
-      '不含任何文字',
+      '不含文字',
       '水印',
       '边框'
     ]) {
@@ -36,7 +29,7 @@ describe('characterViewPrompt', () => {
 
   it('requires the two halves to be the same person', () => {
     const tpl = CHARACTER_VIEW_TEMPLATES.sheet
-    for (const keyword of ['同一个人', '年龄', '发型', '发色', '脸型', '服装', '一致']) {
+    for (const keyword of ['体型', '服装', '肤色', '一致']) {
       expect(tpl).toContain(keyword)
     }
   })
@@ -74,8 +67,8 @@ describe('characterViewPrompt', () => {
   it('asks NPC without appearance to stay visually distinct from other NPC', () => {
     const prompt = buildCharacterViewPrompt({ name: '保安', variant: 'sheet', importance: 'npc' })
     expect(prompt).toContain('群众角色')
-    expect(prompt).toContain('与其他 NPC 明显区分')
-    expect(prompt).toContain('不要共用同一张脸')
+    expect(prompt).toContain('和其他 NPC 明显区分')
+    expect(prompt).toContain('和其他 NPC 明显区分')
     expect(prompt).toContain('中国人，东亚面孔')
   })
 

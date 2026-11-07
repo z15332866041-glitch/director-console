@@ -63,6 +63,29 @@ describe('audioAssignService', () => {
     projects.close({ path: project.path })
   })
 
+  it('按档案能力截断音频秒数并写 warnings', () => {
+    const { projects, project, db, assign } = setup()
+    db.prepare(
+      "INSERT INTO workflow_profile (id, name, provider, workflow_id, slot_policy, mapping, capability) VALUES ('wf-cap', 'H3', 'runninghub', 'w', 'derive', '[]', ?)"
+    ).run(JSON.stringify({ maxImages: 9, maxAudioClips: 3, maxAudioSeconds: 5 }))
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1, profileId: 'wf-cap' })
+    expect(r.limits.maxTotalSec).toBe(5)
+    expect(r.clips).toHaveLength(0)
+    expect(r.warnings.join()).toContain('5s 上限')
+    projects.close({ path: project.path })
+  })
+
+  it('按档案能力截断音频条数并写 warnings', () => {
+    const { projects, project, db, assign } = setup()
+    db.prepare(
+      "INSERT INTO workflow_profile (id, name, provider, workflow_id, slot_policy, mapping, capability) VALUES ('wf-cap', 'H3', 'runninghub', 'w', 'derive', '[]', ?)"
+    ).run(JSON.stringify({ maxImages: 9, maxAudioClips: 0, maxAudioSeconds: 15 }))
+    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1, profileId: 'wf-cap' })
+    expect(r.clips).toHaveLength(0)
+    expect(r.warnings.join()).toContain('0 条上限')
+    projects.close({ path: project.path })
+  })
+
   it('writes allocation file for all segments', () => {
     const { projects, project, assign } = setup()
     const all = assign.allocateAll({ projectPath: project.path })

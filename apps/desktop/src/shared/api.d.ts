@@ -81,6 +81,17 @@ export interface AssetImageView {
   features?: Record<string, unknown>
 }
 
+export interface WorkflowCapabilityView {
+  maxImages: number
+  maxAudioClips: number
+  maxAudioSeconds: number
+  supportedSizes: string[]
+  audioSlots: unknown[]
+  imageSlots?: number
+  textSlots?: number
+  audioRefMax?: number
+}
+
 export interface AssetImageProgress {
   scope: 'assetImages'
   index: number
@@ -200,7 +211,7 @@ export interface DcApi {
     }): Promise<DcResultOrError<{ id: string; character: string; durationSec: number | null; isLead: boolean }>>
     update(input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResultOrError<unknown>>
     remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<{ removed: boolean }>>
-    allocate(input: { projectPath: string; segmentNo: number; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<
+    allocate(input: { projectPath: string; segmentNo: number; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'; profileId?: string }): Promise<
       DcResultOrError<{
         segmentNo: number
         speakers: string[]
@@ -211,12 +222,13 @@ export interface DcApi {
         target: string
         valid: boolean
         problem: string
+        warnings: string[]
       }>
     >
     exportAudio(input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<
       DcResultOrError<{ files: string[]; segments: number; clips: number; missingFiles: string[] }>
     >
-    allocateAll(input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<
+    allocateAll(input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'; profileId?: string }): Promise<
       DcResultOrError<
         {
           segmentNo: number
@@ -228,6 +240,7 @@ export interface DcApi {
           target: string
           valid: boolean
           problem: string
+          warnings: string[]
         }[]
       >
     >
@@ -366,7 +379,9 @@ export interface DcApi {
     start(input: { projectPath: string; segmentNo: number; prompt: string; profileId?: string }): Promise<DcResultOrError<unknown>>
     cancel(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
     retry(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
-    run(input: { projectPath: string }): Promise<DcResultOrError<{ processed: number; failed: number }>>
+    run(input: { projectPath: string }): Promise<
+      DcResultOrError<{ processed: number; failed: number; retried?: number; cancelled: number }>
+    >
     rerun(input: { projectPath: string; id: string }): Promise<DcResultOrError<{ id: string; version: number }>>
     recover(input: { projectPath: string }): Promise<DcResultOrError<{ interrupted: number }>>
     versions(input: { projectPath: string; segmentNo: number }): Promise<
@@ -384,6 +399,7 @@ export interface DcApi {
           workflowId: string
           slots: { nodeId: string; classType: string; fieldName: string; mediaType: string; unit?: 'frames' | 'seconds' }[]
           summary: { text: number; image: number; audio: number }
+          capability: WorkflowCapabilityView
         }[]
       >
     >
@@ -397,6 +413,11 @@ export interface DcApi {
       DcResultOrError<{ id: string; name: string; summary: { text: number; image: number; audio: number } }>
     >
     update(input: { projectPath: string; id: string; slots: unknown[] }): Promise<DcResultOrError<unknown>>
+    setCapability(input: {
+      projectPath: string
+      id: string
+      capability: { maxImages?: number; maxAudioClips?: number; maxAudioSeconds?: number }
+    }): Promise<DcResultOrError<unknown>>
   }
   asset: {
     list(input: { projectPath: string }): Promise<DcResultOrError<AssetImageView[]>>
@@ -417,7 +438,7 @@ export interface DcApi {
     }): Promise<
       DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>
     >
-    manifest(input: { projectPath: string; segmentNo: number }): Promise<
+    manifest(input: { projectPath: string; segmentNo: number; profileId?: string }): Promise<
       DcResultOrError<{
         refs: {
           order: number
@@ -430,6 +451,8 @@ export interface DcApi {
           manual: boolean
         }[]
         warnings: string[]
+        blocking?: { code: 'MISSING_SCENE'; message: string }
+        capability: WorkflowCapabilityView & { profileId: string | null; profileName: string | null }
       }>
     >
     consistency(input: { projectPath: string }): Promise<

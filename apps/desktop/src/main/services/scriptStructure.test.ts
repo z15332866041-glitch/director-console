@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   EXTRACTION_SYSTEM,
   buildExtractionRequest,
+  fillMissingScenePrompts,
   normalizeExtractionAppearance,
   normalizeExtractionScenes,
   parseDialogueFallback,
@@ -82,6 +83,34 @@ describe('parseExtraction', () => {
     })
     expect(out.scenes[0]?.prompt).toBeUndefined()
     expect(out.props).toBeUndefined()
+  })
+})
+
+describe('fillMissingScenePrompts', () => {
+  it('场景没有 prompt 时按场景名与故事设定补占位提示词', () => {
+    const out = fillMissingScenePrompts({
+      docType: 'prose',
+      setting: { era: '1990年代', country: '中国', region: '北方小城' },
+      characters: [],
+      scenes: [{ name: '客厅' }],
+      dialogue: [],
+      suggestions: []
+    })
+    expect(out.scenes[0]?.prompt).toContain('1990年代')
+    expect(out.scenes[0]?.prompt).toContain('北方小城')
+    expect(out.scenes[0]?.prompt).toContain('客厅')
+    expect(out.scenes[0]?.prompt).toContain('无人物')
+  })
+
+  it('已有 prompt 不被覆盖', () => {
+    const out = fillMissingScenePrompts({
+      docType: 'prose',
+      characters: [],
+      scenes: [{ name: '客厅', prompt: '手工写好的场景提示词' }],
+      dialogue: [],
+      suggestions: []
+    })
+    expect(out.scenes[0]?.prompt).toBe('手工写好的场景提示词')
   })
 })
 

@@ -29,7 +29,17 @@ interface Profile {
   workflowId: string
   slots: { nodeId: string; classType: string; fieldName: string; mediaType: string; unit?: 'frames' | 'seconds' }[]
   summary: { text: number; image: number; audio: number }
+  capability: { maxImages: number; maxAudioClips: number; maxAudioSeconds: number }
 }
+
+interface CapEdit {
+  maxImages: string
+  maxAudioClips: string
+  maxAudioSeconds: string
+}
+
+const PROFILE_KEY = 'dc.workflowProfileId'
+
 
 interface RefItem {
   order: number
@@ -61,6 +71,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [costUnit, setCostUnit] = useState('')
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [profileId, setProfileId] = useState('')
+  const [caps, setCaps] = useState<Record<string, CapEdit>>({})
 
   const [filter, setFilter] = useState<SegFilter>('all')
   const [query, setQuery] = useState('')
@@ -108,9 +119,10 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
 
   const projectPath = project?.path ?? ''
 
-  const load = async (): Promise<void> => {
+  const load = async (profileOverride?: string): Promise<void> => {
     if (!projectPath) return
     const p = projectPath
+    const activeProfile = profileOverride ?? profileId
     const [sb, gen, appr, pr, wf, dash, cs, b, a] = await Promise.all([
       window.dc.storyboard.get({ projectPath: p }),
       window.dc.generation.list({ projectPath: p }),
@@ -127,7 +139,11 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       setSegments(list)
       void Promise.all(
         list.map((seg) =>
-          window.dc.asset.manifest({ projectPath: p, segmentNo: seg.no }).then((r) => [seg.no, r.ok ? r.data.refs.length : 0] as const)
+          window.dc.asset.manifest({
+            projectPath: p,
+            segmentNo: seg.no,
+            ...(activeProfile ? { profileId: activeProfile } : {})
+          }).then((r) => [seg.no, r.ok ? r.data.refs.length : 0] as const)
         )
       ).then((entries) => setRefsCount(Object.fromEntries(entries)))
     }
@@ -137,7 +153,26 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (pr.ok) setPrompts(Object.fromEntries(pr.data.map((x) => [x.no, x.text])))
     if (wf.ok) {
       setProfiles(wf.data)
-      setProfileId((cur) => (cur && wf.data.some((w) => w.id === cur) ? cur : (wf.data[0]?.id ?? '')))
+      setCaps(
+        Object.fromEntries(
+          wf.data.map((p) => [
+            p.id,
+            {
+              maxImages: String(p.capability?.maxImages ?? 9),
+              maxAudioClips: String(p.capability?.maxAudioClips ?? 3),
+              maxAudioSeconds: String(p.capability?.maxAudioSeconds ?? 15)
+            }
+          ])
+        )
+      )
+      const remembered = localStorage.getItem(PROFILE_KEY)
+      setProfileId((cur) =>
+        cur && wf.data.some((w) => w.id === cur)
+          ? cur
+          : wf.data.some((w) => w.id === remembered)
+            ? remembered!
+            : (wf.data[0]?.id ?? '')
+      )
     }
     if (dash.ok) {
       setCostBySeg(Object.fromEntries(dash.data.bySegment.map((s) => [s.no, s.amount])))
@@ -170,7 +205,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     setDrawerLoading(true)
     void (async () => {
       const [m, v] = await Promise.all([
-        window.dc.asset.manifest({ projectPath, segmentNo: openNo }),
+        window.dc.asset.manifest({ projectPath, segmentNo: openNo, ...(profileId ? { profileId } : {}) }),
         window.dc.generation.versions({ projectPath, segmentNo: openNo })
       ])
       if (!alive) return
@@ -181,7 +216,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     return () => {
       alive = false
     }
-  }, [projectPath, openNo])
+  }, [projectPath, openNo, profileId])
 
   if (!project) {
     return (
@@ -285,7 +320,15 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       openRerunDialog(card)
       return
     }
-    const m = await window.dc.asset.manifest({ projectPath, segmentNo: card.no })
+    const m = await window.dc.asset.manifest({
+      projectPath,
+      segmentNo: card.no,
+      ...(profileId ? { profileId } : {})
+    })
+    if (m.ok && m.data.blocking) {
+      toast.error(m.data.blocking.message)
+      return
+    }
     const refs = m.ok ? m.data.refs.length : 0
     if (refs === 0) {
       const go = await confirmDialog('本段没有参考图', '没有人设图/场景图，生成结果可能跑偏。仍然继续？')
@@ -395,12 +438,44 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const cancelOne = async (card: SegmentCard): Promise<void> => {
+    if (!card.taskId) return
+    const go = await confirmDialog(
+      '中断生成',
+      '中断会立即停止本地队列，之后不再落库、不再记账。\n\n注意：已经提交到 RunningHub 的远程任务无法退款，仍会在远端继续执行到结束；已中断的卡片可稍后重试。'
+    )
+    if (!go) return
+    const r = await window.dc.generation.cancel({ projectPath, id: card.taskId })
+    if (r.ok) {
+      toast.ok(`第 ${card.no} 段已中断`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const saveCapability = async (p: Profile): Promise<void> => {
+    const edit = caps[p.id]
+    if (!edit) return
+    const r = await window.dc.workflow.setCapability({
+      projectPath,
+      id: p.id,
+      capability: {
+        maxImages: Number(edit.maxImages),
+        maxAudioClips: Number(edit.maxAudioClips),
+        maxAudioSeconds: Number(edit.maxAudioSeconds)
+      }
+    })
+    if (r.ok) {
+      toast.ok(`已保存「${p.name}」能力：${edit.maxImages} 图 / ${edit.maxAudioClips} 音 / ${edit.maxAudioSeconds}s`)
+      void load()
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const runQueue = async (): Promise<void> => {
     setBusy(true)
     const r = await window.dc.generation.run({ projectPath })
     setBusy(false)
     if (r.ok) {
-      toast.ok(`队列执行：${r.data.processed} 个，失败 ${r.data.failed}`)
+      toast.ok(`队列执行：${r.data.processed} 个，失败 ${r.data.failed}${r.data.cancelled ? `，中断 ${r.data.cancelled}` : ''}`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -506,7 +581,17 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     <>
       <section className="panel">
         <div className="wall-head">
-          <Select value={profileId} onChange={(e) => setProfileId(e.target.value)} style={{ minWidth: 200 }} aria-label="工作流档案">
+          <Select
+            value={profileId}
+            onChange={(e) => {
+              const next = e.target.value
+              setProfileId(next)
+              localStorage.setItem(PROFILE_KEY, next)
+              void load(next)
+            }}
+            style={{ minWidth: 200 }}
+            aria-label="工作流档案"
+          >
             {profiles.length === 0 ? <option value="">（还没有工作流档案）</option> : null}
             {profiles.map((p) => (
               <option key={p.id} value={p.id}>
@@ -589,6 +674,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                   onOpen={() => setOpenNo(card.no)}
                   onRetry={() => void retryOne(card)}
                   onGenerate={() => void generateOne(card)}
+                  onCancel={() => void cancelOne(card)}
                   missingRefs={(refsCount[card.no] ?? 0) === 0}
                 />
               ))}
@@ -624,6 +710,11 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               >
                 通过
               </Button>
+              {openCard.state === 'running' ? (
+                <Button type="button" variant="ghost" onClick={() => void cancelOne(openCard)}>
+                  中断
+                </Button>
+              ) : null}
               <Button type="button" onClick={() => openRerunDialog(openCard)}>
                 重跑
               </Button>
@@ -797,6 +888,48 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                 槽位：文本 {p.summary.text} / 图 {p.summary.image} / 音 {p.summary.audio}
               </p>
               {p.summary.audio === 0 ? <p className="issue-warn">该工作流无音频槽位：参考音频不会注入，本段无声纹参考。</p> : null}
+              <div className="row">
+                <span className="muted">能力上限（导入时按模型名自动填，可改）</span>
+                <Input
+                  value={caps[p.id]?.maxImages ?? String(p.capability?.maxImages ?? 9)}
+                  onChange={(e) =>
+                    setCaps((prev) => ({
+                      ...prev,
+                      [p.id]: { ...(prev[p.id] ?? { maxImages: '', maxAudioClips: '', maxAudioSeconds: '' }), maxImages: e.target.value }
+                    }))
+                  }
+                  style={{ maxWidth: 64 }}
+                  aria-label={`${p.name} 参考图上限`}
+                />
+                <span className="muted">图</span>
+                <Input
+                  value={caps[p.id]?.maxAudioClips ?? String(p.capability?.maxAudioClips ?? 3)}
+                  onChange={(e) =>
+                    setCaps((prev) => ({
+                      ...prev,
+                      [p.id]: { ...(prev[p.id] ?? { maxImages: '', maxAudioClips: '', maxAudioSeconds: '' }), maxAudioClips: e.target.value }
+                    }))
+                  }
+                  style={{ maxWidth: 64 }}
+                  aria-label={`${p.name} 参考音频条数上限`}
+                />
+                <span className="muted">条</span>
+                <Input
+                  value={caps[p.id]?.maxAudioSeconds ?? String(p.capability?.maxAudioSeconds ?? 15)}
+                  onChange={(e) =>
+                    setCaps((prev) => ({
+                      ...prev,
+                      [p.id]: { ...(prev[p.id] ?? { maxImages: '', maxAudioClips: '', maxAudioSeconds: '' }), maxAudioSeconds: e.target.value }
+                    }))
+                  }
+                  style={{ maxWidth: 64 }}
+                  aria-label={`${p.name} 参考音频秒数上限`}
+                />
+                <span className="muted">s</span>
+                <Button type="button" variant="ghost" onClick={() => void saveCapability(p)} disabled={busy}>
+                  保存能力
+                </Button>
+              </div>
               <ul>
                 {p.slots.map((s) => (
                   <li key={`${s.nodeId}-${s.fieldName}`}>
@@ -951,6 +1084,7 @@ function SegmentTile({
   onOpen,
   onRetry,
   onGenerate,
+  onCancel,
   missingRefs
 }: {
   card: SegmentCard
@@ -961,6 +1095,7 @@ function SegmentTile({
   onOpen: () => void
   onRetry: () => void
   onGenerate: () => void
+  onCancel: () => void
   missingRefs: boolean
 }): React.JSX.Element {
   const { src, ref } = useFirstFrame(card.file)
@@ -1015,9 +1150,20 @@ function SegmentTile({
         <span className="dot" style={{ background: stateDot(card.state) }} />
         <span className="v">{card.version ? `V${card.version}` : '—'}</span>
         <span className="err" title={hint}>
-          {card.state === 'failed' ? hint : missingRefs ? '缺参考图' : hint}
+          {card.state === 'failed' || card.state === 'cancelled' ? hint : missingRefs ? '缺参考图' : hint}
         </span>
-        {card.state === 'failed' && card.taskId ? (
+        {card.state === 'running' ? (
+          <button
+            type="button"
+            className="btn btn-ghost retry"
+            onClick={(e) => {
+              e.stopPropagation()
+              onCancel()
+            }}
+          >
+            中断
+          </button>
+        ) : (card.state === 'failed' || card.state === 'cancelled') && card.taskId ? (
           <button
             type="button"
             className="btn btn-ghost retry"

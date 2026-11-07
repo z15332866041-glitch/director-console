@@ -102,11 +102,15 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     return segments.filter((s) => String(s.no).includes(q))
   }, [segments, query])
   const visible = useMemo(() => pageSlice(filtered, page, size), [filtered, page, size])
+  const savedProfileId = localStorage.getItem('dc.workflowProfileId') ?? undefined
   const refsByNo = useSegmentRefs(
     projectPath,
-    visible.map((s) => s.no)
+    visible.map((s) => s.no),
+    savedProfileId
   )
   const [voices, setVoices] = useState<Record<number, VoiceClip[]>>({})
+  // 参考图格数跟随当前工作流档案能力（GeneratePage 会把选中的档案 id 记在 localStorage）
+  const [maxRefs, setMaxRefs] = useState(9)
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
@@ -161,13 +165,32 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     void load()
   }, [projectPath])
 
+  useEffect(() => {
+    if (!projectPath) return
+    let alive = true
+    void window.dc.workflow.list({ projectPath }).then((r) => {
+      if (!alive || !r.ok) return
+      const saved = localStorage.getItem('dc.workflowProfileId')
+      const chosen = r.data.find((p) => p.id === saved) ?? r.data[0]
+      setMaxRefs(Math.max(0, chosen?.capability?.maxImages ?? 9))
+    })
+    return () => {
+      alive = false
+    }
+  }, [projectPath])
+
   // 音色只读展示：跟生成链路一样调用 voice.allocateSegment，本页不改分配
   useEffect(() => {
     if (!projectPath || visible.length === 0) return
     let alive = true
+    const savedProfile = localStorage.getItem('dc.workflowProfileId')
     void Promise.all(
       visible.map(async (s) => {
-        const r = await window.dc.voice.allocate({ projectPath, segmentNo: s.no })
+        const r = await window.dc.voice.allocate({
+          projectPath,
+          segmentNo: s.no,
+          ...(savedProfile ? { profileId: savedProfile } : {})
+        })
         const clips = r.ok ? r.data.clips.map((c) => ({ character: c.character, durationSec: c.durationSec })) : []
         return [s.no, clips] as const
       })
@@ -711,9 +734,9 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
                     <aside className="vis-prefs">
                       <div className="section-title">
-                        参考图 {Math.min(shownRefs.length, 9)}/9
+                        参考图 {shownRefs.length}/{Math.max(maxRefs, shownRefs.length)}
                       </div>
-                      <RefGrid refs={refs} />
+                      <RefGrid refs={refs} limit={Math.max(maxRefs, shownRefs.length)} />
                       <p className="vis-voice">
                         {voiceClips.length ? (
                           <>音色：{voiceClips.map((c) => `${c.character} ${Math.round(c.durationSec)}s`).join('、')}</>

@@ -6,6 +6,7 @@ import { AUDIO_LIMITS, allocateAudioRefs, validateAudioPlan } from '@dc/core'
 import type { AudioAllocation, AudioLine, AudioTarget, VoiceSample } from '@dc/core'
 import { commitAll } from './workspaceService'
 import { readNarrator } from './narrator'
+import { resolveProfileCapability } from './assetService'
 
 export interface SegmentAllocation extends AudioAllocation {
   segmentNo: number
@@ -14,11 +15,18 @@ export interface SegmentAllocation extends AudioAllocation {
   limits: { maxClips: number; maxTotalSec: number; allowAudioOnly: boolean }
   valid: boolean
   problem: string
+  /** 超过档案能力被截断的说明；空数组表示没有截断。 */
+  warnings: string[]
 }
 
 export interface AudioAssignService {
-  allocateSegment(input: { projectPath: string; segmentNo: number; target?: AudioTarget }): SegmentAllocation
-  allocateAll(input: { projectPath: string; target?: AudioTarget }): SegmentAllocation[]
+  allocateSegment(input: {
+    projectPath: string
+    segmentNo: number
+    target?: AudioTarget
+    profileId?: string
+  }): SegmentAllocation
+  allocateAll(input: { projectPath: string; target?: AudioTarget; profileId?: string }): SegmentAllocation[]
 }
 
 function samplesOf(db: DatabaseSync): VoiceSample[] {
@@ -41,7 +49,12 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
     return db
   }
 
-  function allocate(projectPath: string, segmentNo: number, target: AudioTarget = 'h3'): SegmentAllocation {
+  function allocate(
+    projectPath: string,
+    segmentNo: number,
+    target: AudioTarget = 'h3',
+    profileId?: string
+  ): SegmentAllocation {
     const db = dbOf(projectPath)
     const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(segmentNo) as { id: string } | undefined
     if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
@@ -53,7 +66,17 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
     const lines: AudioLine[] = shots
       .map((s) => ({ speaker: (s.speaker ?? '').trim(), text: s.line, kind: s.line_kind }))
       .filter((l) => l.speaker && l.speaker !== '未知')
-    const limits = AUDIO_LIMITS[target]
+    // 选了档案就按档案能力（可在工作流页改）；没有档案时沿用目标模型的默认上限
+    const baseLimits = AUDIO_LIMITS[target]
+    const capability = profileId ? resolveProfileCapability(db, profileId) : null
+    const limits = capability
+      ? {
+          maxClips: capability.maxAudioClips,
+          maxTotalSec: capability.maxAudioSeconds,
+          perClipMax: capability.maxAudioSeconds,
+          allowAudioOnly: baseLimits.allowAudioOnly
+        }
+      : baseLimits
     const importance = Object.fromEntries(
       (db.prepare('SELECT name, importance FROM character').all() as { name: string; importance: string }[]).map((r) => [
         r.name,
@@ -62,39 +85,58 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
     )
     // 旁白：优先旁白自己的 10s 样本；勾了使用主角音色 / 无有效样本才回退主角
     const narrator = readNarrator(db)
+    // 先用宽松上限分配，再按档案能力显式截断，确保超限部分能写进 warnings
     const allocation = allocateAudioRefs(speakers, samplesOf(db), {
-      maxClips: limits.maxClips,
-      maxTotalSec: limits.maxTotalSec,
-      perClipMax: limits.perClipMax,
+      maxClips: Math.max(limits.maxClips, 10),
+      maxTotalSec: Math.max(limits.maxTotalSec, 15),
+      perClipMax: Math.max(limits.perClipMax, 15),
       importance,
       lines,
       narrator: narrator ? { name: narrator.name, aliases: narrator.aliases, useLead: narrator.useLead } : undefined
     })
+    const warnings: string[] = []
+    let clips = allocation.clips
+    let totalSec = allocation.totalSec
+    if (clips.length > limits.maxClips) {
+      const dropped = clips.slice(limits.maxClips).map((c) => c.character)
+      warnings.push(`参考音频超过 ${limits.maxClips} 条上限，已丢弃：${dropped.join('、')}`)
+      clips = clips.slice(0, limits.maxClips)
+      totalSec = clips.reduce((sum, c) => sum + c.durationSec, 0)
+    }
+    while (totalSec > limits.maxTotalSec && clips.length > 0) {
+      const dropped = clips[clips.length - 1]!
+      clips = clips.slice(0, -1)
+      totalSec -= dropped.durationSec
+      warnings.push(`参考音频超过 ${limits.maxTotalSec}s 上限，已丢弃「${dropped.character}」`)
+    }
     const check = validateAudioPlan(target, {
-      clipCount: allocation.clips.length,
-      totalSec: allocation.totalSec,
+      clipCount: clips.length,
+      totalSec,
       hasVisualRef: true
     })
     return {
       segmentNo,
       speakers,
       ...allocation,
+      clips,
+      totalSec,
       target,
       limits: { maxClips: limits.maxClips, maxTotalSec: limits.maxTotalSec, allowAudioOnly: limits.allowAudioOnly },
       valid: check.ok,
-      problem: check.message
+      problem: check.message,
+      warnings
     }
   }
 
   return {
-    allocateSegment({ projectPath, segmentNo, target }) {
-      return allocate(projectPath, segmentNo, target ?? 'h3')
+    allocateSegment({ projectPath, segmentNo, target, profileId }) {
+      return allocate(projectPath, segmentNo, target ?? 'h3', profileId)
     },
 
-    allocateAll({ projectPath, target }) {
+    allocateAll({ projectPath, target, profileId }) {
       const db = dbOf(projectPath)
       const segs = db.prepare('SELECT no FROM segment ORDER BY no').all() as { no: number }[]
-      const all = segs.map((s) => allocate(projectPath, s.no, target ?? 'h3'))
+      const all = segs.map((s) => allocate(projectPath, s.no, target ?? 'h3', profileId))
       mkdirSync(join(projectPath, '剧本'), { recursive: true })
       writeFileSync(join(projectPath, '剧本', '音频分配.json'), JSON.stringify(all, null, 2), 'utf-8')
       commitAll(projectPath, `[⑩音色] 音频分配(${target ?? 'h3'}): ${all.length} 段`)

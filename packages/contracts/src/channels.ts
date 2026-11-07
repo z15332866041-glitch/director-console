@@ -60,7 +60,8 @@ export const IPC = {
     import: 'dc:workflow:import',
     importPath: 'dc:workflow:importPath',
     importRemote: 'dc:workflow:importRemote',
-    update: 'dc:workflow:update'
+    update: 'dc:workflow:update',
+    setCapability: 'dc:workflow:setCapability'
   },
   engine: {
     ping: 'dc:engine:ping'

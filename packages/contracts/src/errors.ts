@@ -20,6 +20,7 @@ export type ErrorCode =
   | 'NO_ASSET_MATCH'
   | 'GRANT_DENIED'
   | 'PROVIDER_CAPABILITY'
+  | 'MISSING_SCENE'
   | 'ENGINE_UNAVAILABLE'
   | 'NOT_IMPLEMENTED'
   | 'PATH_NOT_WRITABLE'
@@ -55,6 +56,7 @@ export const ERROR_HINTS: Record<ErrorCode, string[]> = {
   NO_ASSET_MATCH: ['在资产库补充别名', '手动指定资产'],
   GRANT_DENIED: ['先创建单次或批次授权', '检查预算上限与有效期'],
   PROVIDER_CAPABILITY: ['换用支持该能力的供应商', '减少请求参数'],
+  MISSING_SCENE: ['到资产页生成或绑定该场景的场景图', '分镜页确认每段场景'],
   ENGINE_UNAVAILABLE: ['检查 Python sidecar 是否安装完整', '查看日志'],
   NOT_IMPLEMENTED: ['该能力尚未实现，查看里程碑'],
   PATH_NOT_WRITABLE: ['换一个有写权限的目录', '检查目录是否被占用'],

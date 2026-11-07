@@ -7,12 +7,14 @@ import {
   ScriptStructuredSchema,
   isNightSceneName,
   isNightTimeValue,
+  isPendingScene,
   nightSceneName,
+  normalizeModelCapability,
   sceneBaseName,
   sceneIsNightOnly,
   sceneTimeOfDay
 } from '@dc/contracts'
-import type { ScriptScene } from '@dc/contracts'
+import type { ModelCapabilityLimits, ScriptScene } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 import { parseAssetFeatures } from './extractionAssetSync'
 
@@ -34,6 +36,18 @@ export interface AssetInfo {
   features: Record<string, unknown>
 }
 
+/** manifest 的阻断项：生成入口必须拒绝并提示用户补场景图。 */
+export interface ManifestBlocking {
+  code: 'MISSING_SCENE'
+  message: string
+}
+
+/** manifest 当前生效的模型能力（来自所选档案或最近一次使用的档案）。 */
+export interface ManifestCapability extends ModelCapabilityLimits {
+  profileId: string | null
+  profileName: string | null
+}
+
 /** 参考图来源：手动绑定，或按角色/场景/道具自动解析。 */
 export interface ManifestRef {
   order: number
@@ -53,12 +67,17 @@ export interface AssetService {
   setPrompt(input: { projectPath: string; assetId: string; prompt: string }): AssetInfo
   bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): { segmentNo: number; cast: string[] }
   gap(input: { projectPath: string }): { segmentNo: number; reason: string }[]
-  manifest(input: { projectPath: string; segmentNo: number }): { refs: ManifestRef[]; warnings: string[] }
+  manifest(input: { projectPath: string; segmentNo: number; profileId?: string }): {
+    refs: ManifestRef[]
+    warnings: string[]
+    blocking?: ManifestBlocking
+    capability: ManifestCapability
+  }
   consistency(input: { projectPath: string }): { issues: { level: string; code: string; message: string }[] }
 }
 
-/** 单段参考图上限，和生图/视频适配器的 @图片 槽位保持一致 */
-const MAX_REFS = 9
+/** 未知模型的默认参考图上限；实际值按工作流档案 capability 解析。 */
+const DEFAULT_MAX_REFS = 9
 const SKIP_SPEAKERS = new Set(['未知', '旁白'])
 const IMPORTANCE_RANK: Record<string, number> = { lead: 0, support: 1, npc: 2 }
 
@@ -75,6 +94,201 @@ interface ImageEntry {
   asset: AssetRow
   image: AssetImage
 }
+
+function assetsOf(db: DatabaseSync): AssetRow[] {
+  const rows = db.prepare('SELECT id, kind, name, aliases, images, features FROM asset ORDER BY rowid').all() as Record<
+    string,
+    unknown
+  >[]
+  return rows.map((row) => ({
+    id: String(row['id']),
+    kind: String(row['kind']) as AssetKind,
+    name: String(row['name']),
+    aliases: parseAliases(row['aliases']),
+    images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : [],
+    features: parseAssetFeatures(row['features'])
+  }))
+}
+
+interface SceneResolution {
+  scene: string
+  asset: AssetRow | null
+  image: AssetImage | null
+  manual: boolean
+  blocking: ManifestBlocking | null
+}
+
+function sceneMissingMessage(segmentNo: number, scene: string, reason: 'empty' | 'pending' | 'no_asset' | 'missing_file'): string {
+  if (reason === 'pending') {
+    return `第 ${segmentNo} 段缺场景图：场景为「${scene}」，请先到剧本/分镜页确认场景`
+  }
+  if (reason === 'empty') {
+    return `第 ${segmentNo} 段缺场景图：该段还没有绑定场景，请先到剧本/分镜页确认场景`
+  }
+  if (reason === 'missing_file') {
+    return `第 ${segmentNo} 段缺场景图：场景图文件缺失，请先在资产页重新生成/绑定「${scene}」的场景图`
+  }
+  return `第 ${segmentNo} 段缺场景图：请先在资产页生成/绑定「${scene}」的场景图`
+}
+
+function capabilityRow(
+  db: DatabaseSync,
+  profileId?: string
+): { id: string; name: string; workflowId: string; capability: unknown } | null {
+  const select = 'SELECT id, name, workflow_id, capability FROM workflow_profile'
+  if (profileId) {
+    const row = db.prepare(`${select} WHERE id = ?`).get(profileId) as
+      | { id: string; name: string; workflow_id: string; capability: string | null }
+      | undefined
+    return row ? { id: row.id, name: row.name, workflowId: row.workflow_id, capability: parseJson(row.capability) } : null
+  }
+  const used = db
+    .prepare('SELECT workflow_profile_id FROM generation WHERE workflow_profile_id IS NOT NULL ORDER BY rowid DESC LIMIT 1')
+    .get() as { workflow_profile_id: string } | undefined
+  if (used?.workflow_profile_id) {
+    const row = db.prepare(`${select} WHERE id = ?`).get(used.workflow_profile_id) as
+      | { id: string; name: string; workflow_id: string; capability: string | null }
+      | undefined
+    if (row) return { id: row.id, name: row.name, workflowId: row.workflow_id, capability: parseJson(row.capability) }
+  }
+  const latest = db.prepare(`${select} ORDER BY rowid DESC LIMIT 1`).get() as
+    | { id: string; name: string; workflow_id: string; capability: string | null }
+    | undefined
+  return latest
+    ? { id: latest.id, name: latest.name, workflowId: latest.workflow_id, capability: parseJson(latest.capability) }
+    : null
+}
+
+function parseJson(raw: string | null | undefined): unknown {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    return null
+  }
+}
+
+export function resolveProfileCapability(db: DatabaseSync, profileId?: string): ManifestCapability {
+  const row = capabilityRow(db, profileId)
+  if (!row) {
+    return { maxImages: DEFAULT_MAX_REFS, maxAudioClips: 3, maxAudioSeconds: 15, profileId: null, profileName: null }
+  }
+  const limits = normalizeModelCapability(row.capability, { name: row.name, workflowId: row.workflowId })
+  return { ...limits, profileId: row.id, profileName: row.name }
+}
+
+/**
+ * 场景解析：手动 cast 里的场景资产优先；没有则按 segment.scene 名字自动找（夜戏优先夜图）。
+ * 返回 blocking 时表示没有“可用”场景图（无场景 / 待确认 / 无资产 / 无图 / 文件缺失）。
+ */
+export function resolveSegmentScene(db: DatabaseSync, projectPath: string, segmentNo: number): SceneResolution {
+  const seg = db.prepare('SELECT id, scene, "cast" FROM segment WHERE no = ?').get(segmentNo) as
+    | { id: string; scene: string | null; cast: string | null }
+    | undefined
+  if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+  const named = (seg.scene ?? '').trim()
+  const assets = assetsOf(db)
+  const byId = new Map(assets.map((a) => [a.id, a]))
+  const cast = seg.cast ? (JSON.parse(seg.cast) as string[]) : []
+  const manualScenes = cast
+    .map((id) => byId.get(id))
+    .filter((a): a is AssetRow => Boolean(a && a.kind === 'scene'))
+
+  // 手动 cast 里的场景资产也算有场景：优先于 segment.scene 名字自动匹配
+  for (const asset of manualScenes.slice().reverse()) {
+    const image = asset.images[asset.images.length - 1]
+    if (!image) continue
+    const scene = named || asset.name
+    const abs = join(projectPath, image.path)
+    return {
+      scene,
+      asset,
+      image,
+      manual: true,
+      blocking: existsSync(abs) ? null : { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, scene, 'missing_file') }
+    }
+  }
+  if (manualScenes.length > 0) {
+    const scene = named || manualScenes[0]!.name
+    return {
+      scene,
+      asset: manualScenes[0]!,
+      image: null,
+      manual: true,
+      blocking: { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, scene, 'no_asset') }
+    }
+  }
+
+  if (!named) {
+    return {
+      scene: named,
+      asset: null,
+      image: null,
+      manual: false,
+      blocking: { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, named, 'empty') }
+    }
+  }
+  if (isPendingScene(named)) {
+    return {
+      scene: named,
+      asset: null,
+      image: null,
+      manual: false,
+      blocking: { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, named, 'pending') }
+    }
+  }
+
+  const sceneAssets = assets.filter((a) => a.kind === 'scene')
+  const baseName = sceneBaseName(named)
+  const dayAssets = sceneAssets.filter((a) => !isNightSceneName(a.name) && a.features['variant'] !== 'night')
+  const exact = (name: string): ImageEntry | null => latestEntry(sceneAssets.filter((a) => a.name === name))
+  const containment = (rows: AssetRow[], target: string): ImageEntry | null => {
+    const names = [...new Set(rows.map((a) => a.name))]
+    let bestName: string | null = null
+    let bestScore = 0
+    for (const name of names) {
+      const score = name === target ? 2 : name.includes(target) || target.includes(name) ? 1 : 0
+      if (score === 0) continue
+      if (bestName === null || score > bestScore || (score === bestScore && name.length < bestName.length)) {
+        bestName = name
+        bestScore = score
+      }
+    }
+    return bestName ? latestEntry(rows.filter((a) => a.name === bestName)) : null
+  }
+  const promptRow = db
+    .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+    .get(seg.id) as { text: string } | undefined
+  const night = isNightSceneSegment(named, extractionScenes(db), promptRow?.text ?? '')
+  const entry = night
+    ? exact(nightSceneName(baseName)) ?? exact(baseName) ?? containment(dayAssets, baseName)
+    : exact(baseName) ?? containment(dayAssets, named)
+  if (!entry) {
+    return {
+      scene: named,
+      asset: null,
+      image: null,
+      manual: false,
+      blocking: { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, named, 'no_asset') }
+    }
+  }
+  const abs = join(projectPath, entry.image.path)
+  return {
+    scene: named,
+    asset: entry.asset,
+    image: entry.image,
+    manual: false,
+    blocking: existsSync(abs) ? null : { code: 'MISSING_SCENE', message: sceneMissingMessage(segmentNo, named, 'missing_file') }
+  }
+}
+
+/** 生成入口门禁：没有可用场景图直接抛 MISSING_SCENE，并带上可操作的错误文案。 */
+export function assertSegmentScene(db: DatabaseSync, projectPath: string, segmentNo: number): SceneResolution {
+  const resolved = resolveSegmentScene(db, projectPath, segmentNo)
+  if (resolved.blocking) throw appError('validate', 'MISSING_SCENE', resolved.blocking.message)
+  return resolved
+}
+
 
 function sha256File(file: string): string {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
@@ -152,30 +366,17 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     }
   }
 
-  function assetsOf(db: DatabaseSync): AssetRow[] {
-    const rows = db.prepare('SELECT id, kind, name, aliases, images, features FROM asset ORDER BY rowid').all() as Record<
-      string,
-      unknown
-    >[]
-    return rows.map((row) => ({
-      id: String(row['id']),
-      kind: String(row['kind']) as AssetKind,
-      name: String(row['name']),
-      aliases: parseAliases(row['aliases']),
-      images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : [],
-      features: parseAssetFeatures(row['features'])
-    }))
-  }
-
   /**
-   * 解析一段的参考图：手动 cast 最前，再按镜头角色 → 场景 → 提示词道具自动补位。
-   * 去重按绝对路径，最多 9 张；每张带来源标签，提示词页和生成任务共用同一结果。
+   * 解析一段的参考图：场景图 → 角色人设图（主角优先）→ 道具图。
+   * 场景缺失时返回 blocking（生成入口据此拒绝）；道具只在还有空位时加入，满位丢弃并记 warning。
+   * 手动 cast 仍优先，但归入对应类别（场景资产算场景，角色算角色，道具算道具）。
    */
   function resolveManifest(
     db: DatabaseSync,
     projectPath: string,
-    segmentNo: number
-  ): { refs: ManifestRef[]; warnings: string[] } {
+    segmentNo: number,
+    profileId?: string
+  ): { refs: ManifestRef[]; warnings: string[]; blocking?: ManifestBlocking; capability: ManifestCapability } {
     const seg = db.prepare('SELECT id, scene, "cast" FROM segment WHERE no = ?').get(segmentNo) as
       | { id: string; scene: string | null; cast: string | null }
       | undefined
@@ -183,52 +384,104 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
 
     const assets = assetsOf(db)
     const byId = new Map(assets.map((a) => [a.id, a]))
+    const capability = resolveProfileCapability(db, profileId)
+    const sceneRes = resolveSegmentScene(db, projectPath, segmentNo)
+    const warnings: string[] = []
+    if (sceneRes.blocking) warnings.push(sceneRes.blocking.message)
+
     const refs: ManifestRef[] = []
     const seen = new Set<string>()
 
-    function add(assetId: string, name: string, image: AssetImage | null, source: string, manual: boolean): void {
-      const path = image?.path ?? ''
-      const key = path ? pathKey(projectPath, path) : `asset:${assetId}`
-      if (seen.has(key)) return
+    function add(asset: AssetRow, image: AssetImage, source: string, manual: boolean): boolean {
+      const key = pathKey(projectPath, image.path)
+      if (seen.has(key)) return true
+      if (refs.length >= capability.maxImages) return false
       seen.add(key)
       refs.push({
         order: refs.length + 1,
-        assetId,
-        name,
-        path,
-        exists: path ? existsSync(join(projectPath, path)) : false,
+        assetId: asset.id,
+        name: asset.name,
+        path: image.path,
+        exists: existsSync(join(projectPath, image.path)),
         source,
         manual
       })
+      return true
     }
 
-    // a/d. 手动 cast 优先，保持绑定顺序
+    function latest(asset: AssetRow): AssetImage | null {
+      return asset.images[asset.images.length - 1] ?? null
+    }
+
     const cast = seg.cast ? (JSON.parse(seg.cast) as string[]) : []
+    const castAssets: AssetRow[] = []
     for (const id of cast) {
       const asset = byId.get(id)
       if (!asset) {
-        add(id, id, null, '手动', true)
+        warnings.push(`手动绑定的参考资产不存在：${id}`)
         continue
       }
-      add(asset.id, asset.name, asset.images[asset.images.length - 1] ?? null, '手动', true)
+      castAssets.push(asset)
+    }
+    const manualScenes = castAssets.filter((a) => a.kind === 'scene')
+    const manualCharacters = castAssets.filter((a) => a.kind === 'character')
+    const manualProps = castAssets.filter((a) => a.kind === 'prop')
+
+    // a. 场景图必须排第一：手动 cast 的场景资产已经由 resolveSegmentScene 解析出来
+    if (sceneRes.asset && sceneRes.image) {
+      add(sceneRes.asset, sceneRes.image, sceneRes.manual ? '手动' : `场景:${sceneRes.scene}`, sceneRes.manual)
+    } else if (manualScenes.length > 0) {
+      const hasImage = manualScenes.some((a) => a.images.length > 0)
+      if (!hasImage) warnings.push(`手动绑定的场景「${manualScenes[0]!.name}」没有图片`)
     }
 
-    // b. 镜头里出现的角色：按台词语序去重，主角优先，取该角色最新一张人设图
+    // b. 角色：主角优先；手绑角色与自动解析角色一起排序，同重要度时手动优先
+    const characterRows = db.prepare('SELECT name, aliases, importance FROM character').all() as {
+      name: string
+      aliases: string | null
+      importance: string
+    }[]
+    const importance = new Map<string, string>()
+    for (const row of characterRows) {
+      importance.set(row.name, row.importance)
+      for (const alias of parseAliases(row.aliases)) importance.set(alias, row.importance)
+    }
+    const rankOfAsset = (asset: AssetRow): number => {
+      for (const name of [asset.name, ...asset.aliases]) {
+        const rank = IMPORTANCE_RANK[importance.get(name) ?? '']
+        if (rank !== undefined) return rank
+      }
+      return 3
+    }
+    const characterCandidates: {
+      asset: AssetRow
+      image: AssetImage
+      source: string
+      manual: boolean
+      order: number
+      rank: number
+    }[] = []
+    manualCharacters.forEach((asset, index) => {
+      const image = latest(asset)
+      if (!image) {
+        warnings.push(`手动绑定的角色「${asset.name}」没有图片`)
+        return
+      }
+      characterCandidates.push({
+        asset,
+        image,
+        source: '手动',
+        manual: true,
+        order: index,
+        rank: rankOfAsset(asset)
+      })
+    })
+    const manualCharacterNames = new Set(manualCharacters.flatMap((a) => [a.name, ...a.aliases]))
     const shots = db.prepare('SELECT speaker FROM shot WHERE segment_id = ? ORDER BY no').all(seg.id) as {
       speaker: string | null
     }[]
     const speakers = [...new Set(shots.map((s) => (s.speaker ?? '').trim()).filter((s) => s && !SKIP_SPEAKERS.has(s)))]
     if (speakers.length > 0) {
-      const importance = new Map<string, string>()
-      const characterRows = db.prepare('SELECT name, aliases, importance FROM character').all() as {
-        name: string
-        aliases: string | null
-        importance: string
-      }[]
-      for (const row of characterRows) {
-        importance.set(row.name, row.importance)
-        for (const alias of parseAliases(row.aliases)) importance.set(alias, row.importance)
-      }
       const characterAssets = assets.filter((a) => a.kind === 'character')
       const resolved = speakers
         .map((speaker, index) => {
@@ -238,52 +491,57 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
           return { entry, index, rank: IMPORTANCE_RANK[importance.get(importanceKey) ?? ''] ?? 3 }
         })
         .filter((x): x is { entry: ImageEntry; index: number; rank: number } => x.entry !== null)
-      resolved.sort((a, b) => a.rank - b.rank || a.index - b.index)
-      for (const { entry } of resolved) {
-        add(entry.asset.id, entry.asset.name, entry.image, `角色:${entry.asset.name}`, false)
+      for (const { entry, index, rank } of resolved) {
+        if (manualCharacterNames.has(entry.asset.name)) continue
+        characterCandidates.push({
+          asset: entry.asset,
+          image: entry.image,
+          source: `角色:${entry.asset.name}`,
+          manual: false,
+          order: index,
+          rank
+        })
       }
     }
+    characterCandidates.sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        Number(b.manual) - Number(a.manual) ||
+        a.order - b.order ||
+        a.asset.name.localeCompare(b.asset.name, 'zh-Hans-CN')
+    )
+    const droppedCharacters: string[] = []
+    for (const candidate of characterCandidates) {
+      if (!add(candidate.asset, candidate.image, candidate.source, candidate.manual)) {
+        droppedCharacters.push(candidate.asset.name)
+      }
+    }
+    if (droppedCharacters.length > 0) {
+      warnings.push(
+        `参考图超过 ${capability.maxImages} 张上限，已截断 ${droppedCharacters.length} 张角色图（${droppedCharacters.join('、')}）`
+      )
+    }
 
-    // 提示词正文：夜戏判定与道具自动匹配共用
+    // c. 道具：手动道具先，其后按提示词首次出现位置；没有空位就丢弃，不阻塞生成
+    const manualPropNames = new Set(manualProps.flatMap((a) => [a.name, ...a.aliases]))
+    for (const asset of manualProps) {
+      const image = latest(asset)
+      if (!image) {
+        warnings.push(`手动绑定的道具「${asset.name}」没有图片`)
+        continue
+      }
+      if (!add(asset, image, '手动', true)) warnings.push(`道具「${asset.name}」因参考图已满 ${capability.maxImages} 张被丢弃`)
+    }
     const promptRow = db
       .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
       .get(seg.id) as { text: string } | undefined
     const prompt = promptRow?.text ?? ''
-
-    // c. 段场景字段 → 场景图：夜戏优先 `场景名·夜`，没有夜图则回落基准图
-    const scene = (seg.scene ?? '').trim()
-    if (scene) {
-      const sceneAssets = assets.filter((a) => a.kind === 'scene')
-      const baseName = sceneBaseName(scene)
-      const dayAssets = sceneAssets.filter((a) => !isNightSceneName(a.name) && a.features['variant'] !== 'night')
-      const exact = (name: string): ImageEntry | null => latestEntry(sceneAssets.filter((a) => a.name === name))
-      const containment = (rows: AssetRow[], target: string): ImageEntry | null => {
-        const names = [...new Set(rows.map((a) => a.name))]
-        let bestName: string | null = null
-        let bestScore = 0
-        for (const name of names) {
-          const score = name === target ? 2 : name.includes(target) || target.includes(name) ? 1 : 0
-          if (score === 0) continue
-          if (bestName === null || score > bestScore || (score === bestScore && name.length < bestName.length)) {
-            bestName = name
-            bestScore = score
-          }
-        }
-        return bestName ? latestEntry(rows.filter((a) => a.name === bestName)) : null
-      }
-      const night = isNightSceneSegment(scene, extractionScenes(db), prompt)
-      const entry = night
-        ? exact(nightSceneName(baseName)) ?? exact(baseName) ?? containment(dayAssets, baseName)
-        : exact(baseName) ?? containment(dayAssets, scene)
-      if (entry) add(entry.asset.id, entry.asset.name, entry.image, `场景:${scene}`, false)
-    }
-
-    // c. 提示词正文里出现的道具名，按首次出现位置排序
     if (prompt) {
       const propAssets = assets.filter((a) => a.kind === 'prop')
       const names = [...new Set(propAssets.map((a) => a.name))]
       const picked: { name: string; at: number; entry: ImageEntry }[] = []
       for (const name of names) {
+        if (manualPropNames.has(name)) continue
         const at = prompt.indexOf(name)
         if (at < 0) continue
         const entry = latestEntry(propAssets.filter((a) => a.name === name))
@@ -291,19 +549,23 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       }
       picked.sort((a, b) => a.at - b.at || a.name.localeCompare(b.name, 'zh-Hans-CN'))
       for (const item of picked) {
-        add(item.entry.asset.id, item.entry.asset.name, item.entry.image, `道具:${item.entry.asset.name}`, false)
+        if (!add(item.entry.asset, item.entry.image, `道具:${item.entry.asset.name}`, false)) {
+          warnings.push(`道具「${item.entry.asset.name}」因参考图已满 ${capability.maxImages} 张被丢弃`)
+        }
       }
     }
 
-    const warnings: string[] = []
-    const total = refs.length
-    if (total === 0) warnings.push('本段还没有可用参考图')
-    if (total > MAX_REFS) warnings.push(`参考图 ${total} 张，超过 ${MAX_REFS} 张上限，多余会被忽略`)
-    const capped = refs.slice(0, MAX_REFS).map((ref, i) => ({ ...ref, order: i + 1 }))
-    for (const ref of capped) {
+    if (refs.length === 0) warnings.push('本段还没有可用参考图')
+    for (const ref of refs) {
       if (!ref.exists) warnings.push(`@图片${ref.order} 缺图：${ref.name}`)
     }
-    return { refs: capped, warnings }
+    const ordered = refs.map((ref, i) => ({ ...ref, order: i + 1 }))
+    return {
+      refs: ordered,
+      warnings,
+      ...(sceneRes.blocking ? { blocking: sceneRes.blocking } : {}),
+      capability
+    }
   }
 
   return {
@@ -396,10 +658,10 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       return { segmentNo, cast: assetIds }
     },
 
-    manifest({ projectPath, segmentNo }) {
+    manifest({ projectPath, segmentNo, profileId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      return resolveManifest(db, projectPath, segmentNo)
+      return resolveManifest(db, projectPath, segmentNo, profileId)
     },
 
     consistency({ projectPath }) {

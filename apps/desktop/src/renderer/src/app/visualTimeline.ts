@@ -15,6 +15,7 @@ export interface ShotLike {
 
 export interface SegmentLike {
   no: number
+  scene?: string | null
   status: string
   version: number
   timing: { requestedSec: number; frames?: number; actualSec: number; contentSec: number }

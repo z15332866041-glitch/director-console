@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { DB_DIR, DB_FILE, openDatabase } from '../db/database'
 import { initRepo } from './workspaceService'
-import { createAssetService } from './assetService'
+import { assertSegmentScene, createAssetService } from './assetService'
 
 type Projects = ReturnType<typeof createProjectService>
 
@@ -142,8 +142,8 @@ describe('assetService', () => {
     setPrompt(projects, project, '赵建飞拿起牛皮纸袋，走出便利店门口。')
 
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
-    expect(m.refs.map((r) => r.source)).toEqual(['角色:赵建飞', '场景:便利店门口', '道具:牛皮纸袋'])
-    expect(m.refs.map((r) => r.name)).toEqual(['赵建飞', '便利店门口', '牛皮纸袋'])
+    expect(m.refs.map((r) => r.source)).toEqual(['场景:便利店门口', '角色:赵建飞', '道具:牛皮纸袋'])
+    expect(m.refs.map((r) => r.name)).toEqual(['便利店门口', '赵建飞', '牛皮纸袋'])
     expect(m.refs.map((r) => r.manual)).toEqual([false, false, false])
     expect(m.refs.every((r) => r.exists)).toBe(true)
     expect(m.warnings).toEqual([])
@@ -161,8 +161,8 @@ describe('assetService', () => {
     setPrompt(projects, project, '小明拿起手机。')
 
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
-    expect(m.refs.map((r) => r.source)).toEqual(['手动', '场景:客厅', '道具:手机'])
-    expect(m.refs[0]?.manual).toBe(true)
+    expect(m.refs.map((r) => r.source)).toEqual(['场景:客厅', '手动', '道具:手机'])
+    expect(m.refs.find((r) => r.manual)?.name).toBe('小明')
     // 手动图和自动图是同一张时只保留手动那条
     expect(m.refs.filter((r) => r.path === xiao.images[0])).toHaveLength(1)
     projects.close({ path: project.path })
@@ -306,6 +306,93 @@ describe('assetService', () => {
   it('rejects unknown asset binding', async () => {
     const { projects, project, assets } = await setup()
     expect(() => assets.bind({ projectPath: project.path, segmentNo: 1, assetIds: ['nope'] })).toThrowError(/找不到资产/)
+    projects.close({ path: project.path })
+  })
+
+  it('缺场景图时 manifest 返回 MISSING_SCENE，生成门禁抛错', async () => {
+    const { projects, project, assets } = await setup()
+    seedAsset(projects, project, 'character', '小明')
+    addShot(projects, project, '小明', 2)
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
+    expect(m.blocking?.code).toBe('MISSING_SCENE')
+    expect(m.blocking?.message).toContain('缺场景图')
+    const db = dbOf(projects, project)
+    expect(() => assertSegmentScene(db, project.path, 1)).toThrowError(/缺场景图/)
+    projects.close({ path: project.path })
+  })
+
+  it('「待确认场景」按缺场景拒绝，并提示去确认场景', async () => {
+    const { projects, project, assets } = await setup()
+    setScene(projects, project, '待确认场景')
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
+    expect(m.blocking?.code).toBe('MISSING_SCENE')
+    expect(m.blocking?.message).toContain('剧本/分镜页确认场景')
+    projects.close({ path: project.path })
+  })
+
+  it('手动 cast 里的场景资产也算场景', async () => {
+    const { projects, project, assets } = await setup()
+    const scene = seedAsset(projects, project, 'scene', '客厅')
+    assets.bind({ projectPath: project.path, segmentNo: 1, assetIds: [scene.id] })
+    setScene(projects, project, '完全不同的名字')
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
+    expect(m.blocking).toBeUndefined()
+    expect(m.refs[0]).toMatchObject({ name: '客厅', source: '手动', manual: true })
+    projects.close({ path: project.path })
+  })
+
+  it('参考图满位时道具直接丢弃并记 warning，不阻塞生成', async () => {
+    const { projects, project, assets } = await setup()
+    seedAsset(projects, project, 'scene', '客厅')
+    setScene(projects, project, '客厅')
+    for (let i = 1; i <= 8; i++) {
+      seedAsset(projects, project, 'character', `角色${i}`)
+      addShot(projects, project, `角色${i}`, i + 1)
+    }
+    seedAsset(projects, project, 'prop', '牛皮纸袋')
+    setPrompt(projects, project, '角色1拿起牛皮纸袋。')
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
+    expect(m.refs).toHaveLength(9)
+    expect(m.refs.some((r) => r.source.startsWith('道具:'))).toBe(false)
+    expect(m.warnings.join()).toContain('道具「牛皮纸袋」因参考图已满 9 张被丢弃')
+    expect(m.blocking).toBeUndefined()
+    projects.close({ path: project.path })
+  })
+
+  it('Seedance 2.5 档案允许 30 张参考图', async () => {
+    const { projects, project, assets } = await setup()
+    const db = dbOf(projects, project)
+    db.prepare(
+      "INSERT INTO workflow_profile (id, name, provider, workflow_id, slot_policy, mapping, capability) VALUES ('wf-25', 'Seedance 2.5', 'runninghub', 'w', 'derive', '[]', NULL)"
+    ).run()
+    seedAsset(projects, project, 'scene', '客厅')
+    setScene(projects, project, '客厅')
+    for (let i = 1; i <= 12; i++) {
+      seedAsset(projects, project, 'character', `角色${i}`)
+      addShot(projects, project, `角色${i}`, i + 1)
+    }
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1, profileId: 'wf-25' })
+    expect(m.capability.maxImages).toBe(30)
+    expect(m.refs).toHaveLength(13)
+    projects.close({ path: project.path })
+  })
+
+  it('Wan3.0 档案按 10 张截断', async () => {
+    const { projects, project, assets } = await setup()
+    const db = dbOf(projects, project)
+    db.prepare(
+      "INSERT INTO workflow_profile (id, name, provider, workflow_id, slot_policy, mapping, capability) VALUES ('wf-wan', 'Wan3.0', 'runninghub', 'w', 'derive', '[]', NULL)"
+    ).run()
+    seedAsset(projects, project, 'scene', '客厅')
+    setScene(projects, project, '客厅')
+    for (let i = 1; i <= 15; i++) {
+      seedAsset(projects, project, 'character', `角色${i}`)
+      addShot(projects, project, `角色${i}`, i + 1)
+    }
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1, profileId: 'wf-wan' })
+    expect(m.capability.maxImages).toBe(10)
+    expect(m.refs).toHaveLength(10)
+    expect(m.warnings.join()).toContain('超过 10 张上限')
     projects.close({ path: project.path })
   })
 })

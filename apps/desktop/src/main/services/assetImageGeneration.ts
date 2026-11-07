@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { appError, buildNightScenePrompt, isNightSceneName, sceneBaseName } from '@dc/contracts'
+import { appError, buildNightScenePrompt, buildPropPrompt, isNightSceneName, sceneBaseName } from '@dc/contracts'
 import type { ImageGenProvider, ImageService } from './imageService'
 import { parseAssetFeatures } from './extractionAssetSync'
 
@@ -62,8 +62,6 @@ interface PlanRow {
   features: Record<string, unknown>
 }
 
-const PROP_BACKGROUND_CONSTRAINT = '白底或透明背景，单件物品居中，无人物，无文字'
-
 function parseImages(raw: unknown): { path: string }[] {
   if (!raw) return []
   try {
@@ -76,11 +74,7 @@ function parseImages(raw: unknown): { path: string }[] {
 
 /** 物品图：提示词没写背景要求时补一句，保证产出可直接当参考图。 */
 export function buildPropImagePrompt(prompt: string): string {
-  const text = prompt.trim()
-  if (!text) return PROP_BACKGROUND_CONSTRAINT
-  // 只认真正的背景要求；「白底蓝边搪瓷缸」这种外观描述不算
-  if (/白底背景|纯白背景|白色背景|透明背景|无背景|抠图/.test(text)) return text
-  return `${text}；${PROP_BACKGROUND_CONSTRAINT}`
+  return buildPropPrompt(prompt)
 }
 
 function isNightVariant(row: PlanRow): boolean {

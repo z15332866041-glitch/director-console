@@ -14,7 +14,14 @@ export interface ExecutorDeps {
   getDb: (path: string) => DatabaseSync | null
   client: RunningHubClient
   download?: (url: string) => Promise<Buffer>
-  onUsage?: (info: { projectPath: string; taskId: string; segmentNo: number; elapsedMs: number; costCoins?: number }) => void
+  onUsage?: (info: {
+    projectPath: string
+    taskId: string
+    segmentNo: number
+    elapsedMs: number
+    costCoins?: number
+    durationSec?: number
+  }) => void
   silencePath?: string
 }
 
@@ -113,6 +120,12 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
   return async (task) => {
     const db = deps.getDb(projectPath)
     if (!db) return { ok: false, code: 'PROJECT_NOT_FOUND', message: '项目未打开' }
+    /** 取消只停本地队列/落库；已提交到 RunningHub 的远程任务无法退款，仍会在远端跑完。 */
+    const isCancelled = (): boolean =>
+      (db.prepare('SELECT state FROM generation WHERE id = ?').get(task.id) as { state?: string } | undefined)?.state ===
+      'cancelled'
+    const cancelledResult = { ok: false as const, cancelled: true, code: 'CANCELLED', message: '任务已中断，本地不再落库/记账' }
+    if (isCancelled()) return cancelledResult
     const gen = db
       .prepare('SELECT workflow_profile_id FROM generation WHERE id = ?')
       .get(task.id) as { workflow_profile_id: string | null } | undefined
@@ -212,10 +225,31 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       })
     }
 
+    if (isCancelled()) return cancelledResult
     const created = await deps.client.createTask({ workflowId: profile.workflow_id, nodeInfoList })
     if (!created.ok) return { ok: false, code: created.error.code, message: created.error.message, retryable: created.error.retryable }
 
-    const done = await deps.client.waitFor(created.data)
+    // 等待期间每 2s 查一次取消标记：中断时调用 RunningHub cancel，取消成功不扣费
+    let pollTimer: NodeJS.Timeout | null = null
+    const stopped = new Promise<null>((resolve) => {
+      pollTimer = setInterval(() => {
+        if (isCancelled()) {
+          if (pollTimer) clearInterval(pollTimer)
+          resolve(null)
+        }
+      }, 2000)
+    })
+    const done = await Promise.race([deps.client.waitFor(created.data), stopped])
+    if (pollTimer) clearInterval(pollTimer)
+    if (done === null) {
+      await deps.client.cancel(created.data)
+      return cancelledResult
+    }
+    // 等待结束（无论成功/失败）先看本地是否已中断：已中断则跳过下载、落库与用量记账
+    if (isCancelled()) {
+      await deps.client.cancel(created.data)
+      return cancelledResult
+    }
     if (!done.ok) return { ok: false, code: done.error.code, message: done.error.message, retryable: done.error.retryable }
     if (done.data.status === 'failed') {
       const msg = done.data.error ?? 'RunningHub 任务失败'
@@ -250,6 +284,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       taskId: created.data,
       segmentNo: task.segmentNo,
       elapsedMs: Date.now() - startedAt,
+      ...(typeof durationMeta['targetSec'] === 'number' ? { durationSec: durationMeta['targetSec'] as number } : {}),
       ...(typeof done.data.costCoins === 'number' ? { costCoins: done.data.costCoins } : {})
     })
     return { ok: true, file: rel }

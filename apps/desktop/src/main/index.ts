@@ -490,22 +490,46 @@ if (!gotLock) {
       return sidecar
     })
     registerPreflightChannels(createPreflightService({ getDb: (p) => projectService.getDb(p) }), auditService)
-    const generationService = createGenerationService({ getDb: (p) => projectService.getDb(p) })
     const assetService = createAssetService({ getDb: (p) => projectService.getDb(p) })
-    const batchService = createBatchService({
+    const generationService = createGenerationService({
       getDb: (p) => projectService.getDb(p),
-      generation: generationService,
-      audioRefs: (projectPath, segmentNo) => {
+      // 单段生成也要走同一套参考图/音频解析：场景图 → 角色 → 道具，并受档案能力截断
+      referencesFor: (projectPath, segmentNo, profileId) => {
         try {
-          return audioAssignService.allocateSegment({ projectPath, segmentNo }).clips.map((c) => c.path)
+          return assetService
+            .manifest({ projectPath, segmentNo, ...(profileId ? { profileId } : {}) })
+            .refs.filter((r) => r.exists)
+            .map((r) => r.path)
         } catch {
           return []
         }
       },
-      references: (projectPath, segmentNo) => {
+      audioRefsFor: (projectPath, segmentNo, profileId) => {
+        try {
+          return audioAssignService
+            .allocateSegment({ projectPath, segmentNo, ...(profileId ? { profileId } : {}) })
+            .clips.map((c) => c.path)
+        } catch {
+          return []
+        }
+      }
+    })
+    const batchService = createBatchService({
+      getDb: (p) => projectService.getDb(p),
+      generation: generationService,
+      audioRefs: (projectPath, segmentNo, profileId) => {
+        try {
+          return audioAssignService
+            .allocateSegment({ projectPath, segmentNo, ...(profileId ? { profileId } : {}) })
+            .clips.map((c) => c.path)
+        } catch {
+          return []
+        }
+      },
+      references: (projectPath, segmentNo, profileId) => {
         try {
           return assetService
-            .manifest({ projectPath, segmentNo })
+            .manifest({ projectPath, segmentNo, ...(profileId ? { profileId } : {}) })
             .refs.filter((r) => r.exists)
             .map((r) => r.path)
         } catch {
@@ -553,7 +577,11 @@ if (!gotLock) {
             provider: 'runninghub',
             refId: info.taskId,
             ...(typeof info.costCoins === 'number' ? { costAmount: info.costCoins, costUnit: 'coins' } : {}),
-            meta: { segmentNo: info.segmentNo, elapsedMs: info.elapsedMs }
+            meta: {
+              segmentNo: info.segmentNo,
+              elapsedMs: info.elapsedMs,
+              ...(typeof info.durationSec === 'number' ? { durationSec: info.durationSec } : {})
+            }
           })
         }
       })

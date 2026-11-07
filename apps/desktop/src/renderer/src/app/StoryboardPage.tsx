@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { PENDING_SCENE } from '@dc/contracts'
 import type { Project, ShotDraft } from '@dc/contracts'
 import { Button, Input } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
@@ -280,6 +281,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
 
   const totalShots = draft.length
   const totalSec = segments.reduce((a, s) => a + (Number(s.timing?.actualSec) || 0), 0)
+  const pendingSceneNos = segments.filter((s) => s.scene === PENDING_SCENE).map((s) => s.no)
   const editRow = editIdx !== null ? rows[editIdx] : undefined
   const editDraft = editIdx !== null ? draft[editIdx] : undefined
 
@@ -354,6 +356,15 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
         </span>
       </div>
 
+      {pendingSceneNos.length > 0 ? (
+        <div className="panel-inner">
+          <p className="issue-warn">
+            第 {pendingSceneNos.join('、')} 段场景未确认（已标为「{PENDING_SCENE}」）：请点开镜头确认 sceneIndex 或到剧本页补场景；
+            生成入口会把这些段当缺场景拒绝。
+          </p>
+        </div>
+      ) : null}
+
       {result?.notes.length ? (
         <div className="panel-inner">
           <h3>建议确认</h3>
@@ -399,6 +410,18 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
                   <div className="vis-tl-head">
                     <strong>第 {seg.no} 段</strong>
                     <span className={`tag ${STATUS_TAG[statusTone(seg.status)] ?? 'tag'}`}>{statusLabel(seg.status)}</span>
+                    {seg.scene ? (
+                      <span
+                        className={seg.scene === PENDING_SCENE ? 'tag tag-warn' : 'tag'}
+                        title="本段场景：参考图按 场景 → 角色 → 道具 排序"
+                      >
+                        {seg.scene}
+                      </span>
+                    ) : (
+                      <span className="tag tag-danger" title="本段没有场景，生成会被拒绝">
+                        缺场景
+                      </span>
+                    )}
                     {genLabel ? (
                       <span className="muted" title="生成时长 = 本段内容时长 + 前后各 0.5s 气口，封顶 15s；工作流没有时长槽时以工作流默认值为准">
                         {genLabel}

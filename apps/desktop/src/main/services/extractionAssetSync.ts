@@ -1,3 +1,4 @@
+import { sanitizePropPrompt } from '@dc/contracts'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
@@ -133,7 +134,8 @@ export function syncExtractionAssets(db: DatabaseSync, extraction: ScriptExtract
 
   for (const prop of extraction.props ?? []) {
     const name = prop.name.trim()
-    const prompt = (prop.prompt ?? '').trim()
+    const rawPrompt = (prop.prompt ?? '').trim()
+    const prompt = sanitizePropPrompt(rawPrompt)
     if (!name || !prompt) continue
     const scene = (prop.scene ?? '').trim()
     const features = { prompt, kind: 'prop', source: 'extraction', ...(scene ? { scene } : {}) }

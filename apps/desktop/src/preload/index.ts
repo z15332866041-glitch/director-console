@@ -104,9 +104,9 @@ const api = {
     update: (input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.update, input),
     remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.remove, input),
-    allocate: (input: { projectPath: string; segmentNo: number; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<DcResult<unknown>> =>
+    allocate: (input: { projectPath: string; segmentNo: number; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'; profileId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.allocate, input),
-    allocateAll: (input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<DcResult<unknown>> =>
+    allocateAll: (input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'; profileId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.allocateAll, input),
     exportAudio: (input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.exportAudio, input)
@@ -179,7 +179,12 @@ const api = {
     importRemote: (input: { projectPath: string; name: string; workflowId: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.workflow.importRemote, input),
     update: (input: { projectPath: string; id: string; slots: unknown[] }): Promise<DcResult<unknown>> =>
-      invoke(IPC.workflow.update, input)
+      invoke(IPC.workflow.update, input),
+    setCapability: (input: {
+      projectPath: string
+      id: string
+      capability: { maxImages?: number; maxAudioClips?: number; maxAudioSeconds?: number }
+    }): Promise<DcResult<unknown>> => invoke(IPC.workflow.setCapability, input)
   },
   asset: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.asset.list, input),
@@ -208,7 +213,7 @@ const api = {
         ipcRenderer.removeListener(IPC.event.progress, listener)
       }
     },
-    manifest: (input: { projectPath: string; segmentNo: number }): Promise<DcResult<unknown>> =>
+    manifest: (input: { projectPath: string; segmentNo: number; profileId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.manifest, input),
     consistency: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.consistency, input)

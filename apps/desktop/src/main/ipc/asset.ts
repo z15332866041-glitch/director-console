@@ -59,7 +59,7 @@ export function registerAssetChannels(
   register(IPC.asset.gap, project, ({ projectPath }) => svc.gap({ projectPath }))
   register(
     IPC.asset.manifest,
-    project.extend({ segmentNo: z.number().int().positive() }),
+    project.extend({ segmentNo: z.number().int().positive(), profileId: z.string().optional() }),
     (input) => svc.manifest(input)
   )
   register(IPC.asset.consistency, project, ({ projectPath }) => svc.consistency({ projectPath }))

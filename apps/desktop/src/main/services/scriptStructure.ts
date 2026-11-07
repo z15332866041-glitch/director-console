@@ -129,6 +129,29 @@ export function normalizeExtractionAppearance(extraction: ScriptExtraction): Scr
 }
 
 /**
+ * 抽取阶段兜底：场景没有 prompt 时按场景名 + 故事设定补一条占位提示词，
+ * 保证资产页能直接一键生成；已有 prompt 原样保留，不覆盖用户/模型写好的内容。
+ */
+export function fillMissingScenePrompts(extraction: ScriptExtraction): ScriptExtraction {
+  const setting = resolveStorySetting(extraction.setting)
+  const place = [setting.era, setting.country, setting.region].filter(Boolean).join('')
+  let changed = false
+  const scenes = extraction.scenes.map((scene) => {
+    if (scene.prompt?.trim()) return scene
+    changed = true
+    const parts = [
+      place ? `${place}` : '',
+      scene.name.trim(),
+      scene.light?.trim() ? scene.light.trim() : '',
+      scene.mood?.trim() ? `${scene.mood.trim()}氛围` : '',
+      '环境空镜，无人物'
+    ].filter(Boolean)
+    return { ...scene, prompt: parts.join('，') }
+  })
+  return changed ? { ...extraction, scenes } : extraction
+}
+
+/**
  * 合并同名场景：同一地点多次出现时只保留一条，昼夜需求取并集。
  * 名称做去空白/全半角括号归一后再比较，避免「便利店门口」「便利店门口 」被当成两个场景。
  */

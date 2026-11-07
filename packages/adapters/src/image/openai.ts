@@ -80,6 +80,11 @@ export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
       const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 120_000)
       try {
         const refs = req.references ?? []
+        if (refs.length > 0 && /apihub\.agnes-ai\.com/.test(opts.baseUrl)) {
+          return err(
+            appError('validate', 'VALIDATION', 'Agnes 网关不支持图生图：请在设置切换为「Agnes（原生）」并填写 agnes-ai.cn 的 Key')
+          )
+        }
         const explicitSize = Boolean(req.size)
         let request = buildRequest(refs, req.prompt, req.size ?? opts.size ?? '1024x1024', undefined)
         let res = await fetchImpl(request.url, {

@@ -140,7 +140,10 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
         model: text(raw.model, DEFAULTS.model),
         headers: decryptHeaders(raw.headersCipher, opts.crypto),
         ...(proxy ? { proxy } : {}),
-        imageProvider: image.id,
+        imageProvider:
+          image.id === 'agnes' && typeof raw.imageBaseUrl === 'string' && raw.imageBaseUrl.includes('apihub.agnes-ai.com')
+            ? 'agnes-gateway'
+            : image.id,
         imageBaseUrl: text(raw.imageBaseUrl, image.defaultBaseUrl),
         imageModel: text(raw.imageModel, image.defaultModel),
         imageHeaders: decryptHeaders(raw.imageHeadersCipher, opts.crypto),

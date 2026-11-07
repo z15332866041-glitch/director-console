@@ -1,7 +1,7 @@
 /** 生成页镜头墙的纯逻辑：段 + 生成任务 + 审批 → 卡片；筛选/搜索/统计。无 DOM，便于单测。 */
 
-export type SegState = 'ok' | 'waiting' | 'running' | 'failed' | 'idle'
-export type SegFilter = 'all' | 'running' | 'failed' | 'waiting' | 'idle'
+export type SegState = 'ok' | 'waiting' | 'running' | 'failed' | 'cancelled' | 'idle'
+export type SegFilter = 'all' | 'running' | 'failed' | 'cancelled' | 'waiting' | 'idle'
 
 export interface SegmentLike {
   no: number
@@ -47,6 +47,7 @@ export const SEG_FILTERS: { key: SegFilter; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'running', label: '生成中' },
   { key: 'failed', label: '失败' },
+  { key: 'cancelled', label: '已中断' },
   { key: 'waiting', label: '待审批' },
   { key: 'idle', label: '待生成' }
 ]
@@ -56,6 +57,7 @@ export const STATE_LABEL: Record<SegState, string> = {
   waiting: '待审批',
   running: '生成中',
   failed: '失败',
+  cancelled: '已中断',
   idle: '待生成'
 }
 
@@ -64,6 +66,7 @@ export const STATE_BADGE: Record<SegState, string> = {
   waiting: 'b-wait',
   running: 'b-run',
   failed: 'b-bad',
+  cancelled: 'b-idle',
   idle: 'b-idle'
 }
 
@@ -79,7 +82,8 @@ function stateOf(task: GenTaskLike | undefined, verdict: string | null): SegStat
   if (!task) return 'idle'
   const s = task.state
   if (s === 'queued' || s === 'running') return 'running'
-  if (s === 'failed' || s === 'cancelled') return 'failed'
+  if (s === 'failed') return 'failed'
+  if (s === 'cancelled') return 'cancelled'
   if (s === 'done') {
     if (verdict === 'pass') return 'ok'
     if (verdict === 'reject') return 'failed'
@@ -137,7 +141,7 @@ export function filterSegmentCards(cards: SegmentCard[], filter: SegFilter, quer
 }
 
 export function summarize(cards: SegmentCard[]): Record<SegState | 'total', number> {
-  const out: Record<SegState | 'total', number> = { total: cards.length, ok: 0, waiting: 0, running: 0, failed: 0, idle: 0 }
+  const out: Record<SegState | 'total', number> = { total: cards.length, ok: 0, waiting: 0, running: 0, failed: 0, cancelled: 0, idle: 0 }
   for (const c of cards) out[c.state] += 1
   return out
 }
@@ -149,6 +153,7 @@ export function cardHint(card: SegmentCard): string {
     return card.errorMessage || card.errorCode || '失败'
   }
   if (card.state === 'running') return '生成中…'
+  if (card.state === 'cancelled') return '已中断（远程任务无法退款）'
   if (card.state === 'idle') return '还没有生成任务'
   if (card.state === 'waiting') return '出片待审批'
   return '已通过'

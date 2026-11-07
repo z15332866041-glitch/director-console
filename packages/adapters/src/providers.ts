@@ -1,6 +1,7 @@
 import { appError } from '@dc/contracts'
 import type { ProviderId } from '@dc/contracts'
 import { createOpenAiImage } from './image/openai'
+import { createAgnesImage } from './image/agnes'
 import type { ImageProvider } from './image/openai'
 import { createRunningHubClient } from './runninghub/client'
 import type { RunningHubClient } from './runninghub/client'
@@ -12,7 +13,7 @@ import type { RunningHubClient } from './runninghub/client'
  */
 
 /** 生图协议：决定使用哪个适配器实现 */
-export type ImageProtocol = 'openai-images'
+export type ImageProtocol = 'openai-images' | 'agnes-native'
 /** 生视频协议：决定使用哪个适配器实现 */
 export type VideoProtocol = 'runninghub'
 
@@ -63,6 +64,16 @@ export const IMAGE_PROVIDERS: readonly ImageProviderEntry[] = [
   {
     id: 'agnes',
     label: 'Agnes',
+    protocol: 'agnes-native',
+    defaultBaseUrl: 'https://api.agnes-ai.cn/v1',
+    defaultModel: 'agnes-image-2.5-flash',
+    models: ['agnes-image-2.5-flash', 'agnes-image-2.1-flash'],
+    keyProvider: 'agnes',
+    keyFallbacks: ['openai']
+  },
+  {
+    id: 'agnes-gateway',
+    label: 'Agnes 网关（仅文生图）',
     protocol: 'openai-images',
     defaultBaseUrl: 'https://apihub.agnes-ai.com/v1',
     defaultModel: 'agnes-image-2.1-flash',
@@ -154,6 +165,8 @@ export function createImageProvider(entry: ImageProviderEntry, opts: ImageAdapte
   switch (entry.protocol) {
     case 'openai-images':
       return createOpenAiImage({ ...opts, id: entry.id })
+    case 'agnes-native':
+      return createAgnesImage({ ...opts, id: entry.id })
   }
   throw appError('validate', 'VALIDATION', `未知的生图协议：${String(entry.protocol)}`)
 }

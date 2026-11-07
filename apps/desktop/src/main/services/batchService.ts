@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import type { GenerationService } from './generationService'
+import { assertSegmentScene } from './assetService'
 
 export interface BatchInfo {
   id: string
@@ -35,8 +36,8 @@ export interface BatchService {
 export function createBatchService(deps: {
   getDb: (path: string) => DatabaseSync | null
   generation: GenerationService
-  audioRefs?: (projectPath: string, segmentNo: number) => string[]
-  references?: (projectPath: string, segmentNo: number) => string[]
+  audioRefs?: (projectPath: string, segmentNo: number, profileId?: string) => string[]
+  references?: (projectPath: string, segmentNo: number, profileId?: string) => string[]
 }): BatchService {
   function parse(row: Record<string, unknown>): BatchInfo {
     const range = row['range'] ? (JSON.parse(String(row['range'])) as BatchRange) : { from: 0, to: 0, taskIds: [] }
@@ -74,18 +75,25 @@ export function createBatchService(deps: {
       }[]
       if (segs.length === 0) throw appError('validate', 'VALIDATION', '该范围没有分段')
 
-      const taskIds: string[] = []
+      // 先整批校验提示词与场景图，避免中途失败留下半批 queued 任务
+      const prompts = new Map<number, string>()
       for (const seg of segs) {
         const rev = db
           .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
           .get(seg.id) as { text: string } | undefined
         if (!rev?.text) throw appError('validate', 'VALIDATION', `第 ${seg.no} 段没有提示词，先渲染`)
-        const audio = deps.audioRefs?.(projectPath, seg.no) ?? []
-        const refs = deps.references?.(projectPath, seg.no) ?? []
+        assertSegmentScene(db, projectPath, seg.no)
+        prompts.set(seg.no, rev.text)
+      }
+
+      const taskIds: string[] = []
+      for (const seg of segs) {
+        const audio = deps.audioRefs?.(projectPath, seg.no, profileId) ?? []
+        const refs = deps.references?.(projectPath, seg.no, profileId) ?? []
         const task = deps.generation.enqueue({
           projectPath,
           segmentNo: seg.no,
-          prompt: rev.text,
+          prompt: prompts.get(seg.no) ?? '',
           ...(profileId ? { profileId } : {}),
           ...(audio.length ? { audioRefs: audio } : {}),
           ...(refs.length ? { references: refs } : {})

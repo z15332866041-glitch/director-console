@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { appError } from '@dc/contracts'
+import { appError, buildPropPrompt } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 
 export interface ImageGenProvider {
@@ -110,6 +110,8 @@ export function createImageService(deps: {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
+      // 道具图只画物品本身：去掉环境从句并强制白底/无桌面约束，避免把桌子带进画面
+      const effectivePrompt = kind === 'prop' ? buildPropPrompt(prompt) : prompt
       const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
 
@@ -124,7 +126,7 @@ export function createImageService(deps: {
       const referencesUsed = mergeReferences(projectPath, [explicitRefs, implicit])
 
       const result = await provider.generate({
-        prompt,
+        prompt: effectivePrompt,
         references: referencesUsed,
         ...(size ? { size } : {}),
         ...(ratio ? { ratio } : {})
@@ -149,7 +151,7 @@ export function createImageService(deps: {
 
       const id = existing?.id ?? randomUUID()
       const features = JSON.stringify({
-        prompt,
+        prompt: effectivePrompt,
         provider: provider.id,
         references: referencesUsed.length,
         kind,
