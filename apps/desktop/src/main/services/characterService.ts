@@ -244,11 +244,18 @@ export interface ExtractedCharacterInput {
   name: string
   aliases?: string[]
   appearance?: string
+  voicePrompt?: string
+  voicePreview?: string
+}
+
+function isBlank(value: unknown): boolean {
+  return typeof value !== 'string' || !value.trim()
 }
 
 /**
  * 把剧本抽取里的角色写回角色表：已有角色只补别名 / 外形（不动用户选的重要度），
  * 没有的角色按配角插入。返回写入条数，供 saveExtraction 汇报。
+ * 音色提示词与试听文本只在空值时补，绝不覆盖用户手改。
  */
 export function applyExtractedCharacters(db: DatabaseSync, characters: ExtractedCharacterInput[]): number {
   const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
@@ -263,13 +270,16 @@ export function applyExtractedCharacters(db: DatabaseSync, characters: Extracted
       ? c.aliases.map((a) => String(a).trim()).filter(Boolean)
       : []
     const appearance = typeof c.appearance === 'string' ? c.appearance.trim() : ''
-    // 旁白（含抽取出的叙述者/画外音）只补别名，不写外形、不单独建角色
+    const voicePrompt = typeof c.voicePrompt === 'string' ? c.voicePrompt.trim() : ''
+    const voicePreview = typeof c.voicePreview === 'string' ? c.voicePreview.trim() : ''
+    // 旁白（含抽取出的叙述者/画外音）只补别名与音色，不写外形、不单独建角色
     if (narrator && (narratorNames.has(name) || isNarratorSpeaker(name, [...narratorNames]))) {
       const merged = [...new Set([...narrator.aliases, name, ...aliases])].filter((a) => a && a !== NARRATOR_NAME)
       if (merged.length) {
         db.prepare('UPDATE character SET aliases = ? WHERE id = ?').run(JSON.stringify(merged), narrator.id)
         narrator.aliases = merged
       }
+      fillVoiceFields(db, narrator.id, voicePrompt, voicePreview)
       written++
       continue
     }
@@ -278,12 +288,39 @@ export function applyExtractedCharacters(db: DatabaseSync, characters: Extracted
       db.prepare(
         'UPDATE character SET aliases = COALESCE(?, aliases), appearance = COALESCE(?, appearance) WHERE id = ?'
       ).run(aliases.length ? JSON.stringify(aliases) : null, appearance || null, existing.id)
+      fillVoiceFields(db, existing.id, voicePrompt, voicePreview)
     } else {
       db.prepare(
-        'INSERT INTO character (id, project_id, name, aliases, importance, appearance) VALUES (?, ?, ?, ?, ?, ?)'
-      ).run(randomUUID(), project.id, name, JSON.stringify(aliases), 'support', appearance || null)
+        'INSERT INTO character (id, project_id, name, aliases, importance, appearance, voice_prompt, voice_preview) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        randomUUID(),
+        project.id,
+        name,
+        JSON.stringify(aliases),
+        'support',
+        appearance || null,
+        voicePrompt || null,
+        voicePreview || null
+      )
     }
     written++
   }
   return written
+}
+
+/** 只补空值：用户手改过的音色提示词/试听文本一律保留。 */
+function fillVoiceFields(db: DatabaseSync, id: string, voicePrompt: string, voicePreview: string): void {
+  if (!voicePrompt && !voicePreview) return
+  const current = db.prepare('SELECT voice_prompt, voice_preview FROM character WHERE id = ?').get(id) as
+    | { voice_prompt: string | null; voice_preview: string | null }
+    | undefined
+  if (!current) return
+  const nextPrompt = isBlank(current.voice_prompt) && voicePrompt ? voicePrompt : null
+  const nextPreview = isBlank(current.voice_preview) && voicePreview ? voicePreview : null
+  if (!nextPrompt && !nextPreview) return
+  db.prepare('UPDATE character SET voice_prompt = COALESCE(?, voice_prompt), voice_preview = COALESCE(?, voice_preview) WHERE id = ?').run(
+    nextPrompt,
+    nextPreview,
+    id
+  )
 }

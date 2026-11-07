@@ -119,6 +119,24 @@ describe('llmConfigService', () => {
     expect(saved.imageModel).toBe(next.defaultModel)
   })
 
+  it('defaults the audio provider to minimax-cn from the registry', () => {
+    const c = svc().get()
+    expect(c.audioProvider).toBe('minimax-cn')
+    expect(c.audioBaseUrl).toBe('https://api.minimaxi.com/v1')
+  })
+
+  it('persists audio provider settings and resets the base url on region switch', () => {
+    const { filePath, service } = svcAt()
+    service.set({ audioProvider: 'minimax-cn' })
+    expect(service.get().audioBaseUrl).toBe('https://api.minimaxi.com/v1')
+    service.set({ audioBaseUrl: 'https://custom-audio.mock.local/v1' })
+    const reloaded = createLlmConfigService({ filePath }).get()
+    expect(reloaded.audioProvider).toBe('minimax-cn')
+    expect(reloaded.audioBaseUrl).toBe('https://custom-audio.mock.local/v1')
+    expect(() => service.set({ audioProvider: 'nope' })).toThrowError(/未知的音色设计供应商/)
+    expect(() => service.set({ audioBaseUrl: 'ftp://x' })).toThrowError(/http/)
+  })
+
   it('encrypts extra headers', () => {
     const { filePath } = svcAt()
     const s = createLlmConfigService({ filePath, crypto })

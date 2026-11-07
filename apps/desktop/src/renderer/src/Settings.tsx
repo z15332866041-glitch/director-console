@@ -34,13 +34,25 @@ interface VideoProviderView {
   keyFallbacks: ProviderId[]
 }
 
+interface AudioProviderView {
+  id: string
+  label: string
+  protocol: string
+  region: 'cn' | 'intl'
+  defaultBaseUrl: string
+  baseUrlFallbacks: string[]
+  keyProvider: ProviderId
+  keyFallbacks: ProviderId[]
+}
+
 interface ProviderCatalog {
   image: ImageProviderView[]
   video: VideoProviderView[]
+  audio: AudioProviderView[]
   keyProviders: { id: ProviderId; label: string }[]
 }
 
-const EMPTY_CATALOG: ProviderCatalog = { image: [], video: [], keyProviders: [] }
+const EMPTY_CATALOG: ProviderCatalog = { image: [], video: [], audio: [], keyProviders: [] }
 
 interface InlineStatus {
   ok: boolean
@@ -57,7 +69,7 @@ interface KeyFieldProps {
   onToggle: () => void
 }
 
-const PROVIDER_ORDER: ProviderId[] = ['openai', 'agnes', 'runninghub', 'seedance', 'jimeng']
+const PROVIDER_ORDER: ProviderId[] = ['openai', 'agnes', 'runninghub', 'seedance', 'jimeng', 'minimax']
 
 const KEY_EMPTY_PLACEHOLDER = '粘贴 Key（至少 8 位）'
 
@@ -139,6 +151,13 @@ export default function Settings({ project }: { project: Project | null }): Reac
   const [videoSaving, setVideoSaving] = useState(false)
   const [videoTesting, setVideoTesting] = useState(false)
 
+  const [audioKey, setAudioKey] = useState('')
+  const [audioProvider, setAudioProvider] = useState('minimax-cn')
+  const [audioBaseUrl, setAudioBaseUrl] = useState('')
+  const [showAudioKey, setShowAudioKey] = useState(false)
+  const [audioStatus, setAudioStatus] = useState<InlineStatus | null>(null)
+  const [audioSaving, setAudioSaving] = useState(false)
+
   const [engineStatus, setEngineStatus] = useState<InlineStatus | null>(null)
   const [enginePinging, setEnginePinging] = useState(false)
 
@@ -202,6 +221,8 @@ export default function Settings({ project }: { project: Project | null }): Reac
             'runninghub'
         )
         setProxy(config.proxy ?? '')
+        setAudioProvider(config.audioProvider)
+        setAudioBaseUrl(config.audioBaseUrl)
         const matched = loadedPresets.find(
           (p) => p.provider === config.provider && p.baseUrl.length > 0 && p.baseUrl === config.baseUrl
         )
@@ -231,6 +252,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
     catalog.keyProviders.find((entry) => entry.id === provider)?.label ?? provider
   const imageDef = catalog.image.find((p) => p.id === imageProvider) ?? catalog.image[0]
   const videoDef = catalog.video.find((p) => p.id === videoProvider) ?? catalog.video[0]
+  const audioDef = catalog.audio.find((p) => p.id === audioProvider) ?? catalog.audio[0]
   const imageKeyOptions = [...new Set(catalog.image.flatMap((p) => [p.keyProvider, ...p.keyFallbacks]))]
   const videoKeyOptions = [...new Set(catalog.video.flatMap((p) => [p.keyProvider, ...p.keyFallbacks]))]
   const showImageHeaders = Object.keys(savedImageHeaders).length > 0
@@ -423,6 +445,54 @@ export default function Settings({ project }: { project: Project | null }): Reac
     else setVideoStatus(errorText(result.error.code, result.error.message))
   }
 
+  /**
+   * 音色设计的「测试连通性」只做只读校验，不发请求、不扣额度：
+   * 没存 Key 直接报错，存了 Key 生成时再验证。
+   */
+  const testAudio = (): void => {
+    const pending = audioKey.trim()
+    if (pending && pending.length < 8) {
+      setAudioStatus({ ok: false, text: 'Key 至少 8 位' })
+      return
+    }
+    if (pending) {
+      setAudioStatus({ ok: true, text: 'Key 未保存：点「保存」后生成时验证' })
+      return
+    }
+    if (!savedTail('minimax')) {
+      setAudioStatus({ ok: false, text: '还没有 MiniMax Key：填入后点「保存」' })
+      return
+    }
+    setAudioStatus({ ok: true, text: '已保存，生成时验证' })
+  }
+
+  const saveAudio = async (): Promise<void> => {
+    const key = audioKey.trim()
+    if (key && key.length < 8) {
+      setAudioStatus({ ok: false, text: 'Key 至少 8 位' })
+      return
+    }
+
+    setAudioSaving(true)
+    setAudioStatus(null)
+
+    if (key) {
+      const keyResult = await window.dc.settings.setKey({ provider: 'minimax', key })
+      if (!keyResult.ok) {
+        setAudioSaving(false)
+        setAudioStatus(errorText(keyResult.error.code, keyResult.error.message))
+        return
+      }
+      setAudioKey('')
+      await refreshKeys()
+    }
+
+    const result = await window.dc.settings.setLlm({ audioProvider, audioBaseUrl: audioBaseUrl.trim() })
+    setAudioSaving(false)
+    if (result.ok) setAudioStatus({ ok: true, text: '已保存' })
+    else setAudioStatus(errorText(result.error.code, result.error.message))
+  }
+
   const saveProxy = async (): Promise<void> => {
     setProxySaving(true)
     setProxyStatus(null)
@@ -475,6 +545,11 @@ export default function Settings({ project }: { project: Project | null }): Reac
   }
 
   const testSavedKey = async (provider: ProviderId): Promise<void> => {
+    // minimax 没有只读探活接口：不真实调用，避免扣额度
+    if (provider === 'minimax') {
+      setRowStatus((previous) => ({ ...previous, minimax: { ok: true, muted: true, text: '已保存，生成时验证' } }))
+      return
+    }
     setRowBusy(provider)
     const result = await window.dc.settings.testKey({ provider })
     setRowBusy(null)
@@ -942,6 +1017,93 @@ export default function Settings({ project }: { project: Project | null }): Reac
           {videoStatus ? (
             <span className={statusClass(videoStatus)} role="status">
               {videoStatus.text}
+            </span>
+          ) : null}
+        </footer>
+      </section>
+
+      <section className="settings-block" aria-labelledby="settings-audio-title">
+        <h2 id="settings-audio-title">音色设计</h2>
+
+        <div className="settings-rows">
+          <div className="settings-row">
+            <label className="settings-label" htmlFor="audio-provider">
+              供应商
+            </label>
+            <div className="settings-control">
+              <Select
+                id="audio-provider"
+                value={audioProvider}
+                onChange={(e) => {
+                  const next = catalog.audio.find((p) => p.id === e.target.value)
+                  setAudioProvider(e.target.value)
+                  if (next) setAudioBaseUrl(next.defaultBaseUrl)
+                  setAudioStatus(null)
+                }}
+              >
+                {catalog.audio.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.region === 'cn' ? 'MiniMax 大陆' : 'MiniMax 海外'}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <label className="settings-label" htmlFor="audio-base">
+              接口地址
+            </label>
+            <div className="settings-control">
+              <Input
+                id="audio-base"
+                value={audioBaseUrl}
+                onChange={(e) => {
+                  setAudioBaseUrl(e.target.value)
+                  setAudioStatus(null)
+                }}
+                placeholder={audioDef?.defaultBaseUrl ?? ''}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <label className="settings-label" htmlFor="audio-key">
+              API Key
+            </label>
+            <div className="settings-control">
+              <KeyField
+                id="audio-key"
+                value={audioKey}
+                placeholder={keyPlaceholder('minimax')}
+                visible={showAudioKey}
+                onChange={(value) => {
+                  setAudioKey(value)
+                  setAudioStatus(null)
+                }}
+                onToggle={() => setShowAudioKey((value) => !value)}
+              />
+            </div>
+          </div>
+        </div>
+
+        <footer className="settings-actions">
+          <Button type="button" variant="ghost" onClick={testAudio} disabled={audioSaving}>
+            测试连通性
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => void saveAudio()}
+            disabled={audioSaving || (audioKey.trim().length > 0 && audioKey.trim().length < 8)}
+          >
+            {audioSaving ? '保存中…' : '保存'}
+          </Button>
+          {audioStatus ? (
+            <span className={statusClass(audioStatus)} role="status">
+              {audioStatus.text}
             </span>
           ) : null}
         </footer>

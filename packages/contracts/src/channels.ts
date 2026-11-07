@@ -154,7 +154,13 @@ export const IPC = {
     remove: 'dc:voice:remove',
     allocate: 'dc:voice:allocate',
     allocateAll: 'dc:voice:allocateAll',
-    exportAudio: 'dc:voice:exportAudio'
+    exportAudio: 'dc:voice:exportAudio',
+    designPropose: 'dc:voice:designPropose',
+    design: 'dc:voice:design',
+    designAdopt: 'dc:voice:designAdopt',
+    designDiscard: 'dc:voice:designDiscard',
+    designList: 'dc:voice:designList',
+    designPrune: 'dc:voice:designPrune'
   },
   settings: {
     listKeys: 'dc:settings:listKeys',

@@ -11,7 +11,7 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
 {
   "docType": "prose" | "shotlist" | "mixed",
   "setting": {"era": string?, "country": string?, "region": string?, "note": string?},
-  "characters": [{"name": string, "aliases": string[], "appearance": string?, "voice": string?, "notes": string?}],
+  "characters": [{"name": string, "aliases": string[], "appearance": string?, "voice": string?, "voicePrompt": string?, "voicePreview": string?, "notes": string?}],
   "scenes": [{"name": string, "era": string?, "light": string?, "mood": string?, "prompt": string?, "timeOfDay": string[]?}],
   "props": [{"name": string, "prompt": string?, "scene": string?}],
   "dialogue": [{"id": string, "sceneIndex": number, "speaker": string, "text": string, "kind": "dialogue"|"vo"|"inner"|"action"}],
@@ -46,6 +46,19 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
 10. 每个场景判断 timeOfDay：剧本写白天/清晨/黄昏且以明亮光线为主写 ["day"]；夜景写 ["night"]；同一场景昼夜都出现写 ["day","night"]；判断不了写 ["day"]。
 11. 从剧本里提取实际出现的可辨识物品/道具（props），最多 12 件：name 用剧本里的叫法；prompt 描述外观、材质、颜色、新旧与年代特征，同样必须服从 setting；scene 填它主要出现的场景名（不确定可省略）。没有道具给空数组，不要编造剧本里没有的物品。
 12. suggestions 给出 3–6 条需要人工确认的校验项（台词条数、场景缺素材、角色别名、道具是否漏抽）。
+13. 音色：凡是剧本里有对白的角色（dialogue / inner 的说话人）和旁白，都要写 voicePrompt 与 voicePreview；没有说话的角色可以不写，字段留空。
+   - voicePrompt 是给音色设计模型的嗓音描述，六槽位按顺序一句话写完、只用逗号断句、最后句号：
+     人物画像（年龄感＋性别＋身份职业）→ 音高档位 → 音质与共鸣、气声 → 咬字/口音/尾音 → 情绪底色 → 语速节奏 → 使用场景＋禁忌。
+     长度 80–120 字（硬上限 150）。只用可感知的声学词：音高 低沉/中低/中高/偏高清亮；音质 沙哑/颗粒感/磁性/圆润/干净/通透/厚实/薄/冷/油滑；
+     共鸣 胸腔共鸣厚/鼻腔共鸣重/头腔明亮/共鸣扁；气声 气声多/声音发虚/中气足/压着说话；咬字 咬字干脆/字正腔圆/吞音多/尾音上挑/尾音下压/尾音拖长；
+     口音 北方口音/京腔/东北口音/川渝口音/江浙口音/港台腔。
+   - 只写情绪底色（克制/温和/冷淡/疲惫/紧绷/热络/谄媚/疏离/带压迫感），绝不写此刻的表演（正在哭/正在吼/正在崩溃）。
+     禁止：明星或知名角色名、主观评价（好听/有魅力/帅）、自相矛盾、纯文学比喻当主描述、中英混写、一条描述两个人；"不要 XXX" 最多 2 条。
+   - voicePreview 是会被真实念出来做参考音的第一人称自我介绍，42–50 字（约 10 秒）：必须含 1 个数字、1 个专有名词、1 个问句收尾；
+     不要直接抄剧里台词，每句不超过 14 字，不要生僻字/多音字/中英混排人名/成语堆砌。
+   - 旁白单独写一条 character（name 固定填「旁白」），按「非主角旁白」写：四十岁上下的男性旁白，中低音，音色干净稳，共鸣位置靠前，
+     咬字标准但不端播音腔，语速中等偏慢、句末留白，语气冷静旁观、略带悲悯，用于短剧开场与段落过场，不要播音腔，不要戏剧化表演。
+   - 同性别角色至少在音高档位 / 语速档位 / 口音咬字 / 音质 / 能量里拉开 2 项；主角要有一个可反复认出的声学锚点（沙哑颗粒/鼻腔共鸣/尾音上扬/气声多），配角不得与主角同锚点。
 不要编造不存在的角色或台词。`
 
 export function buildExtractionRequest(structured: ScriptStructured): LlmRequest {

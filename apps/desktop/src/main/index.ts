@@ -20,6 +20,7 @@ import { createCharacterService } from './services/characterService'
 import { createAgentService } from './services/agentService'
 import { createDiagnosticsService } from './services/diagnosticsService'
 import { createVoiceService } from './services/voiceService'
+import { createVoiceDesignService } from './services/voiceDesignService'
 import { createAudioAssignService } from './services/audioAssignService'
 import { createAudioExportService } from './services/audioExportService'
 import { registerReportChannels } from './ipc/report'
@@ -59,9 +60,12 @@ import { registerAppFileChannels } from './ipc/app'
 import { createGenerationService } from './services/generationService'
 import { createRunningHubExecutor } from './services/runninghubExecutor'
 import {
+  audioKeyProviders,
+  createAudioProvider,
   createImageProvider,
   createOpenAiLlm,
   createVideoProvider,
+  findAudioProvider,
   findImageProvider,
   findVideoProvider,
   imageKeyProviders,
@@ -274,11 +278,8 @@ if (!gotLock) {
       })
     )
     const audioAssignService = createAudioAssignService({ getDb: (p) => projectService.getDb(p) })
-    registerVoiceChannels(
-      createVoiceService({ getDb: (p) => projectService.getDb(p) }),
-      audioAssignService,
-      createAudioExportService({ getDb: (p) => projectService.getDb(p) })
-    )
+    const voiceService = createVoiceService({ getDb: (p) => projectService.getDb(p) })
+    const audioExportService = createAudioExportService({ getDb: (p) => projectService.getDb(p) })
     registerUsageChannels(usageService)
     registerReportChannels(createReportService({ getDb: (p) => projectService.getDb(p) }))
     registerExportChannels(createExportService({ getDb: (p) => projectService.getDb(p) }))
@@ -296,6 +297,40 @@ if (!gotLock) {
       applyProxy(cfg.proxy)
     })
     applyProxy(llmConfigService.get().proxy)
+
+    // 音色设计：只生成试听参考音，永不调合成（t2a_v2）
+    const getAudioProvider = (): ReturnType<typeof createAudioProvider> => {
+      const cfg = llmConfigService.get()
+      const entry = findAudioProvider(cfg.audioProvider)
+      const keyProviders = audioKeyProviders(entry)
+      let apiKey: string | null = null
+      for (const provider of keyProviders) {
+        const candidate = secretService.get(provider)
+        if (candidate) {
+          apiKey = candidate
+          break
+        }
+      }
+      if (!apiKey) {
+        throw appError(
+          'auth',
+          'AUTH',
+          `未配置音色设计 Key：请到设置页填写 ${keyProviders.map((provider) => keyProviderLabel(provider)).join(' 或 ')}`
+        )
+      }
+      return createAudioProvider(entry, {
+        baseUrl: cfg.audioBaseUrl,
+        apiKey,
+        fetchImpl: net.fetch as unknown as typeof fetch
+      })
+    }
+    const voiceDesignService = createVoiceDesignService({
+      getDb: (p) => projectService.getDb(p),
+      voice: voiceService,
+      getAudio: getAudioProvider,
+      minIntervalMs: 3000
+    })
+    registerVoiceChannels(voiceService, audioAssignService, audioExportService, voiceDesignService)
 
     const llmSessionId = randomUUID()
     const getLlm = (): ReturnType<typeof createOpenAiLlm> => {

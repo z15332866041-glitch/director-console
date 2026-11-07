@@ -116,3 +116,143 @@ export function waveTone(card: VoiceCard): 'normal' | 'bad' | 'muted' {
   if (card.valid) return 'normal'
   return card.samples.length > 0 ? 'bad' : 'muted'
 }
+
+/* ---------- 音色设计（参考音生成）纯逻辑 ---------- */
+
+/** 试听文本字数：按 Unicode 码点算，一个汉字 = 1。 */
+export function previewCharCount(text: string): number {
+  return Array.from(text).length
+}
+
+/**
+ * 预计时长 = 字数 / 4.2（与主进程 voiceDesignService.estimateSec 同口径）。
+ * 只用于 UI 提示与超限判断；真实时长以媒体元数据为准。
+ */
+export function estimateSec(text: string): number {
+  return Math.round((previewCharCount(text) / 4.2) * 10) / 10
+}
+
+/** 14.5s 起标黄，15s 起禁止生成（后端 adopt 也是 2–15s 口径）。 */
+export const PREVIEW_WARN_SEC = 14.5
+export const PREVIEW_MAX_SEC = 15
+/** 15s 上限对应的字数：63 字 = 15.0s。 */
+export const PREVIEW_MAX_CHARS = 63
+
+export interface PreviewLimit {
+  sec: number
+  chars: number
+  /** 超过 14.5s：提示标黄 */
+  warn: boolean
+  /** 超过 15s：禁止生成 */
+  disabled: boolean
+  /** 超限原因；正常时为空串 */
+  reason: string
+}
+
+export function previewLimit(text: string): PreviewLimit {
+  const chars = previewCharCount(text)
+  const sec = estimateSec(text)
+  const warn = sec > PREVIEW_WARN_SEC
+  const disabled = sec > PREVIEW_MAX_SEC
+  const reason = disabled
+    ? `预计 ${sec}s 超过 15s：删到 ${PREVIEW_MAX_CHARS} 字以内`
+    : warn
+      ? `预计 ${sec}s，接近 15s 上限`
+      : ''
+  return { sec, chars, warn, disabled, reason }
+}
+
+/** 实际时长能否采用：2–15s（与后端 adopt 校验同口径）。 */
+export function adoptableSec(durationSec: number | null | undefined): boolean {
+  return typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 2 && durationSec <= 15
+}
+
+export interface VoiceDesignCandidateLike {
+  id: string
+  characterId: string
+  trialPath: string | null
+  durationSec: number | null
+  status: string
+}
+
+/** 合并候选：按 id 去重，保留已有顺序、新的追加（重试只补失败那条，不打乱已成功的顺序）。 */
+export function mergeCandidates<T extends { id: string }>(prev: readonly T[], incoming: readonly T[]): T[] {
+  const seen = new Set(prev.map((item) => item.id))
+  const merged = [...prev]
+  for (const item of incoming) {
+    if (!item.id || seen.has(item.id)) continue
+    seen.add(item.id)
+    merged.push(item)
+  }
+  return merged
+}
+
+export type DesignSlotStatus = 'pending' | 'running' | 'done' | 'failed'
+
+export interface DesignSlot {
+  index: number
+  status: DesignSlotStatus
+  candidateId?: string
+  error?: string
+}
+
+/** 3 条候选的串行槽位。 */
+export function createDesignSlots(count = 3): DesignSlot[] {
+  const total = Math.max(1, Math.trunc(count) || 1)
+  return Array.from({ length: total }, (_, index) => ({ index, status: 'pending' as const }))
+}
+
+/** 串行队列下一个待跑下标；全部跑完返回 null。 */
+export function nextSlotIndex(slots: readonly DesignSlot[]): number | null {
+  const slot = slots.find((item) => item.status === 'pending')
+  return slot ? slot.index : null
+}
+
+export function failedSlotIndices(slots: readonly DesignSlot[]): number[] {
+  return slots.filter((item) => item.status === 'failed').map((item) => item.index)
+}
+
+/** 重试只把 failed 重置成 pending，done / running 一律不动。 */
+export function retryFailedSlots(slots: readonly DesignSlot[]): DesignSlot[] {
+  return slots.map((item) => (item.status === 'failed' ? { index: item.index, status: 'pending' as const } : item))
+}
+
+/** 生成进度：current 用于「1/3…」，done/failed 用于收尾文案。 */
+export function designProgress(slots: readonly DesignSlot[]): {
+  current: number
+  total: number
+  done: number
+  failed: number
+} {
+  const total = slots.length
+  const running = slots.find((item) => item.status === 'running')
+  const done = slots.filter((item) => item.status === 'done').length
+  const failed = slots.filter((item) => item.status === 'failed').length
+  const current = running ? running.index + 1 : Math.min(done + failed + 1, total)
+  return { current, total, done, failed }
+}
+
+export interface DesignErrorLike {
+  code: string
+  message: string
+  hints?: string[]
+}
+
+/** contracts 给 PROVIDER_ERROR 兜底的泛化提示，对音色设计没有指导意义，先过滤掉。 */
+const GENERIC_HINTS = new Set(['检查模型名与请求参数', '稍后重试或换供应商'])
+
+/** 失败提示：优先用适配器给的专属 hints，其次按错误文案/码给可执行动作。 */
+export function designErrorText(error: DesignErrorLike): string {
+  const hint = (error.hints ?? []).find((item) => {
+    const text = item?.trim() ?? ''
+    return text.length > 0 && !GENERIC_HINTS.has(text)
+  })
+  if (hint) return `${error.message}；${hint}`
+  if (/限流/.test(error.message)) return `${error.message}；等 1 分钟再点生成，别连续重试`
+  if (/余额/.test(error.message)) return `${error.message}；到 MiniMax 控制台充值后重试`
+  if (/鉴权|区域/.test(error.message)) return `${error.message}；到「设置 → 音色设计」核对 Key 与大陆/海外区域`
+  if (error.code === 'AUTH') return `${error.message}；到「设置 → 音色设计」填 MiniMax API Key 并保存`
+  if (error.code === 'PROJECT_NOT_FOUND') return '先打开项目再生成参考音'
+  if (error.code === 'VALIDATION') return error.message
+  return `${error.message}（${error.code}）`
+}

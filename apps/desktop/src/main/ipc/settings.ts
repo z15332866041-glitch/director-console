@@ -39,7 +39,9 @@ export function registerSettingsChannels(
       videoProvider: z.string().min(1).optional(),
       videoBaseUrl: z.string().optional(),
       videoHeaders: z.record(z.string(), z.string()).optional(),
-      videoKeyProvider: ProviderIdSchema.optional()
+      videoKeyProvider: ProviderIdSchema.optional(),
+      audioProvider: z.string().min(1).optional(),
+      audioBaseUrl: z.string().optional()
     }),
     (input) => {
       const saved = llmConfig!.set(input)

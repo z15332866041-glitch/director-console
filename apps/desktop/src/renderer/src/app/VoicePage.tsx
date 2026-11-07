@@ -8,8 +8,24 @@ import { toast } from '../ui/feedback'
 import { AUDIO_RULES } from '../ui/roleRules'
 import type { Importance } from '../ui/roleRules'
 import { Waveform } from '../ui/charts'
-import { buildVoiceCards, filterVoiceCards, IMPORTANCE_LABEL, voiceSummary, waveHeights, waveTone } from './voiceWall'
-import type { VoiceCard, VoiceSampleLike } from './voiceWall'
+import {
+  adoptableSec,
+  buildVoiceCards,
+  createDesignSlots,
+  designErrorText,
+  designProgress,
+  failedSlotIndices,
+  filterVoiceCards,
+  IMPORTANCE_LABEL,
+  mergeCandidates,
+  nextSlotIndex,
+  previewLimit,
+  retryFailedSlots,
+  voiceSummary,
+  waveHeights,
+  waveTone
+} from './voiceWall'
+import type { DesignSlot, VoiceCard, VoiceSampleLike } from './voiceWall'
 
 interface VoiceRow {
   id: string
@@ -20,6 +36,18 @@ interface VoiceRow {
   priority: number
   notes: string | null
 }
+
+interface DesignCandidateRow {
+  id: string
+  characterId: string
+  trialPath: string | null
+  durationSec: number | null
+  voiceId: string
+  status: 'candidate' | 'adopted' | 'discarded' | 'expired'
+  createdAt: string
+}
+
+type DesignPhase = 'idle' | 'edit' | 'generating' | 'candidates'
 
 interface CharacterRow {
   id: string
@@ -66,6 +94,21 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
     }[]
   >([])
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({})
+
+  // 音色设计（参考音生成）：一直待在「音色」页，抽屉只是外壳
+  const [designFor, setDesignFor] = useState<string | null>(null)
+  const [designPhase, setDesignPhase] = useState<DesignPhase>('idle')
+  const [designPrompt, setDesignPrompt] = useState('')
+  const [designPreview, setDesignPreview] = useState('')
+  const [designSource, setDesignSource] = useState<'stored' | 'template' | 'mixed'>('template')
+  const [designSlots, setDesignSlots] = useState<DesignSlot[]>([])
+  const [designCandidates, setDesignCandidates] = useState<DesignCandidateRow[]>([])
+  const [designBusy, setDesignBusy] = useState(false)
+  const [designError, setDesignError] = useState<string | null>(null)
+  const [designDurations, setDesignDurations] = useState<Record<string, number>>({})
+  const [designUnreadable, setDesignUnreadable] = useState<Record<string, true>>({})
+  const designAudio = useRef<Map<string, HTMLAudioElement>>(new Map())
+  const designToken = useRef(0)
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
@@ -179,6 +222,182 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
     else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  /* ---------- 音色设计：propose → 串行生成 3 候选 → 试听/采用/丢弃 ---------- */
+
+  const designLimit = previewLimit(designPreview)
+  const progressInfo = designProgress(designSlots)
+  const designFailed = failedSlotIndices(designSlots).length
+
+  /** 用 new Audio 的 loadedmetadata 量真实时长；顺便留作试听实例。 */
+  const measureDesignCandidate = (candidate: DesignCandidateRow): void => {
+    if (!candidate.trialPath || designAudio.current.has(candidate.id)) return
+    const el = new Audio(mediaUrl(candidate.trialPath))
+    el.preload = 'metadata'
+    el.addEventListener('loadedmetadata', () => {
+      const measured = Number(el.duration)
+      if (Number.isFinite(measured) && measured > 0) {
+        setDesignDurations((prev) => ({ ...prev, [candidate.id]: Math.round(measured * 10) / 10 }))
+      }
+    })
+    el.addEventListener('error', () => setDesignUnreadable((prev) => ({ ...prev, [candidate.id]: true })))
+    designAudio.current.set(candidate.id, el)
+    el.load()
+  }
+
+  const stopDesignAudio = (): void => {
+    designAudio.current.forEach((el) => el.pause())
+  }
+
+  const openDesign = async (name: string): Promise<void> => {
+    if (!projectPath) return
+    if (designPhase === 'generating') {
+      toast.warn('正在生成参考音，等这一批跑完再切换角色')
+      return
+    }
+    const token = ++designToken.current
+    setDesignFor(name)
+    setDesignPhase('edit')
+    setDesignBusy(false)
+    setDesignError(null)
+    setDesignSlots([])
+    setDesignCandidates([])
+    setDesignDurations({})
+    setDesignUnreadable({})
+    stopDesignAudio()
+    designAudio.current.clear()
+
+    const r = await window.dc.voice.designPropose({ projectPath, characterId: name })
+    if (token !== designToken.current) return
+    if (r.ok) {
+      setDesignPrompt(r.data.prompt)
+      setDesignPreview(r.data.previewText)
+      setDesignSource(r.data.source)
+    } else {
+      setDesignError(designErrorText(r.error))
+    }
+    // 顺手清掉 7 天前的旧候选（已采用的是正式资产，不会被清）
+    void window.dc.voice.designPrune({ projectPath })
+  }
+
+  const closeDesign = (): void => {
+    if (designPhase === 'generating') {
+      toast.warn('正在生成，等这一批跑完再关闭')
+      return
+    }
+    designToken.current++
+    stopDesignAudio()
+    setDesignFor(null)
+    setDesignPhase('idle')
+  }
+
+  const generateDesign = async (retry: boolean): Promise<void> => {
+    if (!projectPath || !designFor || designBusy) return
+    const prompt = designPrompt.trim()
+    const preview = designPreview.trim()
+    if (prompt.length < 20) {
+      toast.warn('音色描述至少 20 字')
+      return
+    }
+    if (preview.length < 10) {
+      toast.warn('试听文本至少 10 字')
+      return
+    }
+    const limit = previewLimit(preview)
+    if (limit.disabled) {
+      toast.warn(limit.reason)
+      return
+    }
+
+    const token = designToken.current
+    let slots = retry ? retryFailedSlots(designSlots) : createDesignSlots(3)
+    setDesignSlots(slots)
+    setDesignPhase('generating')
+    setDesignError(null)
+    setDesignBusy(true)
+    const failures: string[] = []
+
+    for (;;) {
+      const index = nextSlotIndex(slots)
+      if (index === null) break
+      // 一次 IPC 只生成 1 条：串行、可显示 1/3…，失败也只影响这一条
+      slots = slots.map((slot) => (slot.index === index ? { ...slot, status: 'running' as const } : slot))
+      setDesignSlots(slots)
+      const r = await window.dc.voice.design({
+        projectPath,
+        characterId: designFor,
+        prompt,
+        previewText: preview,
+        count: 1
+      })
+      if (token !== designToken.current) return
+      if (r.ok && r.data.length > 0) {
+        const created = r.data
+        for (const candidate of created) measureDesignCandidate(candidate)
+        setDesignCandidates((prev) => mergeCandidates(prev, created))
+        slots = slots.map((slot) =>
+          slot.index === index ? { ...slot, status: 'done' as const, candidateId: created[0]!.id } : slot
+        )
+      } else {
+        const text = r.ok ? '接口没有返回候选音频，稍后重试' : designErrorText(r.error)
+        failures.push(text)
+        slots = slots.map((slot) => (slot.index === index ? { ...slot, status: 'failed' as const, error: text } : slot))
+      }
+      setDesignSlots(slots)
+    }
+
+    setDesignBusy(false)
+    setDesignPhase('candidates')
+    if (failures.length > 0) toast.error(`有 ${failures.length} 条失败：${failures[0]!}`)
+  }
+
+  const playDesign = (candidate: DesignCandidateRow): void => {
+    const el = designAudio.current.get(candidate.id)
+    if (!el) return
+    if (el.paused) void el.play().catch(() => toast.warn('试听音频读不到（可能已被清理）'))
+    else el.pause()
+  }
+
+  const adoptDesign = async (candidate: DesignCandidateRow): Promise<void> => {
+    if (!projectPath || designBusy) return
+    const duration = designDurations[candidate.id]
+    if (duration === undefined) {
+      toast.warn(designUnreadable[candidate.id] ? '这条候选读不到音频，测不了时长；丢弃后重试' : '还在读时长，稍等一下')
+      return
+    }
+    if (!adoptableSec(duration)) {
+      toast.warn(`候选时长 ${duration}s 需在 2–15s 之间，换一条或重新生成`)
+      return
+    }
+    setDesignBusy(true)
+    const r = await window.dc.voice.designAdopt({ projectPath, candidateId: candidate.id, durationSec: duration })
+    setDesignBusy(false)
+    if (r.ok) {
+      toast.ok(`已采用 ${candidate.characterId} 的 ${duration}s 参考音`)
+      designToken.current++
+      stopDesignAudio()
+      setDesignFor(null)
+      setDesignPhase('idle')
+      await load()
+    } else {
+      toast.error(designErrorText(r.error))
+    }
+  }
+
+  const discardDesign = async (candidate: DesignCandidateRow): Promise<void> => {
+    if (!projectPath) return
+    setDesignBusy(true)
+    const r = await window.dc.voice.designDiscard({ projectPath, candidateId: candidate.id })
+    setDesignBusy(false)
+    if (r.ok) {
+      designAudio.current.get(candidate.id)?.pause()
+      designAudio.current.delete(candidate.id)
+      setDesignCandidates((prev) => prev.filter((item) => item.id !== candidate.id))
+      toast.info('已丢弃这条候选')
+    } else {
+      toast.error(designErrorText(r.error))
+    }
+  }
+
   if (!project) {
     return (
       <section className="panel">
@@ -225,6 +444,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
                 card={card}
                 busy={busy}
                 onPreview={preview}
+                onDesign={() => void openDesign(card.name)}
                 onReplace={() => openReplace(card.name)}
                 onRemove={(id) => void remove(id)}
                 registerAudio={(id, el) => {
@@ -338,6 +558,142 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
           {duration < 10 ? <p className="issue-warn">不足 10s 的样本无效，不参与分配。</p> : null}
         </div>
       </Drawer>
+
+      <Drawer
+        open={designFor !== null}
+        title={designFor ? `生成参考音 · ${designFor}` : ''}
+        onClose={closeDesign}
+        footer={
+          designPhase === 'generating' ? (
+            <Button type="button" variant="primary" disabled>
+              生成中 {progressInfo.current}/{progressInfo.total}…
+            </Button>
+          ) : designPhase === 'candidates' ? (
+            <>
+              {designFailed > 0 ? (
+                <Button type="button" variant="primary" onClick={() => void generateDesign(true)} disabled={designBusy}>
+                  重试失败项（{designFailed}）
+                </Button>
+              ) : null}
+              <Button type="button" variant="ghost" onClick={closeDesign} disabled={designBusy}>
+                关闭
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => void generateDesign(false)}
+                disabled={
+                  designBusy ||
+                  designLimit.disabled ||
+                  designPrompt.trim().length < 20 ||
+                  designPreview.trim().length < 10
+                }
+              >
+                生成 3 个候选
+              </Button>
+              <Button type="button" variant="ghost" onClick={closeDesign}>
+                取消
+              </Button>
+            </>
+          )
+        }
+      >
+        <div className="design-form">
+          <div>
+            <div className="section-title">音色描述</div>
+            <textarea
+              className="prompt-editor"
+              rows={4}
+              maxLength={300}
+              aria-label="音色描述"
+              value={designPrompt}
+              disabled={designPhase === 'generating'}
+              onChange={(e) => setDesignPrompt(e.target.value)}
+              placeholder="年龄感 + 音高 + 音色 + 共鸣 + 咬字 + 语速"
+            />
+            <p className="inline-note">{designPrompt.trim().length}/300 字</p>
+          </div>
+          <div>
+            <div className="section-title">试听文本</div>
+            <textarea
+              className="prompt-editor"
+              rows={3}
+              maxLength={120}
+              aria-label="试听文本"
+              value={designPreview}
+              disabled={designPhase === 'generating'}
+              onChange={(e) => setDesignPreview(e.target.value)}
+              placeholder="10–63 字，第一人称自述更稳"
+            />
+            <p className={designLimit.warn ? 'issue-warn' : 'inline-note'}>
+              预计 {designLimit.sec}s（{designLimit.chars} 字 / 4.2）
+              {designLimit.reason ? ` · ${designLimit.reason}` : ''}
+            </p>
+          </div>
+          {designSource === 'template' ? <p className="inline-note">已按角色卡预填，可直接改。</p> : null}
+          {designError ? <p className="inline-error">{designError}</p> : null}
+        </div>
+
+        {designPhase !== 'edit' ? (
+          <div className="design-candidates">
+            <div className="section-title">
+              候选 {designCandidates.length}/{designSlots.length || 3}
+              {designPhase === 'generating' ? ` · 正在生成 ${progressInfo.current}/${progressInfo.total}…` : ''}
+            </div>
+            {designSlots
+              .filter((slot) => slot.status === 'failed')
+              .map((slot) => (
+                <p key={slot.index} className="issue-warn">
+                  失败：{slot.error}
+                </p>
+              ))}
+            {designCandidates.map((candidate, index) => {
+              const measured = designDurations[candidate.id]
+              const unreadable = designUnreadable[candidate.id] === true
+              return (
+                <div className="design-candidate" key={candidate.id}>
+                  <div className="design-cand-head">
+                    <strong>候选 {index + 1}</strong>
+                    <span className={unreadable ? 'issue-warn' : 'inline-note'}>
+                      {measured !== undefined ? `${measured}s` : unreadable ? '读不到音频' : '测时长…'}
+                    </span>
+                    {measured !== undefined && !adoptableSec(measured) ? <Tag tone="danger">超出 2–15s</Tag> : null}
+                  </div>
+                  <Waveform bars={waveHeights(`design-${candidate.id}`)} ariaLabel={`候选 ${index + 1} 波形（占位）`} />
+                  <div className="design-cand-actions">
+                    <Button type="button" variant="ghost" onClick={() => playDesign(candidate)} disabled={designBusy}>
+                      试听
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => void adoptDesign(candidate)}
+                      disabled={designBusy || !adoptableSec(measured)}
+                    >
+                      采用
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => void discardDesign(candidate)}
+                      disabled={designBusy}
+                    >
+                      丢弃
+                    </Button>
+                  </div>
+                </div>
+              )
+            })}
+            {designPhase === 'candidates' && designCandidates.length === 0 ? (
+              <p className="inline-note">还没有候选：点下面「重试失败项」再试一次。</p>
+            ) : null}
+            <p className="inline-note">候选保留 7 天，过期自动清理；采用后写进角色卡音色。</p>
+          </div>
+        ) : null}
+      </Drawer>
     </>
   )
 }
@@ -346,6 +702,7 @@ function VoiceCardTile({
   card,
   busy,
   onPreview,
+  onDesign,
   onReplace,
   onRemove,
   registerAudio
@@ -353,6 +710,7 @@ function VoiceCardTile({
   card: VoiceCard
   busy: boolean
   onPreview: (id: string) => void
+  onDesign: () => void
   onReplace: () => void
   onRemove: (id: string) => void
   registerAudio: (id: string, el: HTMLAudioElement | null) => void
@@ -373,7 +731,7 @@ function VoiceCardTile({
 
       <div className="voice-samples">
         {card.samples.length === 0 ? (
-          <p className="inline-note">还没有样本；点「替换」绑一条 10s 参考音频。</p>
+          <p className="inline-note">还没有样本；点「生成参考音」按角色卡生成一条试听参考音。</p>
         ) : (
           card.samples.map((s) => {
             const bad = s.durationSec < 10
@@ -405,10 +763,18 @@ function VoiceCardTile({
       {card.npc ? <p className="inline-note">NPC 不参与分配，只做记录。</p> : null}
 
       <div className="voice-foot">
-        <Button type="button" variant="ghost" onClick={onReplace} disabled={busy}>
-          替换
-        </Button>
-        <span className="inline-note">{card.npc ? '11s 也无效（NPC）' : '10s 或没有'}</span>
+        {card.samples.length === 0 ? (
+          <Button type="button" variant="primary" onClick={onDesign} disabled={busy}>
+            生成参考音
+          </Button>
+        ) : (
+          <Button type="button" variant="ghost" onClick={onReplace} disabled={busy}>
+            替换
+          </Button>
+        )}
+        <span className="inline-note">
+          {card.npc ? '11s 也无效（NPC）' : card.samples.length === 0 ? '按角色卡生成' : '10s 或没有'}
+        </span>
       </div>
     </div>
   )

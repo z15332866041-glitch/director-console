@@ -31,9 +31,21 @@ export interface VideoProviderInfo {
   keyFallbacks: ProviderId[]
 }
 
+export interface AudioProviderInfo {
+  id: 'minimax-cn' | 'minimax-intl'
+  label: string
+  protocol: string
+  region: 'cn' | 'intl'
+  defaultBaseUrl: string
+  baseUrlFallbacks: string[]
+  keyProvider: ProviderId
+  keyFallbacks: ProviderId[]
+}
+
 export interface ProviderCatalogView {
   image: ImageProviderInfo[]
   video: VideoProviderInfo[]
+  audio: AudioProviderInfo[]
   keyProviders: { id: ProviderId; label: string }[]
 }
 
@@ -52,6 +64,8 @@ export interface LlmConfigView {
   videoBaseUrl: string
   videoHeaders: Record<string, string>
   videoKeyProvider?: ProviderId
+  audioProvider: string
+  audioBaseUrl: string
 }
 
 export interface SetLlmInput {
@@ -69,6 +83,49 @@ export interface SetLlmInput {
   videoBaseUrl?: string
   videoHeaders?: Record<string, string>
   videoKeyProvider?: ProviderId
+  audioProvider?: string
+  audioBaseUrl?: string
+}
+
+export interface VoiceBriefView {
+  persona: string
+  ageFeel: string
+  gender: '男' | '女'
+  pitch: string
+  timbre: string[]
+  resonance: string
+  breath: string
+  articulation: string
+  accent: string
+  tail: string
+  emotionBase: string
+  pace: string
+  energy: string
+  scene: string
+  anchor: string
+}
+
+export interface VoiceDesignProposalView {
+  characterId: string
+  prompt: string
+  previewText: string
+  estimatedSec: number
+  brief: VoiceBriefView
+  source: 'stored' | 'template' | 'mixed'
+}
+
+export interface VoiceDesignCandidateView {
+  id: string
+  projectId: string
+  characterId: string
+  prompt: string
+  previewText: string
+  voiceId: string
+  trialPath: string | null
+  durationSec: number | null
+  status: 'candidate' | 'adopted' | 'discarded' | 'expired'
+  activatedAt: string | null
+  createdAt: string
 }
 
 export interface AssetImageView {
@@ -187,6 +244,27 @@ export interface DcApi {
   }
   voice: {
     pick(input: { multiple?: boolean }): Promise<DcResultOrError<string[]>>
+    designPropose(input: { projectPath: string; characterId: string }): Promise<DcResultOrError<VoiceDesignProposalView>>
+    design(input: {
+      projectPath: string
+      characterId: string
+      prompt: string
+      previewText: string
+      count?: number
+    }): Promise<DcResultOrError<VoiceDesignCandidateView[]>>
+    designAdopt(input: { projectPath: string; candidateId: string; durationSec: number }): Promise<
+      DcResultOrError<{
+        sampleId: string
+        voiceId: string
+        characterId: string
+        trialPath: string | null
+        durationSec: number
+        profile: { provider: string; voiceId: string; designPrompt: string; previewText: string }
+      }>
+    >
+    designDiscard(input: { projectPath: string; candidateId: string }): Promise<DcResultOrError<{ discarded: boolean }>>
+    designList(input: { projectPath: string; characterId?: string }): Promise<DcResultOrError<VoiceDesignCandidateView[]>>
+    designPrune(input: { projectPath: string }): Promise<DcResultOrError<{ removed: number }>>
     list(input: { projectPath: string }): Promise<
       DcResultOrError<{
         characters: string[]

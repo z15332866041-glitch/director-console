@@ -1,6 +1,7 @@
 export * from './llm/openai'
 export * from './image/openai'
 export * from './image/agnes'
+export * from './audio/minimax'
 export * from './runninghub/client'
 export * from './llm/presets'
 export * from './providers'

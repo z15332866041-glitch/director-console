@@ -23,7 +23,7 @@ export type SegmentStatus = z.infer<typeof SegmentStatusSchema>
 
 /* ---------- 密钥（ADR：DPAPI 密文） ---------- */
 
-export const ProviderIdSchema = z.enum(['openai', 'agnes', 'jimeng', 'seedance', 'runninghub'])
+export const ProviderIdSchema = z.enum(['openai', 'agnes', 'jimeng', 'seedance', 'runninghub', 'minimax'])
 export type ProviderId = z.infer<typeof ProviderIdSchema>
 
 export const SecretInfoSchema = z.object({
@@ -99,6 +99,10 @@ export const ScriptCharacterSchema = z.object({
   aliases: z.array(z.string()).default([]),
   appearance: z.string().optional(),
   voice: z.string().optional(),
+  /** 六维音色提示词（给音色设计模型），有对白的角色与旁白才会生成 */
+  voicePrompt: z.string().optional(),
+  /** 参考音试听文本（第一人称自我介绍，42–50 字 ≈ 10s） */
+  voicePreview: z.string().optional(),
   notes: z.string().optional()
 })
 export type ScriptCharacter = z.infer<typeof ScriptCharacterSchema>

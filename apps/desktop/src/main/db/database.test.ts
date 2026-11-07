@@ -24,6 +24,11 @@ describe('openDatabase', () => {
     expect(segmentColumns).toContain('genre')
     const characterColumns = (db.prepare('PRAGMA table_info(character)').all() as { name: string }[]).map((r) => r.name)
     expect(characterColumns).toContain('appearance')
+    expect(characterColumns).toContain('voice_prompt')
+    expect(characterColumns).toContain('voice_preview')
+    const voiceColumns = (db.prepare('PRAGMA table_info(voice_profile)').all() as { name: string }[]).map((r) => r.name)
+    expect(voiceColumns).toEqual(expect.arrayContaining(['provider', 'voice_id', 'design_prompt', 'preview_text', 'activated_at']))
+    expect(tables).toContain('voice_design_candidate')
     const v = db.prepare('PRAGMA user_version').get() as { user_version: number }
     expect(v.user_version).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
     db.close()

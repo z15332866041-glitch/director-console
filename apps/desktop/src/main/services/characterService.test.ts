@@ -62,6 +62,45 @@ describe('characterService appearance', () => {
     expect(list.find((c) => c.name === '无外形')?.appearance).toBeNull()
     projects.close({ path: project.path })
   })
+
+  it('writes extracted voice prompt/preview only into blank fields, never over manual edits', () => {
+    const { projects, project, characters } = setup()
+    characters.upsert({ projectPath: project.path, name: '保安', importance: 'npc' })
+    const db = projects.getDb(project.path)!
+    // 用户手改过的音色字段
+    db.prepare('UPDATE character SET voice_prompt = ?, voice_preview = ? WHERE name = ?').run('手改音色', '手改试听', '保安')
+    applyExtractedCharacters(db, [
+      { name: '保安', voicePrompt: '抽取音色', voicePreview: '抽取试听' },
+      { name: '小明', voicePrompt: '三十岁男性，中低音，磁性，胸腔共鸣厚', voicePreview: '我叫小明，三十岁，城南人。' }
+    ])
+    const security = db.prepare('SELECT voice_prompt, voice_preview FROM character WHERE name = ?').get('保安') as {
+      voice_prompt: string
+      voice_preview: string
+    }
+    expect(security.voice_prompt).toBe('手改音色')
+    expect(security.voice_preview).toBe('手改试听')
+    const ming = db.prepare('SELECT voice_prompt, voice_preview FROM character WHERE name = ?').get('小明') as {
+      voice_prompt: string
+      voice_preview: string
+    }
+    expect(ming.voice_prompt).toBe('三十岁男性，中低音，磁性，胸腔共鸣厚')
+    expect(ming.voice_preview).toBe('我叫小明，三十岁，城南人。')
+
+    // 旁白走固定条目：音色字段同样只补空值
+    applyExtractedCharacters(db, [{ name: '旁白', voicePrompt: '旁白音色', voicePreview: '旁白试听' }])
+    const narrator = db
+      .prepare('SELECT voice_prompt, voice_preview FROM character WHERE is_narrator = 1')
+      .get() as { voice_prompt: string; voice_preview: string }
+    expect(narrator.voice_prompt).toBe('旁白音色')
+    expect(narrator.voice_preview).toBe('旁白试听')
+    applyExtractedCharacters(db, [{ name: '旁白', voicePrompt: '新的旁白音色', voicePreview: '新的旁白试听' }])
+    const again = db
+      .prepare('SELECT voice_prompt, voice_preview FROM character WHERE is_narrator = 1')
+      .get() as { voice_prompt: string; voice_preview: string }
+    expect(again.voice_prompt).toBe('旁白音色')
+    expect(again.voice_preview).toBe('旁白试听')
+    projects.close({ path: project.path })
+  })
 })
 
 describe('characterService 旁白', () => {

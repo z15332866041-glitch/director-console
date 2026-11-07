@@ -109,7 +109,23 @@ const api = {
     allocateAll: (input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'; profileId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.allocateAll, input),
     exportAudio: (input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<DcResult<unknown>> =>
-      invoke(IPC.voice.exportAudio, input)
+      invoke(IPC.voice.exportAudio, input),
+    designPropose: (input: { projectPath: string; characterId: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.voice.designPropose, input),
+    design: (input: {
+      projectPath: string
+      characterId: string
+      prompt: string
+      previewText: string
+      count?: number
+    }): Promise<DcResult<unknown>> => invoke(IPC.voice.design, input),
+    designAdopt: (input: { projectPath: string; candidateId: string; durationSec: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.voice.designAdopt, input),
+    designDiscard: (input: { projectPath: string; candidateId: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.voice.designDiscard, input),
+    designList: (input: { projectPath: string; characterId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.voice.designList, input),
+    designPrune: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.designPrune, input)
   },
   usage: {
     list: (input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<DcResult<unknown>> =>
@@ -323,6 +339,8 @@ const api = {
       videoBaseUrl?: string
       videoHeaders?: Record<string, string>
       videoKeyProvider?: string
+      audioProvider?: string
+      audioBaseUrl?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.settings.setLlm, input),
     llmPresets: (): Promise<DcResult<unknown>> => invoke(IPC.settings.llmPresets),
     providerCatalog: (): Promise<DcResult<unknown>> => invoke(IPC.settings.providerCatalog)

@@ -284,6 +284,39 @@ CREATE TABLE IF NOT EXISTS rerun_feedback (
 CREATE INDEX IF NOT EXISTS idx_rerun_feedback_project ON rerun_feedback(project_id, segment_no);
 `
 
+/**
+ * 音色设计（v9）：
+ * - voice_profile 补音色设计来源（provider / voice_id / 设计提示词 / 试听文本 / 激活时间）；
+ * - voice_design_candidate 存每次 design 的候选（trial_audio 落盘路径 + 状态机）；
+ * - character 存抽取生成的六维音色提示词与试听文本。
+ */
+const VOICE_DESIGN_SQL = `
+ALTER TABLE voice_profile ADD COLUMN provider TEXT;
+ALTER TABLE voice_profile ADD COLUMN voice_id TEXT;
+ALTER TABLE voice_profile ADD COLUMN design_prompt TEXT;
+ALTER TABLE voice_profile ADD COLUMN preview_text TEXT;
+ALTER TABLE voice_profile ADD COLUMN activated_at TEXT;
+
+CREATE TABLE IF NOT EXISTS voice_design_candidate (
+  id            TEXT PRIMARY KEY,
+  project_id    TEXT NOT NULL,
+  character_id  TEXT NOT NULL,
+  prompt        TEXT NOT NULL,
+  preview_text  TEXT NOT NULL,
+  voice_id      TEXT NOT NULL,
+  trial_path    TEXT,
+  duration_s    REAL,
+  status        TEXT NOT NULL DEFAULT 'candidate',
+  activated_at  TEXT,
+  created_at    TEXT NOT NULL,
+  FOREIGN KEY (project_id) REFERENCES project(id)
+);
+CREATE INDEX IF NOT EXISTS idx_vdc_project ON voice_design_candidate(project_id, character_id, status);
+
+ALTER TABLE character ADD COLUMN voice_prompt TEXT;
+ALTER TABLE character ADD COLUMN voice_preview TEXT;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
@@ -292,5 +325,6 @@ export const MIGRATIONS: Migration[] = [
   { version: 5, name: 'character_appearance', sql: CHARACTER_APPEARANCE_SQL },
   { version: 6, name: 'character_narrator', sql: CHARACTER_NARRATOR_SQL },
   { version: 7, name: 'shot_line_kind', sql: SHOT_LINE_KIND_SQL },
-  { version: 8, name: 'prompt_level_genre_rerun_feedback', sql: PROMPT_LEVEL_GENRE_SQL + RERUN_FEEDBACK_SQL }
+  { version: 8, name: 'prompt_level_genre_rerun_feedback', sql: PROMPT_LEVEL_GENRE_SQL + RERUN_FEEDBACK_SQL },
+  { version: 9, name: 'voice_design', sql: VOICE_DESIGN_SQL }
 ]

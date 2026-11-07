@@ -37,6 +37,22 @@ describe('extraction prompt', () => {
     expect(EXTRACTION_SYSTEM).toContain('同样必须带族裔与国家')
   })
 
+  it('asks for a six-dimension voice prompt and a 42–50 char preview for speaking roles and the narrator', () => {
+    expect(EXTRACTION_SYSTEM).toContain('voicePrompt')
+    expect(EXTRACTION_SYSTEM).toContain('voicePreview')
+    expect(EXTRACTION_SYSTEM).toContain('六槽位')
+    expect(EXTRACTION_SYSTEM).toContain('42–50 字')
+    expect(EXTRACTION_SYSTEM).toContain('第一人称自我介绍')
+    expect(EXTRACTION_SYSTEM).toContain('旁白单独写一条')
+    expect(EXTRACTION_SYSTEM).toContain('非主角旁白')
+    expect(EXTRACTION_SYSTEM).toContain('同性别角色至少')
+    // 六维模板要求的四类可感知维度都在提示里
+    expect(EXTRACTION_SYSTEM).toContain('音高档位')
+    expect(EXTRACTION_SYSTEM).toContain('胸腔共鸣厚')
+    expect(EXTRACTION_SYSTEM).toContain('尾音下压')
+    expect(EXTRACTION_SYSTEM).toContain('情绪底色')
+  })
+
   it('asks for scene/prop prompts that follow the story setting, with no people in scenes', () => {
     expect(EXTRACTION_SYSTEM).toContain('"prompt": string?')
     expect(EXTRACTION_SYSTEM).toContain('"timeOfDay": string[]?')

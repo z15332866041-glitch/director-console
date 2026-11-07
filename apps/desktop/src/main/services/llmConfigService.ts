@@ -3,18 +3,21 @@ import { dirname } from 'node:path'
 import { appError, ProviderIdSchema } from '@dc/contracts'
 import type { ProviderId } from '@dc/contracts'
 import {
+  DEFAULT_AUDIO_PROVIDER_ID,
   DEFAULT_IMAGE_PROVIDER_ID,
   DEFAULT_VIDEO_PROVIDER_ID,
+  findAudioProvider,
   findImageProvider,
   findPreset,
   findVideoProvider,
+  hasAudioProvider,
   hasImageProvider,
   hasVideoProvider
 } from '@dc/adapters'
 import type { CryptoPort } from './secretService'
 
 /**
- * 供应商配置：文本 / 生图 / 生视频三块，全部配置驱动。
+ * 供应商配置：文本 / 生图 / 生视频 / 音色设计四块，全部配置驱动。
  * 域名与模型名只允许出现在 @dc/adapters 的注册表默认值里；
  * 这里只负责持久化、校验和旧文件兼容。
  */
@@ -34,6 +37,9 @@ export interface LlmConfig {
   videoBaseUrl: string
   videoHeaders: Record<string, string>
   videoKeyProvider?: ProviderId
+  /** 音色设计供应商（minimax-cn / minimax-intl），密钥固定走 minimax 槽 */
+  audioProvider: string
+  audioBaseUrl: string
 }
 
 export interface LlmConfigService {
@@ -44,6 +50,7 @@ export interface LlmConfigService {
 const LLM_PRESET = findPreset('openai')
 const IMAGE_DEFAULTS = findImageProvider(DEFAULT_IMAGE_PROVIDER_ID)
 const VIDEO_DEFAULTS = findVideoProvider(DEFAULT_VIDEO_PROVIDER_ID)
+const AUDIO_DEFAULTS = findAudioProvider(DEFAULT_AUDIO_PROVIDER_ID)
 
 /** 首次启动/配置缺失时的兜底；仍是注册表或预置数据里的值。 */
 const DEFAULTS: LlmConfig = {
@@ -57,7 +64,9 @@ const DEFAULTS: LlmConfig = {
   imageHeaders: {},
   videoProvider: DEFAULT_VIDEO_PROVIDER_ID,
   videoBaseUrl: process.env['DC_RUNNINGHUB_BASE'] ?? VIDEO_DEFAULTS.defaultBaseUrl,
-  videoHeaders: {}
+  videoHeaders: {},
+  audioProvider: DEFAULT_AUDIO_PROVIDER_ID,
+  audioBaseUrl: process.env['DC_MINIMAX_BASE_URL'] ?? AUDIO_DEFAULTS.defaultBaseUrl
 }
 
 interface StoredConfig {
@@ -72,6 +81,8 @@ interface StoredConfig {
   videoProvider?: unknown
   videoBaseUrl?: unknown
   videoKeyProvider?: unknown
+  audioProvider?: unknown
+  audioBaseUrl?: unknown
   headersCipher?: unknown
   imageHeadersCipher?: unknown
   videoHeadersCipher?: unknown
@@ -129,6 +140,7 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
       const raw = JSON.parse(readFileSync(opts.filePath, 'utf-8')) as StoredConfig
       const image = findImageProvider(typeof raw.imageProvider === 'string' ? raw.imageProvider : DEFAULTS.imageProvider)
       const video = findVideoProvider(typeof raw.videoProvider === 'string' ? raw.videoProvider : DEFAULTS.videoProvider)
+      const audio = findAudioProvider(typeof raw.audioProvider === 'string' ? raw.audioProvider : DEFAULTS.audioProvider)
       const imageKeyProvider = keyProviderOrNull(raw.imageKeyProvider)
       const videoKeyProvider = keyProviderOrNull(raw.videoKeyProvider)
       const proxy = text(raw.proxy, '')
@@ -151,7 +163,9 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
         videoProvider: video.id,
         videoBaseUrl: text(raw.videoBaseUrl, video.defaultBaseUrl),
         videoHeaders: decryptHeaders(raw.videoHeadersCipher, opts.crypto),
-        ...(videoKeyProvider ? { videoKeyProvider } : {})
+        ...(videoKeyProvider ? { videoKeyProvider } : {}),
+        audioProvider: audio.id,
+        audioBaseUrl: text(raw.audioBaseUrl, audio.defaultBaseUrl)
       }
     } catch {
       return defaults()
@@ -175,6 +189,8 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
       videoProvider: cfg.videoProvider,
       videoBaseUrl: cfg.videoBaseUrl,
       videoKeyProvider: cfg.videoKeyProvider ?? '',
+      audioProvider: cfg.audioProvider,
+      audioBaseUrl: cfg.audioBaseUrl,
       headersCipher,
       imageHeadersCipher,
       videoHeadersCipher
@@ -194,9 +210,13 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
       if (patch.videoProvider !== undefined && !hasVideoProvider(patch.videoProvider)) {
         throw appError('validate', 'VALIDATION', `未知的生视频供应商：${patch.videoProvider}`)
       }
+      if (patch.audioProvider !== undefined && !hasAudioProvider(patch.audioProvider)) {
+        throw appError('validate', 'VALIDATION', `未知的音色设计供应商：${patch.audioProvider}`)
+      }
       const current = read()
       const image = findImageProvider(typeof patch.imageProvider === 'string' ? patch.imageProvider : current.imageProvider)
       const video = findVideoProvider(typeof patch.videoProvider === 'string' ? patch.videoProvider : current.videoProvider)
+      const audio = findAudioProvider(typeof patch.audioProvider === 'string' ? patch.audioProvider : current.audioProvider)
       const next: LlmConfig = { ...current, ...patch }
 
       // 切换供应商且没同时给出地址/模型时，跟随注册表默认值，避免旧地址残留。
@@ -207,17 +227,23 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
       if (patch.videoProvider !== undefined && patch.videoProvider !== current.videoProvider) {
         if (patch.videoBaseUrl === undefined) next.videoBaseUrl = video.defaultBaseUrl
       }
+      if (patch.audioProvider !== undefined && patch.audioProvider !== current.audioProvider) {
+        if (patch.audioBaseUrl === undefined) next.audioBaseUrl = audio.defaultBaseUrl
+      }
       next.imageProvider = image.id
       next.videoProvider = video.id
+      next.audioProvider = audio.id
       next.imageBaseUrl = (next.imageBaseUrl ?? '').trim() || image.defaultBaseUrl
       next.imageModel = (next.imageModel ?? '').trim() || image.defaultModel
       next.videoBaseUrl = (next.videoBaseUrl ?? '').trim() || video.defaultBaseUrl
+      next.audioBaseUrl = (next.audioBaseUrl ?? '').trim() || audio.defaultBaseUrl
       next.imageKeyProvider = next.imageKeyProvider ? ProviderIdSchema.parse(next.imageKeyProvider) : undefined
       next.videoKeyProvider = next.videoKeyProvider ? ProviderIdSchema.parse(next.videoKeyProvider) : undefined
 
       assertHttpUrl(next.baseUrl, 'baseUrl')
       assertHttpUrl(next.imageBaseUrl, '生图接口地址')
       assertHttpUrl(next.videoBaseUrl, '生视频接口地址')
+      assertHttpUrl(next.audioBaseUrl, '音色设计接口地址')
       if (!next.model.trim()) throw appError('validate', 'VALIDATION', 'model 不能为空')
       assertHeaders(next.headers, '请求头')
       assertHeaders(next.imageHeaders, '生图请求头')
