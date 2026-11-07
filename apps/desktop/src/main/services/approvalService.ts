@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { commitAll } from './workspaceService'
+import { resolveEpisode } from './episodeService'
 
 export interface ApprovalRow {
   segmentNo: number
@@ -13,17 +14,22 @@ export interface ApprovalRow {
 }
 
 export interface ApprovalService {
-  list(input: { projectPath: string }): ApprovalRow[]
+  list(input: { projectPath: string; episodeId?: string }): ApprovalRow[]
   submit(input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): ApprovalRow
   batchPass(input: { projectPath: string }): { passed: number; skipped: number }
 }
 
 export function createApprovalService(deps: { getDb: (path: string) => DatabaseSync | null }): ApprovalService {
   return {
-    list({ projectPath }) {
+    list({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) return []
-      const segs = db.prepare('SELECT id, no FROM segment ORDER BY no').all() as { id: string; no: number }[]
+      const episode = episodeId ? resolveEpisode(db, episodeId) : null
+      const segs = episode
+        ? (db
+            .prepare('SELECT id, no FROM segment WHERE (episode_id = ? OR episode_id IS NULL) ORDER BY no')
+            .all(episode.id) as { id: string; no: number }[])
+        : (db.prepare('SELECT id, no FROM segment ORDER BY no').all() as { id: string; no: number }[])
       return segs.map((seg) => {
         const gen = db
           .prepare("SELECT version, file FROM generation WHERE segment_id = ? AND state = 'done' ORDER BY version DESC LIMIT 1")
@@ -62,7 +68,9 @@ export function createApprovalService(deps: { getDb: (path: string) => DatabaseS
     submit({ projectPath, segmentNo, verdict, note }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(segmentNo) as { id: string } | undefined
+      const seg = db.prepare('SELECT id, episode_id FROM segment WHERE no = ?').get(segmentNo) as
+        | { id: string; episode_id: string | null }
+        | undefined
       if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
       const gen = db
         .prepare("SELECT version FROM generation WHERE segment_id = ? AND state = 'done' ORDER BY version DESC LIMIT 1")
@@ -71,9 +79,12 @@ export function createApprovalService(deps: { getDb: (path: string) => DatabaseS
       if (verdict === 'reject' && !note?.trim()) {
         throw appError('validate', 'VALIDATION', '驳回必须填写原因')
       }
-      db.prepare('INSERT INTO approval (id, segment_id, version, verdict, note, at) VALUES (?, ?, ?, ?, ?, ?)').run(
+      db.prepare(
+        'INSERT INTO approval (id, segment_id, episode_id, version, verdict, note, at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(
         randomUUID(),
         seg.id,
+        seg.episode_id ?? resolveEpisode(db)?.id ?? null,
         gen.version,
         verdict,
         note ?? null,

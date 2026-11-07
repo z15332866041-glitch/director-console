@@ -325,9 +325,9 @@ const NIGHT_PROMPT_RE = /夜晚|夜里|深夜|夜幕|入夜|晚上/
 /** 读取抽取结果里的场景表；旧数据/坏数据返回空数组，不影响 manifest。 */
 function extractionScenes(db: DatabaseSync): ScriptScene[] {
   try {
-    const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
-      | { structured: string }
-      | undefined
+    const row = db
+      .prepare('SELECT structured FROM script_doc WHERE structured IS NOT NULL ORDER BY rowid DESC LIMIT 1')
+      .get() as { structured: string } | undefined
     if (!row) return []
     const parsed = ScriptStructuredSchema.safeParse(JSON.parse(row.structured))
     return parsed.success ? (parsed.data.extraction?.scenes ?? []) : []
@@ -667,9 +667,9 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     consistency({ projectPath }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
-        | { structured: string }
-        | undefined
+      const row = db
+        .prepare('SELECT structured FROM script_doc WHERE structured IS NOT NULL ORDER BY rowid DESC LIMIT 1')
+        .get() as { structured: string } | undefined
       const extraction = row ? ScriptStructuredSchema.parse(JSON.parse(row.structured)).extraction : undefined
       const assets = this.list({ projectPath })
       const issues: { level: string; code: string; message: string }[] = []

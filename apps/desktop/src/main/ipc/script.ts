@@ -41,8 +41,8 @@ export function registerScriptChannels(
   })
   register(
     IPC.script.importPath,
-    z.object({ projectPath: z.string().min(1), sourcePath: z.string().min(1) }),
-    ({ projectPath, sourcePath }) => svc.importScript({ projectPath, sourcePath })
+    z.object({ projectPath: z.string().min(1), sourcePath: z.string().min(1), confirm: z.boolean().optional() }),
+    ({ projectPath, sourcePath, confirm }) => svc.importScript({ projectPath, sourcePath, confirm })
   )
   register(IPC.script.seedDemo, projectSchema, ({ projectPath }) => {
     const template = findDemoTemplate()

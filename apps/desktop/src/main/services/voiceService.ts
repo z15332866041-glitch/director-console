@@ -54,7 +54,9 @@ export function createVoiceService(deps: { getDb: (path: string) => DatabaseSync
       const db = dbOf(projectPath)
       const rows = db.prepare('SELECT * FROM voice_profile ORDER BY priority, character_id').all() as Record<string, unknown>[]
       const chars = new Set<string>()
-      const doc = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as { structured: string } | undefined
+      const doc = db
+        .prepare('SELECT structured FROM script_doc WHERE structured IS NOT NULL ORDER BY rowid DESC LIMIT 1')
+        .get() as { structured: string } | undefined
       if (doc) {
         try {
           const ex = ScriptStructuredSchema.parse(JSON.parse(doc.structured)).extraction

@@ -22,7 +22,7 @@ export function createExportService(deps: { getDb: (path: string) => DatabaseSyn
       if (segs.length === 0) throw appError('validate', 'VALIDATION', '还没有分镜，先到分镜页生成')
 
       const rows = db
-        .prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1')
+        .prepare('SELECT structured FROM script_doc WHERE structured IS NOT NULL ORDER BY rowid DESC LIMIT 1')
         .get() as { structured: string } | undefined
       const dialogue = rows ? (ScriptStructuredSchema.parse(JSON.parse(rows.structured)).extraction?.dialogue ?? []) : []
 

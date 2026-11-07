@@ -317,6 +317,62 @@ ALTER TABLE character ADD COLUMN voice_prompt TEXT;
 ALTER TABLE character ADD COLUMN voice_preview TEXT;
 `
 
+/**
+ * 多集（v10）：一部剧 = 一个 project，下挂多集 episode。
+ * - episode 是集级数据（原始剧本、分镜、生成、审批）的归属单位；
+ * - script_doc / segment / generation / approval 增加 episode_id；
+ * - 旧数据回填：每个项目建一条「第 1 集」，现有剧本/段落/生成/审批都指向它；
+ * - 角色库 / 资产库 / 音色库 / 工作流档案仍然全剧共享，不加 episode_id；
+ * - 提示词表是 prompt_rev（挂在 segment 上），通过 segment 天然归属到集，不单独加列。
+ */
+const EPISODE_SQL = `
+CREATE TABLE IF NOT EXISTS episode (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  no INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  source_path TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (project_id, no),
+  FOREIGN KEY (project_id) REFERENCES project(id)
+);
+CREATE INDEX IF NOT EXISTS idx_episode_project ON episode(project_id, no);
+
+ALTER TABLE script_doc ADD COLUMN episode_id TEXT REFERENCES episode(id);
+ALTER TABLE segment ADD COLUMN episode_id TEXT REFERENCES episode(id);
+ALTER TABLE generation ADD COLUMN episode_id TEXT REFERENCES episode(id);
+ALTER TABLE approval ADD COLUMN episode_id TEXT REFERENCES episode(id);
+
+INSERT INTO episode (id, project_id, no, title, status, source_path, created_at, updated_at)
+SELECT lower(hex(randomblob(16))), p.id, 1, '第 1 集', 'pending', NULL,
+       strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM project p
+WHERE NOT EXISTS (SELECT 1 FROM episode e WHERE e.project_id = p.id);
+
+UPDATE script_doc
+SET episode_id = (SELECT e.id FROM episode e WHERE e.project_id = script_doc.project_id ORDER BY e.no LIMIT 1)
+WHERE episode_id IS NULL;
+
+UPDATE segment
+SET episode_id = (SELECT e.id FROM episode e WHERE e.project_id = segment.project_id ORDER BY e.no LIMIT 1)
+WHERE episode_id IS NULL;
+
+UPDATE generation
+SET episode_id = (SELECT s.episode_id FROM segment s WHERE s.id = generation.segment_id)
+WHERE episode_id IS NULL;
+
+UPDATE approval
+SET episode_id = (SELECT s.episode_id FROM segment s WHERE s.id = approval.segment_id)
+WHERE episode_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_script_doc_episode ON script_doc(episode_id);
+CREATE INDEX IF NOT EXISTS idx_segment_episode ON segment(episode_id, no);
+CREATE INDEX IF NOT EXISTS idx_generation_episode ON generation(episode_id, version);
+CREATE INDEX IF NOT EXISTS idx_approval_episode ON approval(episode_id);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
@@ -326,5 +382,6 @@ export const MIGRATIONS: Migration[] = [
   { version: 6, name: 'character_narrator', sql: CHARACTER_NARRATOR_SQL },
   { version: 7, name: 'shot_line_kind', sql: SHOT_LINE_KIND_SQL },
   { version: 8, name: 'prompt_level_genre_rerun_feedback', sql: PROMPT_LEVEL_GENRE_SQL + RERUN_FEEDBACK_SQL },
-  { version: 9, name: 'voice_design', sql: VOICE_DESIGN_SQL }
+  { version: 9, name: 'voice_design', sql: VOICE_DESIGN_SQL },
+  { version: 10, name: 'episode', sql: EPISODE_SQL }
 ]

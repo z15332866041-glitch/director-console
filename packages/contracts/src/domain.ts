@@ -61,6 +61,36 @@ export const RecentProjectSchema = z.object({
 })
 export type RecentProject = z.infer<typeof RecentProjectSchema>
 
+/* ---------- 集（一部剧多集） ---------- */
+
+/**
+ * 集状态。第一阶段只落数据：pending（空集）/ scripted（已有剧本）/
+ * storyboarded（已有分镜）/ done（已交付）；服务层按字符串存，后续可扩展。
+ */
+export const EpisodeStatusSchema = z.enum(['pending', 'scripted', 'storyboarded', 'done'])
+export type EpisodeStatus = z.infer<typeof EpisodeStatusSchema>
+
+export const EpisodeSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  no: z.number().int().positive(),
+  title: z.string(),
+  status: EpisodeStatusSchema,
+  /** 原始剧本来源路径（导入时记录；占位集为 null） */
+  sourcePath: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string()
+})
+export type Episode = z.infer<typeof EpisodeSchema>
+
+/** 导入拆分预览：每集一行，供 UI 确认。 */
+export const EpisodeSplitPreviewSchema = z.object({
+  no: z.number().int().positive(),
+  title: z.string(),
+  chars: z.number().int().nonnegative()
+})
+export type EpisodeSplitPreview = z.infer<typeof EpisodeSplitPreviewSchema>
+
 /* ---------- 剧本 ---------- */
 
 export const ScriptDocSchema = z.object({

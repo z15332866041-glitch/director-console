@@ -49,6 +49,134 @@ export function isSceneHeading(line: string): boolean {
   return HEADING.some((re) => re.test(t))
 }
 
+/* ---------- 多集拆分（第一阶段：只识别，不改分镜/渲染） ---------- */
+
+export interface EpisodeSection {
+  /** 集号（第 3 集 / EP03 → 3） */
+  no: number
+  /** 集标题行（去掉 markdown # 前缀，整行保留） */
+  title: string
+  /** 该集正文：包含集标题行（拆分不丢内容） */
+  text: string
+}
+
+const CN_DIGITS: Record<string, number> = {
+  〇: 0,
+  零: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9
+}
+
+const CN_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
+
+/** 中文数字（一、十二、二十三、一百零一）→ 整数；无法识别返回 null。 */
+export function chineseNumberToInt(raw: string): number | null {
+  const text = raw.trim()
+  if (!text) return null
+  if (/^[0-9]+$/.test(text)) return Number(text)
+  let total = 0
+  let current = 0
+  for (const ch of text) {
+    const digit = CN_DIGITS[ch]
+    if (digit !== undefined) {
+      current = digit
+      continue
+    }
+    const unit = CN_UNITS[ch]
+    if (unit !== undefined) {
+      total += (current || 1) * unit
+      current = 0
+      continue
+    }
+    return null
+  }
+  return total + current
+}
+
+/**
+ * 集标题识别：至少覆盖「第 1 集 / 第一集 / 第01集 / EP01 / 第 1 章」。
+ * 行首（允许 markdown # 前缀）匹配；标记后必须是行尾/空白/常见分隔符，
+ * 避免把正文里的「第1集里他……」误判成标题。
+ */
+const EPISODE_HEADING =
+  /^(?:#{1,6}\s*)?(?:第\s*([0-9〇零一二三四五六七八九十百千万两]+)\s*[集章回]|EP(?:ISODE)?\s*0*(\d{1,4}))/i
+const HEADING_BOUNDARY = /^$|^[\s:：·、.．\-—_|（(【[「『"'#]/
+
+function parseEpisodeHeading(line: string): { no: number; title: string } | null {
+  const trimmed = line.trim()
+  if (!trimmed) return null
+  const m = EPISODE_HEADING.exec(trimmed)
+  if (!m) return null
+  const rest = trimmed.slice(m[0].length)
+  if (!HEADING_BOUNDARY.test(rest)) return null
+  const raw = m[1] ?? m[2]
+  if (!raw) return null
+  const no = chineseNumberToInt(raw)
+  if (no === null || !Number.isInteger(no) || no < 1) return null
+  return { no, title: trimmed.replace(/^#{1,6}\s*/, '') }
+}
+
+/**
+ * 按集标题行切分剧本。
+ * - 没有集标题 → 返回 []（调用方保持原来的单集导入）；
+ * - 集标题行保留在 text 里；
+ * - 只有标题没有正文的空集不产出；
+ * - 第一个集标题前的开场白并入第 1 集，内容不丢；
+ * - 重复集号合并到同一集，避免覆盖丢内容。
+ */
+export function detectEpisodeSections(raw: string): EpisodeSection[] {
+  const text = stripBom(raw).replace(/\r\n?/g, '\n')
+  const lines = text.split('\n')
+  const drafts: { no: number; title: string; lines: string[] }[] = []
+  const preamble: string[] = []
+  let current: { no: number; title: string; lines: string[] } | null = null
+
+  for (const line of lines) {
+    const heading = parseEpisodeHeading(line)
+    if (heading) {
+      if (current) drafts.push(current)
+      current = { no: heading.no, title: heading.title, lines: [line] }
+    } else if (current) {
+      current.lines.push(line)
+    } else {
+      preamble.push(line)
+    }
+  }
+  if (current) drafts.push(current)
+
+  const sections: EpisodeSection[] = []
+  for (const draft of drafts) {
+    // 去掉标题行后的正文为空 → 空集不创建
+    const body = draft.lines.slice(1).join('\n').trim()
+    if (!body) continue
+    const section: EpisodeSection = {
+      no: draft.no,
+      title: draft.title,
+      text: draft.lines.join('\n').trim()
+    }
+    const duplicate = sections.find((s) => s.no === section.no)
+    if (duplicate) {
+      duplicate.text = `${duplicate.text}\n\n${section.text}`
+    } else {
+      sections.push(section)
+    }
+  }
+
+  const lead = preamble.join('\n').trim()
+  if (lead && sections.length > 0) {
+    sections[0]!.text = `${lead}\n\n${sections[0]!.text}`.trim()
+  }
+  return sections
+}
+
 export function parseScenes(raw: string): Scene[] {
   const text = stripBom(raw).replace(/\r\n?/g, '\n')
   const lines = text.split('\n')

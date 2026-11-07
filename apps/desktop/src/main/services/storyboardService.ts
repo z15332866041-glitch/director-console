@@ -8,6 +8,7 @@ import { planSegments, validateStoryboard } from '@dc/core'
 import type { Issue } from '@dc/core'
 import { buildGenreEvalRequest, buildStoryboardRequest, parseGenreEval, parseStoryboard } from './storyboardPrompt'
 import { commitAll, tag } from './workspaceService'
+import { resolveEpisode } from './episodeService'
 import type { LlmLike } from './scriptService'
 
 export interface StoryboardResult {
@@ -45,9 +46,9 @@ export interface StoryboardView {
 }
 
 export interface StoryboardService {
-  get(input: { projectPath: string }): StoryboardView
-  save(input: { projectPath: string; shots: ShotDraft[] }): StoryboardResult
-  validate(input: { projectPath: string }): { issues: Issue[]; errors: number; warnings: number }
+  get(input: { projectPath: string; episodeId?: string }): StoryboardView
+  save(input: { projectPath: string; shots: ShotDraft[]; episodeId?: string }): StoryboardResult
+  validate(input: { projectPath: string; episodeId?: string }): { issues: Issue[]; errors: number; warnings: number }
   lock(input: { projectPath: string }): { version: number; warnings: number; issues: Issue[] }
   generate(input: {
     projectPath: string
@@ -55,15 +56,18 @@ export interface StoryboardService {
     mode: 'all' | 'batch'
     sceneFrom?: number
     sceneTo?: number
+    episodeId?: string
   }): Promise<StoryboardResult>
 }
 
 export function createStoryboardService(deps: { getDb: (path: string) => DatabaseSync | null }): StoryboardService {
-  /** 段场景字段只在分镜时能确定：取该段第一镜的 sceneIndex 对应剧本场景名。 */
-  function sceneNames(db: DatabaseSync): string[] {
-    const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
-      | { structured: string }
-      | undefined
+  /** 段场景字段只在分镜时能确定：取该集第一镜的 sceneIndex 对应剧本场景名。 */
+  function sceneNames(db: DatabaseSync, episodeId: string): string[] {
+    const row = db
+      .prepare(
+        'SELECT structured FROM script_doc WHERE (episode_id = ? OR episode_id IS NULL) AND structured IS NOT NULL ORDER BY rowid DESC LIMIT 1'
+      )
+      .get(episodeId) as { structured: string } | undefined
     if (!row?.structured) return []
     try {
       return (ScriptStructuredSchema.parse(JSON.parse(row.structured)).extraction?.scenes ?? []).map((s) => s.name)
@@ -158,10 +162,15 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
   }
 
   return {
-    get({ projectPath }) {
+    get({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) return { segments: [] }
-      const segs = db.prepare('SELECT * FROM segment ORDER BY no').all() as Record<string, unknown>[]
+      const episode = resolveEpisode(db, episodeId)
+      const segs = episode
+        ? (db
+            .prepare('SELECT * FROM segment WHERE (episode_id = ? OR episode_id IS NULL) ORDER BY no')
+            .all(episode.id) as Record<string, unknown>[])
+        : []
       return {
         segments: segs.map((g) => {
           const shots = db
@@ -197,14 +206,19 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       }
     },
 
-    validate({ projectPath }) {
-      const view = this.get({ projectPath })
+    validate({ projectPath, episodeId }) {
+      const view = this.get({ projectPath, episodeId })
       const db = deps.getDb(projectPath)
       let dialogue: { speaker: string; text: string }[] | undefined
       if (db) {
-        const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
-          | { structured: string }
-          | undefined
+        const episode = resolveEpisode(db, episodeId)
+        const row = episode
+          ? (db
+              .prepare(
+                'SELECT structured FROM script_doc WHERE (episode_id = ? OR episode_id IS NULL) AND structured IS NOT NULL ORDER BY rowid DESC LIMIT 1'
+              )
+              .get(episode.id) as { structured: string } | undefined)
+          : undefined
         if (row) {
           const structured = ScriptStructuredSchema.parse(JSON.parse(row.structured))
           dialogue = structured.extraction?.dialogue.map((d) => ({ speaker: d.speaker, text: d.text }))
@@ -278,11 +292,13 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       return { version, warnings: checked.warnings, issues: checked.issues }
     },
 
-    save({ projectPath, shots }) {
+    save({ projectPath, shots, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const projectRow = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!projectRow) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
+      const episode = resolveEpisode(db, episodeId)
+      if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
       if (shots.length === 0) throw appError('validate', 'VALIDATION', '分镜不能为空')
       const locked = db
         .prepare("SELECT COUNT(*) AS c FROM segment WHERE project_id = ? AND status = 'locked'")
@@ -292,7 +308,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       const plan = planSegments(shots.map((s, i) => ({ id: `shot-${i + 1}`, durSec: s.durSec })))
       if (!plan.ok) throw appError('validate', 'VALIDATION', plan.message)
       const byId = new Map<string, ShotDraft>(shots.map((s, i) => [`shot-${i + 1}`, s]))
-      const scenes = sceneNames(db)
+      const scenes = sceneNames(db, episode.id)
       const sceneMap = sceneByShotId(shots, scenes)
       const pendingNos: number[] = []
 
@@ -303,11 +319,12 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         for (const seg of plan.segments) {
           const segId = randomUUID()
           db.prepare(
-            `INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, lead_in_sec, tail_out_sec, content_sec, scene, cast, status, current_version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`
+            `INSERT INTO segment (id, project_id, episode_id, no, requested_sec, frames, actual_sec, lead_in_sec, tail_out_sec, content_sec, scene, cast, status, current_version)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`
           ).run(
             segId,
             projectRow.id,
+            episode.id,
             seg.index,
             seg.timing.requestedSec,
             seg.timing.frames,
@@ -353,13 +370,17 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       return { segments: plan.segments.length, shots: shots.length, totalSec: plan.totalSec, notes: pendingSceneNote(pendingNos) }
     },
 
-    async generate({ projectPath, llm, mode, sceneFrom, sceneTo }) {
+    async generate({ projectPath, llm, mode, sceneFrom, sceneTo, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const episode = resolveEpisode(db, episodeId)
+      if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
       const row = db
-        .prepare('SELECT id, project_id, structured FROM script_doc ORDER BY rowid DESC LIMIT 1')
-        .get() as { id: string; project_id: string; structured: string } | undefined
-      if (!row) throw appError('validate', 'NOT_FOUND', '还没有导入剧本')
+        .prepare(
+          'SELECT id, project_id, structured FROM script_doc WHERE (episode_id = ? OR episode_id IS NULL) AND structured IS NOT NULL ORDER BY rowid DESC LIMIT 1'
+        )
+        .get(episode.id) as { id: string; project_id: string; structured: string } | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '该集还没有导入剧本')
       const structured = ScriptStructuredSchema.parse(JSON.parse(row.structured))
       const extraction = structured.extraction
       if (!extraction) throw appError('validate', 'VALIDATION', '请先做“结构化抽取”，再生成分镜')
@@ -389,7 +410,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       }
 
       const byId = new Map<string, ShotDraft>(shots.map((s, i) => [`shot-${i + 1}`, s]))
-      const scenes = sceneNames(db)
+      const scenes = sceneNames(db, episode.id)
       const sceneMap = sceneByShotId(shots, scenes)
       const pendingNos: number[] = []
       const payload: { segments: unknown[] } = { segments: [] }
@@ -405,11 +426,12 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         for (const seg of plan.segments) {
           const segId = randomUUID()
           db.prepare(
-            `INSERT INTO segment (id, project_id, no, requested_sec, frames, actual_sec, lead_in_sec, tail_out_sec, content_sec, scene, cast, status, current_version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`
+            `INSERT INTO segment (id, project_id, episode_id, no, requested_sec, frames, actual_sec, lead_in_sec, tail_out_sec, content_sec, scene, cast, status, current_version)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`
           ).run(
             segId,
             row.project_id,
+            episode.id,
             seg.index + offset,
             seg.timing.requestedSec,
             seg.timing.frames,

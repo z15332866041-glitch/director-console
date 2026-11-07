@@ -8,6 +8,7 @@ import { DB_DIR, DB_FILE, openDatabase } from '../db/database'
 import { commitAll, commitMessage, initRepo, isGitAvailable, ensureSkeleton } from './workspaceService'
 import { refreshMediaManifest } from './mediaManifest'
 import { ensureNarrator } from './narrator'
+import { ensureDefaultEpisode } from './episodeService'
 
 const ILLEGAL = /[<>:"/\\|?*]/
 
@@ -110,6 +111,8 @@ export function createProjectService(opts: { recentFile: string }): ProjectServi
       }
       // 每个项目固定一条「旁白」：只给音色，不出人设图
       ensureNarrator(db)
+      // 一部剧至少一集：新建项目立刻建「第 1 集」+ 占位剧本
+      ensureDefaultEpisode(db, project.id)
       dbs.set(project.path, db)
       const warnings: string[] = []
       ensureSkeleton(project.path)
@@ -150,6 +153,8 @@ export function createProjectService(opts: { recentFile: string }): ProjectServi
       dbs.set(target, db)
       // 打开旧项目时补齐旁白（幂等）
       ensureNarrator(db)
+      // 旧项目补「第 1 集」（迁移已回填，这里兜底幂等）
+      ensureDefaultEpisode(db, String(row['id']))
       const project = rowToProject(row)
       recordRecent(project)
       return project

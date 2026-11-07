@@ -392,9 +392,9 @@ export function createPromptService(deps: {
     consistency({ projectPath }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
-        | { structured: string }
-        | undefined
+      const row = db
+        .prepare('SELECT structured FROM script_doc WHERE structured IS NOT NULL ORDER BY rowid DESC LIMIT 1')
+        .get() as { structured: string } | undefined
       const structured = row ? ScriptStructuredSchema.parse(JSON.parse(row.structured)) : undefined
       const prompts = this.list({ projectPath })
       const result = checkConsistency({

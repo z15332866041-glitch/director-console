@@ -16,9 +16,9 @@ export function createReconcileService(deps: { getDb: (path: string) => Database
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!transcript.trim()) throw appError('validate', 'VALIDATION', '转写文本为空')
-      const row = db.prepare('SELECT structured FROM script_doc ORDER BY rowid DESC LIMIT 1').get() as
-        | { structured: string }
-        | undefined
+      const row = db
+        .prepare('SELECT structured FROM script_doc WHERE structured IS NOT NULL ORDER BY rowid DESC LIMIT 1')
+        .get() as { structured: string } | undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '还没有导入剧本')
       const extraction = ScriptStructuredSchema.parse(JSON.parse(row.structured)).extraction
       const dialogue = extraction?.dialogue ?? []

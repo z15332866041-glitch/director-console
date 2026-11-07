@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { assertSegmentScene } from './assetService'
+import { resolveEpisode } from './episodeService'
 
 export interface GenerationTask {
   id: string
@@ -46,7 +47,7 @@ export interface GenerationService {
     audioRefs?: string[]
     references?: string[]
   }): GenerationTask
-  list(input: { projectPath: string }): GenerationTask[]
+  list(input: { projectPath: string; episodeId?: string }): GenerationTask[]
   cancel(input: { projectPath: string; id: string }): void
   retry(input: { projectPath: string; id: string }): void
   rerun(input: { projectPath: string; id: string }): GenerationTask
@@ -98,7 +99,9 @@ export function createGenerationService(deps: {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
-      const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(segmentNo) as { id: string } | undefined
+      const seg = db.prepare('SELECT id, episode_id FROM segment WHERE no = ?').get(segmentNo) as
+        | { id: string; episode_id: string | null }
+        | undefined
       if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
       // 场景门禁：每段必须有可用场景图，缺图直接拒绝，避免无场景盲生成
       assertSegmentScene(db, projectPath, segmentNo)
@@ -138,15 +141,20 @@ export function createGenerationService(deps: {
         request['audio'] = { requested: requestedAudio, effective: 0, clips: [], degradedReason: 'no_workflow_profile' }
       }
       const id = randomUUID()
+      const episodeId = seg.episode_id ?? resolveEpisode(db)?.id ?? null
       db.prepare(
-        'INSERT INTO generation (id, segment_id, version, provider, workflow_profile_id, request, state) VALUES (?, ?, ?, ?, ?, ?, ?)'
-      ).run(id, seg.id, version, 'runninghub', profileId ?? null, JSON.stringify(request), 'queued')
+        'INSERT INTO generation (id, segment_id, episode_id, version, provider, workflow_profile_id, request, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(id, seg.id, episodeId, version, 'runninghub', profileId ?? null, JSON.stringify(request), 'queued')
       return query(db, 'WHERE g.id = ?', [id])[0]!
     },
 
-    list({ projectPath }) {
+    list({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
-      return db ? query(db) : []
+      if (!db) return []
+      if (!episodeId) return query(db)
+      const episode = resolveEpisode(db, episodeId)
+      if (!episode) return []
+      return query(db, 'WHERE (s.episode_id = ? OR s.episode_id IS NULL)', [episode.id])
     },
 
     cancel({ projectPath, id }) {
@@ -200,8 +208,8 @@ export function createGenerationService(deps: {
       const row = db.prepare('SELECT * FROM generation WHERE id = ?').get(id) as Record<string, unknown> | undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '找不到任务')
       const segNo = db.prepare(
-        'SELECT s.no FROM generation g JOIN segment s ON s.id = g.segment_id WHERE g.id = ?'
-      ).get(id) as { no: number } | undefined
+        'SELECT s.no, s.episode_id FROM generation g JOIN segment s ON s.id = g.segment_id WHERE g.id = ?'
+      ).get(id) as { no: number; episode_id: string | null } | undefined
       if (!segNo) throw appError('validate', 'NOT_FOUND', '找不到任务对应分段')
       assertSegmentScene(db, projectPath, segNo.no)
       const segId = String(row['segment_id'])
@@ -211,10 +219,11 @@ export function createGenerationService(deps: {
       const version = (max.v ?? 0) + 1
       const newId = randomUUID()
       db.prepare(
-        'INSERT INTO generation (id, segment_id, version, provider, workflow_profile_id, request, state) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO generation (id, segment_id, episode_id, version, provider, workflow_profile_id, request, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         newId,
         segId,
+        segNo.episode_id ?? (row['episode_id'] as string | null) ?? null,
         version,
         String(row['provider']),
         (row['workflow_profile_id'] as string | null) ?? null,
