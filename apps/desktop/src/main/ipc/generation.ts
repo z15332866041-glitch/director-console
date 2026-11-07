@@ -4,14 +4,14 @@ import { register } from './register'
 import type { GenerationExecutor, GenerationService } from '../services/generationService'
 import type { AuditService } from '../services/auditService'
 
-const project = z.object({ projectPath: z.string().min(1) })
+const project = z.object({ projectPath: z.string().min(1), episodeId: z.string().min(1).optional() })
 
 export function registerGenerationChannels(
   svc: GenerationService,
   getExecutor: (projectPath: string) => GenerationExecutor,
   audit?: AuditService
 ): void {
-  register(IPC.generation.list, project, ({ projectPath }) => svc.list({ projectPath }))
+  register(IPC.generation.list, project, ({ projectPath, episodeId }) => svc.list({ projectPath, episodeId }))
   register(
     IPC.generation.start,
     project.extend({
@@ -46,9 +46,10 @@ export function registerGenerationChannels(
       audit?.record({ projectPath: input.projectPath, action: 'generation.rerun', target: input.id, payload: { version: task.version } })
       return task
     })
-  register(IPC.generation.run, project, ({ projectPath }) =>
+  register(IPC.generation.run, project, ({ projectPath, episodeId }) =>
     svc.runQueue({
       projectPath,
+      ...(episodeId ? { episodeId } : {}),
       executor: getExecutor(projectPath),
       onRetry: (info) => audit?.record({ projectPath, action: 'generation.retryAttempt', target: info.taskId, payload: info })
     }).then((r) => {

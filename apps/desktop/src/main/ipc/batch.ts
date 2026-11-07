@@ -11,7 +11,9 @@ export function registerBatchChannels(svc: BatchService): void {
     project.extend({
       segmentFrom: z.number().int().positive(),
       segmentTo: z.number().int().positive(),
-      profileId: z.string().optional()
+      profileId: z.string().optional(),
+      /** 不传 = 默认集（第 1 集）；多集之后批量必须限定在集内，避免跨集串段 */
+      episodeId: z.string().min(1).optional()
     }),
     (input) => svc.create(input)
   )

@@ -8,7 +8,7 @@ import { planSegments, validateStoryboard } from '@dc/core'
 import type { Issue } from '@dc/core'
 import { buildGenreEvalRequest, buildStoryboardRequest, parseGenreEval, parseStoryboard } from './storyboardPrompt'
 import { commitAll, tag } from './workspaceService'
-import { resolveEpisode } from './episodeService'
+import { episodeFileTag, resolveEpisode } from './episodeService'
 import type { LlmLike } from './scriptService'
 
 export interface StoryboardResult {
@@ -49,7 +49,7 @@ export interface StoryboardService {
   get(input: { projectPath: string; episodeId?: string }): StoryboardView
   save(input: { projectPath: string; shots: ShotDraft[]; episodeId?: string }): StoryboardResult
   validate(input: { projectPath: string; episodeId?: string }): { issues: Issue[]; errors: number; warnings: number }
-  lock(input: { projectPath: string }): { version: number; warnings: number; issues: Issue[] }
+  lock(input: { projectPath: string; episodeId?: string }): { version: number; warnings: number; issues: Issue[] }
   generate(input: {
     projectPath: string
     llm: LlmLike
@@ -111,15 +111,16 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
   }
 
   /**
-   * 分镜生成完成后，用 LLM 一次性评估所有段的剧情类型（文戏/武戏）并落库。
+   * 分镜生成完成后，用 LLM 一次性评估本集所有段的剧情类型（文戏/武戏）并落库。
    * 评估失败不阻断出分镜：全部按文戏保留，提示词页仍可手动切换。
+   * 只评估本集：跨集段号会重复，按 project_id + no 更新会串集。
    */
   async function classifyGenres(
     db: DatabaseSync,
-    projectId: string,
+    episodeId: string,
     llm: LlmLike
   ): Promise<{ applied: number; action: number; note: string }> {
-    const segs = db.prepare('SELECT id, no, scene FROM segment WHERE project_id = ? ORDER BY no').all(projectId) as {
+    const segs = db.prepare('SELECT id, no, scene FROM segment WHERE episode_id = ? ORDER BY no').all(episodeId) as {
       id: string
       no: number
       scene: string | null
@@ -140,11 +141,11 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       const byNo = new Map(result.data.genres.map((g) => [g.no, g.genre]))
       let applied = 0
       let action = 0
-      const update = db.prepare('UPDATE segment SET genre = ? WHERE project_id = ? AND no = ?')
+      const update = db.prepare('UPDATE segment SET genre = ? WHERE id = ?')
       for (const seg of segs) {
         const genre = byNo.get(seg.no)
         if (!genre) continue
-        update.run(genre, projectId, seg.no)
+        update.run(genre, seg.id)
         applied++
         if (genre === 'action') action++
       }
@@ -209,16 +210,14 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
     validate({ projectPath, episodeId }) {
       const view = this.get({ projectPath, episodeId })
       const db = deps.getDb(projectPath)
+      const episode = db ? resolveEpisode(db, episodeId) : null
       let dialogue: { speaker: string; text: string }[] | undefined
-      if (db) {
-        const episode = resolveEpisode(db, episodeId)
-        const row = episode
-          ? (db
-              .prepare(
-                'SELECT structured FROM script_doc WHERE (episode_id = ? OR episode_id IS NULL) AND structured IS NOT NULL ORDER BY rowid DESC LIMIT 1'
-              )
-              .get(episode.id) as { structured: string } | undefined)
-          : undefined
+      if (db && episode) {
+        const row = db
+          .prepare(
+            'SELECT structured FROM script_doc WHERE (episode_id = ? OR episode_id IS NULL) AND structured IS NOT NULL ORDER BY rowid DESC LIMIT 1'
+          )
+          .get(episode.id) as { structured: string } | undefined
         if (row) {
           const structured = ScriptStructuredSchema.parse(JSON.parse(row.structured))
           dialogue = structured.extraction?.dialogue.map((d) => ({ speaker: d.speaker, text: d.text }))
@@ -242,18 +241,27 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         })),
         dialogue
       })
-      writeFileSync(join(projectPath, '剧本', '校验报告.json'), JSON.stringify(result, null, 2), 'utf-8')
-      commitAll(projectPath, `[③分镜] 校验: ${result.errors} error / ${result.warnings} warn`)
+      const fileTag = db && episode ? episodeFileTag(db, episode) : null
+      const reportFile = fileTag
+        ? join(projectPath, '剧本', '集', `${fileTag}-校验报告.json`)
+        : join(projectPath, '剧本', '校验报告.json')
+      writeFileSync(reportFile, JSON.stringify(result, null, 2), 'utf-8')
+      commitAll(
+        projectPath,
+        `[③分镜] 校验: 第 ${episode?.no ?? 1} 集 ${result.errors} error / ${result.warnings} warn`
+      )
       return result
     },
 
-    lock({ projectPath }) {
+    lock({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const projectRow = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!projectRow) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
+      const episode = resolveEpisode(db, episodeId)
+      if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
 
-      const checked = this.validate({ projectPath })
+      const checked = this.validate({ projectPath, episodeId: episode.id })
       if (checked.errors > 0) {
         const first = checked.issues.filter((i) => i.level === 'error').slice(0, 3)
         throw appError(
@@ -263,17 +271,18 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         )
       }
 
+      // 版本号仍按项目递增（同一部剧的锁版快照文件名不能撞）
       const maxRow = db
         .prepare('SELECT MAX(current_version) AS v FROM segment WHERE project_id = ?')
         .get(projectRow.id) as { v: number | null }
       const version = (maxRow.v ?? 0) + 1
-      const view = this.get({ projectPath })
+      const view = this.get({ projectPath, episodeId: episode.id })
 
       db.exec('BEGIN')
       try {
-        db.prepare("UPDATE segment SET status = 'locked', current_version = ? WHERE project_id = ?").run(
+        db.prepare("UPDATE segment SET status = 'locked', current_version = ? WHERE episode_id = ?").run(
           version,
-          projectRow.id
+          episode.id
         )
         db.exec('COMMIT')
       } catch (e) {
@@ -281,9 +290,11 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         throw e
       }
 
-      const snapshot = { version, lockedAt: new Date().toISOString(), warnings: checked.warnings, issues: checked.issues, segments: view.segments }
-      writeFileSync(join(projectPath, '剧本', `分镜.v${version}.json`), JSON.stringify(snapshot, null, 2), 'utf-8')
-      commitAll(projectPath, `[③分镜] 锁版 v${version}（warn ${checked.warnings}）`)
+      const snapshot = { version, episodeNo: episode.no, lockedAt: new Date().toISOString(), warnings: checked.warnings, issues: checked.issues, segments: view.segments }
+      const tagName = episodeFileTag(db, episode)
+      const lockFile = tagName ? join(projectPath, '剧本', '集', `${tagName}-分镜.v${version}.json`) : join(projectPath, '剧本', `分镜.v${version}.json`)
+      writeFileSync(lockFile, JSON.stringify(snapshot, null, 2), 'utf-8')
+      commitAll(projectPath, `[③分镜] 锁版 v${version}（第 ${episode.no} 集，warn ${checked.warnings}）`)
       try {
         tag(projectPath, `分镜-v${version}`)
       } catch {
@@ -301,8 +312,8 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
       if (shots.length === 0) throw appError('validate', 'VALIDATION', '分镜不能为空')
       const locked = db
-        .prepare("SELECT COUNT(*) AS c FROM segment WHERE project_id = ? AND status = 'locked'")
-        .get(projectRow.id) as { c: number }
+        .prepare("SELECT COUNT(*) AS c FROM segment WHERE episode_id = ? AND status = 'locked'")
+        .get(episode.id) as { c: number }
       if (locked.c > 0) throw appError('validate', 'VALIDATION', '分镜已锁版，不能再改；请新建版本')
 
       const plan = planSegments(shots.map((s, i) => ({ id: `shot-${i + 1}`, durSec: s.durSec })))
@@ -314,8 +325,9 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
 
       db.exec('BEGIN')
       try {
-        db.prepare('DELETE FROM shot WHERE segment_id IN (SELECT id FROM segment WHERE project_id = ?)').run(projectRow.id)
-        db.prepare('DELETE FROM segment WHERE project_id = ?').run(projectRow.id)
+        // 只替换本集分镜：多集共用一份 segment 表，按 project_id 删会把别的集一起清掉
+        db.prepare('DELETE FROM shot WHERE segment_id IN (SELECT id FROM segment WHERE episode_id = ?)').run(episode.id)
+        db.prepare('DELETE FROM segment WHERE episode_id = ?').run(episode.id)
         for (const seg of plan.segments) {
           const segId = randomUUID()
           db.prepare(
@@ -365,8 +377,12 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         throw e
       }
 
-      writeFileSync(join(projectPath, '剧本', '分镜.json'), JSON.stringify({ segments: plan.segments.length, shots }, null, 2), 'utf-8')
-      commitAll(projectPath, `[③分镜] 编辑: ${plan.segments.length} 段 / ${shots.length} 镜`)
+      const fileTag = episodeFileTag(db, episode)
+      const boardFile = fileTag
+        ? join(projectPath, '剧本', '集', `${fileTag}-分镜.json`)
+        : join(projectPath, '剧本', '分镜.json')
+      writeFileSync(boardFile, JSON.stringify({ episodeNo: episode.no, segments: plan.segments.length, shots }, null, 2), 'utf-8')
+      commitAll(projectPath, `[③分镜] 编辑: 第 ${episode.no} 集 ${plan.segments.length} 段 / ${shots.length} 镜`)
       return { segments: plan.segments.length, shots: shots.length, totalSec: plan.totalSec, notes: pendingSceneNote(pendingNos) }
     },
 
@@ -385,8 +401,8 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       const extraction = structured.extraction
       if (!extraction) throw appError('validate', 'VALIDATION', '请先做“结构化抽取”，再生成分镜')
       const lockedRow = db
-        .prepare("SELECT COUNT(*) AS c FROM segment WHERE project_id = ? AND status = 'locked'")
-        .get(row.project_id) as { c: number }
+        .prepare("SELECT COUNT(*) AS c FROM segment WHERE episode_id = ? AND status = 'locked'")
+        .get(episode.id) as { c: number }
       if (lockedRow.c > 0) throw appError('validate', 'VALIDATION', '分镜已锁版，重新生成会覆盖版本；请先新建项目版本')
 
       const hint =
@@ -418,10 +434,9 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
 
       db.exec('BEGIN')
       try {
-        db.prepare('DELETE FROM shot WHERE segment_id IN (SELECT id FROM segment WHERE project_id = ?)').run(
-          row.project_id
-        )
-        db.prepare('DELETE FROM segment WHERE project_id = ?').run(row.project_id)
+        // 只替换本集分镜：跨集段号相同，按 project_id 删会清掉别的集
+        db.prepare('DELETE FROM shot WHERE segment_id IN (SELECT id FROM segment WHERE episode_id = ?)').run(episode.id)
+        db.prepare('DELETE FROM segment WHERE episode_id = ?').run(episode.id)
 
         for (const seg of plan.segments) {
           const segId = randomUUID()
@@ -482,9 +497,9 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
       }
 
       // 生成完成后一次性用 LLM 判文戏/武戏；失败只降级成 drama，不影响分镜
-      const genres = await classifyGenres(db, row.project_id, llm)
+      const genres = await classifyGenres(db, episode.id, llm)
       const genreByNo = new Map(
-        (db.prepare('SELECT no, genre FROM segment WHERE project_id = ?').all(row.project_id) as {
+        (db.prepare('SELECT no, genre FROM segment WHERE episode_id = ?').all(episode.id) as {
           no: number
           genre: string | null
         }[]).map((r) => [Number(r.no), genreOrDefault(r.genre)])
@@ -493,10 +508,14 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
         seg.genre = genreByNo.get(seg.no) ?? 'drama'
       }
 
-      writeFileSync(join(projectPath, '剧本', '分镜.json'), JSON.stringify(payload, null, 2), 'utf-8')
+      const fileTag = episodeFileTag(db, episode)
+      const boardFile = fileTag
+        ? join(projectPath, '剧本', '集', `${fileTag}-分镜.json`)
+        : join(projectPath, '剧本', '分镜.json')
+      writeFileSync(boardFile, JSON.stringify({ episodeNo: episode.no, ...payload }, null, 2), 'utf-8')
       commitAll(
         projectPath,
-        `[③分镜] 生成: ${mode === 'batch' ? `第${sceneFrom ?? 1}–${sceneTo ?? sceneFrom ?? 1}场` : '全片'}，${plan.segments.length} 段 / ${shots.length} 镜`
+        `[③分镜] 生成: 第 ${episode.no} 集 ${mode === 'batch' ? `第${sceneFrom ?? 1}–${sceneTo ?? sceneFrom ?? 1}场` : '全片'}，${plan.segments.length} 段 / ${shots.length} 镜`
       )
       return {
         segments: plan.segments.length,

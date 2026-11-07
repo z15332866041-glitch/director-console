@@ -112,6 +112,64 @@ export function getEpisodeById(db: DatabaseSync, id: string): Episode | null {
   return row ? rowToEpisode(row) : null
 }
 
+/**
+ * 是否默认集（本项目 no 最小的一集）。
+ * 默认集沿用旧的扁平落盘路径，其余集写到各自子目录，避免多集互相覆盖。
+ */
+export function isDefaultEpisode(db: DatabaseSync, episode: Episode): boolean {
+  const row = db.prepare('SELECT MIN(no) AS n FROM episode WHERE project_id = ?').get(episode.projectId) as {
+    n: number | null
+  }
+  return row.n === episode.no
+}
+
+/** 非默认集的落盘子目录名（如「第02集」）；默认集返回 null，表示继续用旧扁平路径。 */
+export function episodeFileTag(db: DatabaseSync, episode: Episode): string | null {
+  if (isDefaultEpisode(db, episode)) return null
+  return `第${String(episode.no).padStart(2, '0')}集`
+}
+
+export interface SegmentRef {
+  id: string
+  no: number
+  episodeId: string
+  episodeNo: number
+  /** 非默认集的落盘子目录名；默认集为 null（沿用旧扁平路径） */
+  fileTag: string | null
+}
+
+/**
+ * 按「集 + 集内段号」取段。
+ * 多集之后段号只在集内唯一，任何按 no 的读写都必须先定集；
+ * 不传 episodeId 时落到默认集，旧调用行为不变。
+ * 兜底条件 `OR episode_id IS NULL` 只服务 v11 之前手工插入的旧行（真实数据迁移时已全部回填），
+ * 优先取有明确集归属的行，避免旧行抢走本期段。
+ */
+export function resolveSegmentRef(
+  db: DatabaseSync,
+  no: number,
+  episodeId?: string | null
+): SegmentRef | null {
+  const episode = resolveEpisode(db, episodeId)
+  if (!episode) return null
+  const row = db
+    .prepare(
+      `SELECT id, no FROM segment
+       WHERE no = ? AND (episode_id = ? OR episode_id IS NULL)
+       ORDER BY CASE WHEN episode_id IS NULL THEN 1 ELSE 0 END, rowid
+       LIMIT 1`
+    )
+    .get(no, episode.id) as { id: string; no: number } | undefined
+  if (!row) return null
+  return {
+    id: String(row.id),
+    no: Number(row.no),
+    episodeId: episode.id,
+    episodeNo: episode.no,
+    fileTag: episodeFileTag(db, episode)
+  }
+}
+
 export function listEpisodes(db: DatabaseSync): Episode[] {
   const projectId = currentProjectId(db)
   if (!projectId) return []

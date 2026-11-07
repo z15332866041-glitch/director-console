@@ -10,6 +10,7 @@ import { useFirstFrame } from '../ui/thumb'
 import { failureReason } from '../ui/errors'
 import { RerunFeedbackDialog, shotRefsOf } from './RerunFeedbackDialog'
 import type { RerunTarget } from './RerunFeedbackDialog'
+import { useEpisode } from './EpisodeContext'
 import {
   buildSegmentCards,
   cardHint,
@@ -98,7 +99,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     canProceed: boolean
   } | null>(null)
   const [batches, setBatches] = useState<
-    { id: string; state: string; from: number; to: number; progress: Record<string, number> }[]
+    { id: string; state: string; from: number; to: number; episodeId: string | null; progress: Record<string, number> }[]
   >([])
   const [cost, setCost] = useState<{
     totals: Record<string, number>
@@ -118,16 +119,24 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   )
 
   const projectPath = project?.path ?? ''
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
+  const epScope = episodeId ? { episodeId } : {}
+  // 批次属于集：切集后只展示本集批次，旧批次（无集）保持可见
+  const visibleBatches = useMemo(
+    () => batches.filter((b) => !b.episodeId || !episodeId || b.episodeId === episodeId),
+    [batches, episodeId]
+  )
 
   const load = async (profileOverride?: string): Promise<void> => {
     if (!projectPath) return
     const p = projectPath
     const activeProfile = profileOverride ?? profileId
     const [sb, gen, appr, pr, wf, dash, cs, b, a] = await Promise.all([
-      window.dc.storyboard.get({ projectPath: p }),
-      window.dc.generation.list({ projectPath: p }),
-      window.dc.approval.list({ projectPath: p }),
-      window.dc.prompt.list({ projectPath: p }),
+      window.dc.storyboard.get({ projectPath: p, ...epScope }),
+      window.dc.generation.list({ projectPath: p, ...epScope }),
+      window.dc.approval.list({ projectPath: p, ...epScope }),
+      window.dc.prompt.list({ projectPath: p, ...epScope }),
       window.dc.workflow.list({ projectPath: p }),
       window.dc.cost.dashboard({ projectPath: p, topN: 5 }),
       window.dc.cost.summary({ projectPath: p }),
@@ -142,6 +151,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           window.dc.asset.manifest({
             projectPath: p,
             segmentNo: seg.no,
+            ...epScope,
             ...(activeProfile ? { profileId: activeProfile } : {})
           }).then((r) => [seg.no, r.ok ? r.data.refs.length : 0] as const)
         )
@@ -189,7 +199,13 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
 
   useEffect(() => {
     void load()
-  }, [projectPath])
+  }, [projectPath, episodeId])
+
+  // 切集：勾选与抽屉都属于上一集，清掉避免把同号段当成新集选中
+  useEffect(() => {
+    setSelected(new Set())
+    setOpenNo(null)
+  }, [episodeId])
 
   const cards = useMemo(() => buildSegmentCards({ segments, tasks, approvals }), [segments, tasks, approvals])
   const filtered = useMemo(() => filterSegmentCards(cards, filter, query), [cards, filter, query])
@@ -205,8 +221,13 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     setDrawerLoading(true)
     void (async () => {
       const [m, v] = await Promise.all([
-        window.dc.asset.manifest({ projectPath, segmentNo: openNo, ...(profileId ? { profileId } : {}) }),
-        window.dc.generation.versions({ projectPath, segmentNo: openNo })
+        window.dc.asset.manifest({
+          projectPath,
+          segmentNo: openNo,
+          ...epScope,
+          ...(profileId ? { profileId } : {})
+        }),
+        window.dc.generation.versions({ projectPath, ...epScope, segmentNo: openNo })
       ])
       if (!alive) return
       setDrawerRefs(m.ok ? (m.data.refs as unknown as RefItem[]) : [])
@@ -216,7 +237,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     return () => {
       alive = false
     }
-  }, [projectPath, openNo, profileId])
+  }, [projectPath, openNo, profileId, episodeId])
 
   if (!project) {
     return (
@@ -279,7 +300,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     let ok = 0
     let failed = 0
     for (const c of targets) {
-      const r = await window.dc.approval.submit({ projectPath, segmentNo: c.no, verdict: 'pass' })
+      const r = await window.dc.approval.submit({ projectPath, ...epScope, segmentNo: c.no, verdict: 'pass' })
       if (r.ok) ok++
       else failed++
     }
@@ -298,6 +319,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     const nos = [...selected].sort((a, b) => a - b)
     const r = await window.dc.batch.create({
       projectPath,
+      ...epScope,
       segmentFrom: nos[0]!,
       segmentTo: nos[nos.length - 1]!,
       ...(profileId ? { profileId } : {})
@@ -323,6 +345,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     const m = await window.dc.asset.manifest({
       projectPath,
       segmentNo: card.no,
+      ...epScope,
       ...(profileId ? { profileId } : {})
     })
     if (m.ok && m.data.blocking) {
@@ -373,6 +396,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (input.mode === 'direct') {
       const rec = await window.dc.prompt.recordRerun({
         projectPath,
+        ...epScope,
         ...input.feedback,
         accepted: false,
         promptBefore: prompt,
@@ -385,6 +409,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     }
     const r = await window.dc.generation.start({
       projectPath,
+      ...epScope,
       segmentNo: target.segmentNo,
       prompt,
       ...(profileId ? { profileId } : {})
@@ -396,7 +421,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   }
 
   const approveOne = async (card: SegmentCard): Promise<void> => {
-    const r = await window.dc.approval.submit({ projectPath, segmentNo: card.no, verdict: 'pass' })
+    const r = await window.dc.approval.submit({ projectPath, ...epScope, segmentNo: card.no, verdict: 'pass' })
     if (r.ok) {
       toast.ok(`第 ${card.no} 段已通过`)
       void load()
@@ -419,6 +444,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     }
     const r = await window.dc.generation.start({
       projectPath,
+      ...epScope,
       segmentNo: card.no,
       prompt: text,
       ...(profileId ? { profileId } : {})
@@ -472,7 +498,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
 
   const runQueue = async (): Promise<void> => {
     setBusy(true)
-    const r = await window.dc.generation.run({ projectPath })
+    const r = await window.dc.generation.run({ projectPath, ...epScope })
     setBusy(false)
     if (r.ok) {
       toast.ok(`队列执行：${r.data.processed} 个，失败 ${r.data.failed}${r.data.cancelled ? `，中断 ${r.data.cancelled}` : ''}`)
@@ -497,6 +523,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     const nos = selected.size ? [...selected] : visible.map((c) => c.no)
     const r = await window.dc.preflight.check({
       projectPath,
+      ...epScope,
       segmentFrom: Math.min(...nos),
       segmentTo: Math.max(...nos),
       ...(profileId ? { profileId } : {})
@@ -834,6 +861,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         open={rerunTarget !== null}
         target={rerunTarget}
         projectPath={projectPath}
+        {...(episodeId ? { episodeId } : {})}
         onClose={() => setRerunTarget(null)}
         onConfirmed={onRerunConfirmed}
       />
@@ -975,7 +1003,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
             </ul>
           </div>
         ) : null}
-        {batches.length ? (
+        {visibleBatches.length ? (
           <table className="table">
             <thead>
               <tr>
@@ -986,7 +1014,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               </tr>
             </thead>
             <tbody>
-              {batches.map((b) => (
+              {visibleBatches.map((b) => (
                 <tr key={b.id}>
                   <td>
                     {b.from}–{b.to}

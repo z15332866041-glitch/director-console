@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { commitAll } from './workspaceService'
-import { resolveEpisode } from './episodeService'
+import { resolveEpisode, resolveSegmentRef } from './episodeService'
 
 export interface ApprovalRow {
   segmentNo: number
@@ -15,21 +15,32 @@ export interface ApprovalRow {
 
 export interface ApprovalService {
   list(input: { projectPath: string; episodeId?: string }): ApprovalRow[]
-  submit(input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): ApprovalRow
-  batchPass(input: { projectPath: string }): { passed: number; skipped: number }
+  submit(input: {
+    projectPath: string
+    episodeId?: string
+    segmentNo: number
+    verdict: 'pass' | 'reject'
+    note?: string
+  }): ApprovalRow
+  batchPass(input: { projectPath: string; episodeId?: string }): { passed: number; skipped: number }
 }
 
 export function createApprovalService(deps: { getDb: (path: string) => DatabaseSync | null }): ApprovalService {
+  /** 审批范围：不传集时落到默认集（多集之后按 no 审批必须限定在集内）。 */
+  function scope(db: DatabaseSync, episodeId?: string): string {
+    const episode = resolveEpisode(db, episodeId)
+    if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
+    return episode.id
+  }
+
   return {
     list({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) return []
-      const episode = episodeId ? resolveEpisode(db, episodeId) : null
-      const segs = episode
-        ? (db
-            .prepare('SELECT id, no FROM segment WHERE (episode_id = ? OR episode_id IS NULL) ORDER BY no')
-            .all(episode.id) as { id: string; no: number }[])
-        : (db.prepare('SELECT id, no FROM segment ORDER BY no').all() as { id: string; no: number }[])
+      const scopeId = scope(db, episodeId)
+      const segs = db
+        .prepare('SELECT id, no FROM segment WHERE (episode_id = ? OR episode_id IS NULL) ORDER BY no')
+        .all(scopeId) as { id: string; no: number }[]
       return segs.map((seg) => {
         const gen = db
           .prepare("SELECT version, file FROM generation WHERE segment_id = ? AND state = 'done' ORDER BY version DESC LIMIT 1")
@@ -48,10 +59,11 @@ export function createApprovalService(deps: { getDb: (path: string) => DatabaseS
       })
     },
 
-    batchPass({ projectPath }) {
+    batchPass({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const rows = this.list({ projectPath })
+      const scopeId = scope(db, episodeId)
+      const rows = this.list({ projectPath, episodeId: scopeId })
       let passed = 0
       let skipped = 0
       for (const row of rows) {
@@ -59,19 +71,18 @@ export function createApprovalService(deps: { getDb: (path: string) => DatabaseS
           skipped++
           continue
         }
-        this.submit({ projectPath, segmentNo: row.segmentNo, verdict: 'pass', note: '批量通过' })
+        this.submit({ projectPath, episodeId: scopeId, segmentNo: row.segmentNo, verdict: 'pass', note: '批量通过' })
         passed++
       }
       return { passed, skipped }
     },
 
-    submit({ projectPath, segmentNo, verdict, note }) {
+    submit({ projectPath, episodeId, segmentNo, verdict, note }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const seg = db.prepare('SELECT id, episode_id FROM segment WHERE no = ?').get(segmentNo) as
-        | { id: string; episode_id: string | null }
-        | undefined
-      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      const ref = resolveSegmentRef(db, segmentNo, episodeId)
+      if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      const seg = { id: ref.id, episode_id: ref.episodeId }
       const gen = db
         .prepare("SELECT version FROM generation WHERE segment_id = ? AND state = 'done' ORDER BY version DESC LIMIT 1")
         .get(seg.id) as { version: number } | undefined
@@ -84,14 +95,14 @@ export function createApprovalService(deps: { getDb: (path: string) => DatabaseS
       ).run(
         randomUUID(),
         seg.id,
-        seg.episode_id ?? resolveEpisode(db)?.id ?? null,
+        seg.episode_id,
         gen.version,
         verdict,
         note ?? null,
         new Date().toISOString()
       )
       db.prepare('UPDATE segment SET status = ? WHERE id = ?').run(verdict === 'pass' ? 'approved' : 'rejected', seg.id)
-      commitAll(projectPath, `[⑧审批] 第 ${segmentNo} 段 v${gen.version}: ${verdict === 'pass' ? '通过' : '驳回'}`)
+      commitAll(projectPath, `[⑧审批] 第 ${ref.episodeNo} 集第 ${segmentNo} 段 v${gen.version}: ${verdict === 'pass' ? '通过' : '驳回'}`)
       return { segmentNo, version: gen.version, file: null, verdict, note: note ?? null, at: new Date().toISOString() }
     }
   }

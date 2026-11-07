@@ -6,9 +6,18 @@ export const IPC = {
     listRecent: 'dc:project:listRecent',
     pickDirectory: 'dc:project:pickDirectory'
   },
+  episode: {
+    list: 'dc:episode:list',
+    create: 'dc:episode:create',
+    rename: 'dc:episode:rename',
+    remove: 'dc:episode:remove',
+    reorder: 'dc:episode:reorder',
+    setStatus: 'dc:episode:setStatus'
+  },
   script: {
     import: 'dc:script:import',
     importPath: 'dc:script:importPath',
+    importEpisodesConfirm: 'dc:script:importEpisodesConfirm',
     seedDemo: 'dc:script:seedDemo',
     get: 'dc:script:get',
     extract: 'dc:script:extract',

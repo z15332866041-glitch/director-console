@@ -35,18 +35,47 @@ const api = {
     listRecent: (): Promise<DcResult<unknown>> => invoke(IPC.project.listRecent),
     pickDirectory: (): Promise<DcResult<string>> => invoke(IPC.project.pickDirectory)
   },
+  episode: {
+    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.episode.list, input),
+    create: (input: {
+      projectPath: string
+      title?: string
+      no?: number
+      sourcePath?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.episode.create, input),
+    rename: (input: { projectPath: string; id: string; title: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.episode.rename, input),
+    remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.episode.remove, input),
+    reorder: (input: { projectPath: string; ids: string[] }): Promise<DcResult<unknown>> =>
+      invoke(IPC.episode.reorder, input),
+    setStatus: (input: {
+      projectPath: string
+      id: string
+      status: 'pending' | 'scripted' | 'storyboarded' | 'done'
+    }): Promise<DcResult<unknown>> => invoke(IPC.episode.setStatus, input)
+  },
   approval: {
-    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.approval.list, input),
-    submit: (input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.approval.submit, input),
-    batchPass: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.approval.batchPass, input)
+    list: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.approval.list, input),
+    submit: (input: {
+      projectPath: string
+      episodeId?: string
+      segmentNo: number
+      verdict: 'pass' | 'reject'
+      note?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.approval.submit, input),
+    batchPass: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.approval.batchPass, input)
   },
   export: {
     deliverables: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.export.deliverables, input)
   },
   report: {
-    generate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.generate, input),
-    get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.report.get, input)
+    generate: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.report.generate, input),
+    get: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.report.get, input)
   },
   character: {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.character.list, input),
@@ -107,8 +136,13 @@ const api = {
     update: (input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.update, input),
     remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.remove, input),
-    allocate: (input: { projectPath: string; segmentNo: number; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'; profileId?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.voice.allocate, input),
+    allocate: (input: {
+      projectPath: string
+      segmentNo: number
+      episodeId?: string
+      target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'
+      profileId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.voice.allocate, input),
     allocateAll: (input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'; profileId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.allocateAll, input),
     exportAudio: (input: { projectPath: string; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5' }): Promise<DcResult<unknown>> =>
@@ -158,8 +192,13 @@ const api = {
       invoke(IPC.audit.list, input)
   },
   preflight: {
-    check: (input: { projectPath: string; segmentFrom?: number; segmentTo?: number; profileId?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.generation.preflight, input)
+    check: (input: {
+      projectPath: string
+      episodeId?: string
+      segmentFrom?: number
+      segmentTo?: number
+      profileId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.generation.preflight, input)
   },
   cost: {
     summary: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.cost.summary, input),
@@ -169,22 +208,34 @@ const api = {
       invoke(IPC.cost.dashboard, input)
   },
   batch: {
-    create: (input: { projectPath: string; segmentFrom: number; segmentTo: number; profileId?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.batch.create, input),
+    create: (input: {
+      projectPath: string
+      episodeId?: string
+      segmentFrom: number
+      segmentTo: number
+      profileId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.batch.create, input),
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.batch.list, input),
     pause: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.batch.pause, input),
     resume: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.batch.resume, input)
   },
   generation: {
-    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.list, input),
-    start: (input: { projectPath: string; segmentNo: number; prompt: string; profileId?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.generation.start, input),
+    list: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.generation.list, input),
+    start: (input: {
+      projectPath: string
+      episodeId?: string
+      segmentNo: number
+      prompt: string
+      profileId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.generation.start, input),
     cancel: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.cancel, input),
     retry: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.retry, input),
-    run: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.run, input),
+    run: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.generation.run, input),
     rerun: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.rerun, input),
     recover: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.generation.recover, input),
-    versions: (input: { projectPath: string; segmentNo: number }): Promise<DcResult<unknown>> =>
+    versions: (input: { projectPath: string; episodeId?: string; segmentNo: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.generation.versions, input),
     openPath: (input: { projectPath: string; relPath: string }): Promise<DcResult<void>> =>
       invoke(IPC.generation.openPath, input)
@@ -209,8 +260,12 @@ const api = {
     list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.asset.list, input),
     upsert: (input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.upsert, input),
-    bind: (input: { projectPath: string; segmentNo: number; assetIds: string[] }): Promise<DcResult<unknown>> =>
-      invoke(IPC.asset.bind, input),
+    bind: (input: {
+      projectPath: string
+      segmentNo: number
+      episodeId?: string
+      assetIds: string[]
+    }): Promise<DcResult<unknown>> => invoke(IPC.asset.bind, input),
     gap: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.asset.gap, input),
     pick: (input: { multiple?: boolean }): Promise<DcResult<unknown>> => invoke(IPC.asset.pick, input),
     generate: (input: {
@@ -232,34 +287,49 @@ const api = {
         ipcRenderer.removeListener(IPC.event.progress, listener)
       }
     },
-    manifest: (input: { projectPath: string; segmentNo: number; profileId?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.asset.manifest, input),
+    manifest: (input: {
+      projectPath: string
+      segmentNo: number
+      episodeId?: string
+      profileId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.asset.manifest, input),
     consistency: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.consistency, input)
   },
   prompt: {
     styles: (): Promise<DcResult<unknown>> => invoke(IPC.prompt.styles),
-    render: (input: { projectPath: string; styleId: string; no?: number }): Promise<DcResult<unknown>> =>
+    render: (input: { projectPath: string; episodeId?: string; styleId: string; no?: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.prompt.render, input),
-    list: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.prompt.list, input),
-    save: (input: { projectPath: string; no: number; text: string }): Promise<DcResult<unknown>> =>
+    list: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> => invoke(IPC.prompt.list, input),
+    save: (input: { projectPath: string; episodeId?: string; no: number; text: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.prompt.save, input),
-    diff: (input: { projectPath: string; no: number }): Promise<DcResult<unknown>> => invoke(IPC.prompt.diff, input),
-    consistency: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
+    diff: (input: { projectPath: string; episodeId?: string; no: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.prompt.diff, input),
+    consistency: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.prompt.consistency, input),
-    exportDraft: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
+    exportDraft: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.prompt.exportDraft, input),
-    chatEdit: (input: { projectPath: string; no: number; instruction: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.prompt.chatEdit, input),
+    chatEdit: (input: {
+      projectPath: string
+      episodeId?: string
+      no: number
+      instruction: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.prompt.chatEdit, input),
     setLevel: (input: {
       projectPath: string
+      episodeId?: string
       level: 'simple' | 'emotion' | 'detailed' | null
       no?: number
     }): Promise<DcResult<unknown>> => invoke(IPC.prompt.setLevel, input),
-    setGenre: (input: { projectPath: string; no: number; genre: 'drama' | 'action' }): Promise<DcResult<unknown>> =>
-      invoke(IPC.prompt.setGenre, input),
+    setGenre: (input: {
+      projectPath: string
+      episodeId?: string
+      no: number
+      genre: 'drama' | 'action'
+    }): Promise<DcResult<unknown>> => invoke(IPC.prompt.setGenre, input),
     aiRerunPreview: (input: {
       projectPath: string
+      episodeId?: string
       no: number
       issue: string
       desired?: string
@@ -268,6 +338,7 @@ const api = {
     }): Promise<DcResult<unknown>> => invoke(IPC.prompt.aiRerunPreview, input),
     commitRerun: (input: {
       projectPath: string
+      episodeId?: string
       no: number
       issue: string
       desired?: string
@@ -279,6 +350,7 @@ const api = {
     }): Promise<DcResult<unknown>> => invoke(IPC.prompt.commitRerun, input),
     recordRerun: (input: {
       projectPath: string
+      episodeId?: string
       no: number
       issue: string
       desired?: string
@@ -288,34 +360,48 @@ const api = {
       promptBefore: string
       promptAfter: string
     }): Promise<DcResult<unknown>> => invoke(IPC.prompt.recordRerun, input),
-    feedbackList: (input: { projectPath: string; limit?: number }): Promise<DcResult<unknown>> =>
+    feedbackList: (input: { projectPath: string; episodeId?: string; limit?: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.prompt.feedbackList, input)
   },
   storyboard: {
     generate: (input: {
       projectPath: string
+      episodeId?: string
       mode: 'all' | 'batch'
       sceneFrom?: number
       sceneTo?: number
     }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.generate, input),
-    get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.get, input),
-    save: (input: { projectPath: string; shots: unknown[] }): Promise<DcResult<unknown>> =>
+    get: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboard.get, input),
+    save: (input: { projectPath: string; episodeId?: string; shots: unknown[] }): Promise<DcResult<unknown>> =>
       invoke(IPC.storyboard.save, input),
-    validate: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.validate, input),
-    lock: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.lock, input)
+    validate: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboard.validate, input),
+    lock: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboard.lock, input)
   },
   script: {
-    import: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.import, input),
-    importPath: (input: { projectPath: string; sourcePath: string }): Promise<DcResult<unknown>> =>
+    import: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.script.import, input),
+    importPath: (input: { projectPath: string; sourcePath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.script.importPath, input),
-    seedDemo: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.seedDemo, input),
-    get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.get, input),
-    extract: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.script.extract, input),
+    importEpisodesConfirm: (input: {
+      projectPath: string
+      episodes: { no: number; title: string; text: string }[]
+      sourcePath?: string
+      encoding?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.script.importEpisodesConfirm, input),
+    seedDemo: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.script.seedDemo, input),
+    get: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.script.get, input),
+    extract: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.script.extract, input),
     reconcile: (input: { projectPath: string; transcript: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.script.reconcile, input),
     transcribe: (input: { projectPath: string; mediaPath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.script.transcribe, input),
-    saveExtraction: (input: { projectPath: string; extraction: unknown }): Promise<DcResult<unknown>> =>
+    saveExtraction: (input: { projectPath: string; episodeId?: string; extraction: unknown }): Promise<DcResult<unknown>> =>
       invoke(IPC.script.saveExtraction, input)
   },
   settings: {

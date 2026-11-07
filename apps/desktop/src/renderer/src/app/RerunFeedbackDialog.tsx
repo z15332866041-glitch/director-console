@@ -48,12 +48,15 @@ export function RerunFeedbackDialog({
   open,
   target,
   projectPath,
+  episodeId,
   onClose,
   onConfirmed
 }: {
   open: boolean
   target: RerunTarget | null
   projectPath: string
+  /** 多集之后段号只在集内唯一：反馈/重跑必须带集 */
+  episodeId?: string
   onClose: () => void
   onConfirmed: (result: RerunConfirmed) => void | Promise<void>
 }): React.JSX.Element {
@@ -93,6 +96,7 @@ export function RerunFeedbackDialog({
 
   const payload = (): {
     projectPath: string
+    episodeId?: string
     no: number
     issue: string
     desired?: string
@@ -100,6 +104,7 @@ export function RerunFeedbackDialog({
     atSec?: number | null
   } => ({
     projectPath,
+    ...(episodeId ? { episodeId } : {}),
     no: target?.segmentNo ?? 0,
     issue,
     ...(desired.trim() ? { desired: desired.trim() } : {}),

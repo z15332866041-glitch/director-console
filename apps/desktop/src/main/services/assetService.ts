@@ -16,6 +16,7 @@ import {
 } from '@dc/contracts'
 import type { ModelCapabilityLimits, ScriptScene } from '@dc/contracts'
 import { commitAll } from './workspaceService'
+import { resolveSegmentRef } from './episodeService'
 import { parseAssetFeatures } from './extractionAssetSync'
 
 export type AssetKind = 'character' | 'scene' | 'prop' | 'generated'
@@ -65,9 +66,19 @@ export interface AssetService {
   list(input: { projectPath: string }): AssetInfo[]
   upsert(input: { projectPath: string; kind: AssetKind; name: string; filePath?: string }): AssetInfo
   setPrompt(input: { projectPath: string; assetId: string; prompt: string }): AssetInfo
-  bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): { segmentNo: number; cast: string[] }
+  bind(input: {
+    projectPath: string
+    segmentNo: number
+    episodeId?: string
+    assetIds: string[]
+  }): { segmentNo: number; cast: string[] }
   gap(input: { projectPath: string }): { segmentNo: number; reason: string }[]
-  manifest(input: { projectPath: string; segmentNo: number; profileId?: string }): {
+  manifest(input: {
+    projectPath: string
+    segmentNo: number
+    episodeId?: string
+    profileId?: string
+  }): {
     refs: ManifestRef[]
     warnings: string[]
     blocking?: ManifestBlocking
@@ -181,8 +192,16 @@ export function resolveProfileCapability(db: DatabaseSync, profileId?: string): 
  * 场景解析：手动 cast 里的场景资产优先；没有则按 segment.scene 名字自动找（夜戏优先夜图）。
  * 返回 blocking 时表示没有“可用”场景图（无场景 / 待确认 / 无资产 / 无图 / 文件缺失）。
  */
-export function resolveSegmentScene(db: DatabaseSync, projectPath: string, segmentNo: number): SceneResolution {
-  const seg = db.prepare('SELECT id, scene, "cast" FROM segment WHERE no = ?').get(segmentNo) as
+export function resolveSegmentScene(
+  db: DatabaseSync,
+  projectPath: string,
+  segmentNo: number,
+  episodeId?: string
+): SceneResolution {
+  // 多集段号会重复：先定集再取段，旧调用不传 episodeId 时落到默认集
+  const ref = resolveSegmentRef(db, segmentNo, episodeId)
+  if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+  const seg = db.prepare('SELECT id, scene, "cast" FROM segment WHERE id = ?').get(ref.id) as
     | { id: string; scene: string | null; cast: string | null }
     | undefined
   if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
@@ -283,8 +302,13 @@ export function resolveSegmentScene(db: DatabaseSync, projectPath: string, segme
 }
 
 /** 生成入口门禁：没有可用场景图直接抛 MISSING_SCENE，并带上可操作的错误文案。 */
-export function assertSegmentScene(db: DatabaseSync, projectPath: string, segmentNo: number): SceneResolution {
-  const resolved = resolveSegmentScene(db, projectPath, segmentNo)
+export function assertSegmentScene(
+  db: DatabaseSync,
+  projectPath: string,
+  segmentNo: number,
+  episodeId?: string
+): SceneResolution {
+  const resolved = resolveSegmentScene(db, projectPath, segmentNo, episodeId)
   if (resolved.blocking) throw appError('validate', 'MISSING_SCENE', resolved.blocking.message)
   return resolved
 }
@@ -375,9 +399,13 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     db: DatabaseSync,
     projectPath: string,
     segmentNo: number,
-    profileId?: string
+    profileId?: string,
+    episodeId?: string
   ): { refs: ManifestRef[]; warnings: string[]; blocking?: ManifestBlocking; capability: ManifestCapability } {
-    const seg = db.prepare('SELECT id, scene, "cast" FROM segment WHERE no = ?').get(segmentNo) as
+    // 与场景解析同一套集内取段，避免跨集同号段拿错 cast
+    const ref = resolveSegmentRef(db, segmentNo, episodeId)
+    if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+    const seg = db.prepare('SELECT id, scene, "cast" FROM segment WHERE id = ?').get(ref.id) as
       | { id: string; scene: string | null; cast: string | null }
       | undefined
     if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
@@ -385,7 +413,7 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     const assets = assetsOf(db)
     const byId = new Map(assets.map((a) => [a.id, a]))
     const capability = resolveProfileCapability(db, profileId)
-    const sceneRes = resolveSegmentScene(db, projectPath, segmentNo)
+    const sceneRes = resolveSegmentScene(db, projectPath, segmentNo, episodeId)
     const warnings: string[] = []
     if (sceneRes.blocking) warnings.push(sceneRes.blocking.message)
 
@@ -643,25 +671,25 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       return rowToInfo({ ...row, features: JSON.stringify(features) })
     },
 
-    bind({ projectPath, segmentNo, assetIds }) {
+    bind({ projectPath, segmentNo, episodeId, assetIds }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(segmentNo) as { id: string } | undefined
-      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      const ref = resolveSegmentRef(db, segmentNo, episodeId)
+      if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
       for (const id of assetIds) {
         if (!db.prepare('SELECT id FROM asset WHERE id = ?').get(id)) {
           throw appError('validate', 'NOT_FOUND', `找不到资产：${id}`)
         }
       }
-      db.prepare('UPDATE segment SET "cast" = ? WHERE id = ?').run(JSON.stringify(assetIds), seg.id)
-      commitAll(projectPath, `[⑤资产] 绑定: 第 ${segmentNo} 段 ${assetIds.length} 个参考`)
+      db.prepare('UPDATE segment SET "cast" = ? WHERE id = ?').run(JSON.stringify(assetIds), ref.id)
+      commitAll(projectPath, `[⑤资产] 绑定: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 ${assetIds.length} 个参考`)
       return { segmentNo, cast: assetIds }
     },
 
-    manifest({ projectPath, segmentNo, profileId }) {
+    manifest({ projectPath, segmentNo, episodeId, profileId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      return resolveManifest(db, projectPath, segmentNo, profileId)
+      return resolveManifest(db, projectPath, segmentNo, profileId, episodeId)
     },
 
     consistency({ projectPath }) {
@@ -696,10 +724,14 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     gap({ projectPath }) {
       const db = deps.getDb(projectPath)
       if (!db) return []
-      const segs = db.prepare('SELECT no FROM segment ORDER BY no').all() as { no: number }[]
+      const segs = db.prepare('SELECT no, episode_id FROM segment ORDER BY no').all() as {
+        no: number
+        episode_id: string | null
+      }[]
       const gaps: { segmentNo: number; reason: string }[] = []
       for (const s of segs) {
-        const { refs } = resolveManifest(db, projectPath, s.no)
+        // 按段自己的集解析，跨集同号段才不会串参考图
+        const { refs } = resolveManifest(db, projectPath, s.no, undefined, s.episode_id ?? undefined)
         if (refs.length === 0) {
           gaps.push({ segmentNo: s.no, reason: '本段还没有可用参考图' })
           continue

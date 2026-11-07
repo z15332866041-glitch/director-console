@@ -15,6 +15,7 @@ import { checkConsistency, diffLines, lineAnnotation, renderPrompt, resolveLineK
 import type { ConsistencyIssue, DiffLine } from '@dc/core'
 import { commitAll } from './workspaceService'
 import { readNarrator } from './narrator'
+import { episodeFileTag, resolveEpisode, resolveSegmentRef } from './episodeService'
 import type { LlmLike } from './scriptService'
 
 export interface StyleInfo {
@@ -50,6 +51,8 @@ export interface RerunPreview {
 
 export interface RerunFeedbackInput {
   projectPath: string
+  /** 不传 = 默认集（第 1 集） */
+  episodeId?: string
   no: number
   issue: string
   desired?: string
@@ -79,22 +82,41 @@ export interface RerunResult {
 
 export interface PromptService {
   listStyles(): StyleInfo[]
-  list(input: { projectPath: string }): PromptSegment[]
-  save(input: { projectPath: string; no: number; text: string }): PromptSegment
-  diff(input: { projectPath: string; no: number }): { fromRev: number; toRev: number; lines: DiffLine[] }
-  consistency(input: { projectPath: string }): { issues: ConsistencyIssue[]; errors: number; warnings: number }
-  exportDraft(input: { projectPath: string }): { file: string; segments: number }
-  rewrite(input: { projectPath: string; no: number; instruction: string; llm: LlmLike }): Promise<PromptSegment>
-  render(input: { projectPath: string; styleId: string; no?: number }): {
+  list(input: { projectPath: string; episodeId?: string }): PromptSegment[]
+  save(input: { projectPath: string; episodeId?: string; no: number; text: string }): PromptSegment
+  diff(input: { projectPath: string; episodeId?: string; no: number }): {
+    fromRev: number
+    toRev: number
+    lines: DiffLine[]
+  }
+  consistency(input: { projectPath: string; episodeId?: string }): {
+    issues: ConsistencyIssue[]
+    errors: number
+    warnings: number
+  }
+  exportDraft(input: { projectPath: string; episodeId?: string }): { file: string; segments: number }
+  rewrite(input: {
+    projectPath: string
+    episodeId?: string
+    no: number
+    instruction: string
+    llm: LlmLike
+  }): Promise<PromptSegment>
+  render(input: { projectPath: string; episodeId?: string; styleId: string; no?: number }): {
     files: string[]
     segments: { no: number; text: string }[]
   }
-  setLevel(input: { projectPath: string; level: PromptLevel | null; no?: number }): {
+  setLevel(input: { projectPath: string; episodeId?: string; level: PromptLevel | null; no?: number }): {
     no: number | null
     level: PromptLevel | null
     projectLevel: PromptLevel
   }
-  setGenre(input: { projectPath: string; no: number; genre: SegmentGenre }): { no: number; genre: SegmentGenre }
+  setGenre(input: {
+    projectPath: string
+    episodeId?: string
+    no: number
+    genre: SegmentGenre
+  }): { no: number; genre: SegmentGenre }
   aiRerunPreview(input: RerunFeedbackInput & { llm: LlmLike }): Promise<RerunPreview>
   commitRerun(input: RerunFeedbackInput & { accepted: boolean; text?: string; baseRev?: number }): RerunResult
   recordRerun(
@@ -157,12 +179,21 @@ export function createPromptService(deps: {
     effectiveLevel: PromptLevel
     genre: SegmentGenre
     projectLevel: PromptLevel
+    /** 段所属集号与落盘子目录（默认集为 null，沿用旧的扁平路径） */
+    episodeNo: number
+    fileTag: string | null
   }
 
-  function segmentContext(db: DatabaseSync, no: number): SegmentContext {
+  /**
+   * 按「集 + 集内段号」定位段。
+   * 多集之后段号会重复，不能再直接 `WHERE no = ?`；不传 episodeId 时落到默认集。
+   */
+  function segmentContext(db: DatabaseSync, no: number, episodeId?: string): SegmentContext {
+    const ref = resolveSegmentRef(db, no, episodeId)
+    if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${no} 段`)
     const row = db
-      .prepare('SELECT id, project_id, no, prompt_level, genre FROM segment WHERE no = ?')
-      .get(no) as
+      .prepare('SELECT id, project_id, no, prompt_level, genre FROM segment WHERE id = ?')
+      .get(ref.id) as
       | { id: string; project_id: string; no: number; prompt_level: string | null; genre: string | null }
       | undefined
     if (!row) throw appError('validate', 'NOT_FOUND', `找不到第 ${no} 段`)
@@ -175,8 +206,21 @@ export function createPromptService(deps: {
       promptLevel: override,
       effectiveLevel: override ?? projectLevel,
       genre: genreOrDefault(row.genre),
-      projectLevel
+      projectLevel,
+      episodeNo: ref.episodeNo,
+      fileTag: ref.fileTag
     }
+  }
+
+  /** 提示词落盘目录：默认集沿用 提示词/，其他集放 提示词/第NN集/，避免互相覆盖。 */
+  function promptDir(projectPath: string, fileTag: string | null): string {
+    const dir = fileTag ? join(projectPath, '提示词', fileTag) : join(projectPath, '提示词')
+    mkdirSync(dir, { recursive: true })
+    return dir
+  }
+
+  function promptFile(projectPath: string, fileTag: string | null, no: number): string {
+    return join(promptDir(projectPath, fileTag), `段-${String(no).padStart(3, '0')}.md`)
   }
 
   function latestPrompt(db: DatabaseSync, segmentId: string): { text: string; rev: number; style_id: string; style_version: string } {
@@ -286,8 +330,8 @@ export function createPromptService(deps: {
     return feedbackView(row)
   }
 
-  function promptSegmentView(db: DatabaseSync, no: number): PromptSegment {
-    const ctx = segmentContext(db, no)
+  function promptSegmentView(db: DatabaseSync, no: number, episodeId?: string): PromptSegment {
+    const ctx = segmentContext(db, no, episodeId)
     const row = db
       .prepare('SELECT text, rev, style_id, created_by FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
       .get(ctx.id) as { text: string; rev: number; style_id: string; created_by: string } | undefined
@@ -305,55 +349,61 @@ export function createPromptService(deps: {
   }
 
   return {
-    list({ projectPath }) {
+    list({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) return []
-      const segs = db.prepare('SELECT no FROM segment ORDER BY no').all() as { no: number }[]
-      return segs.map((seg) => promptSegmentView(db, Number(seg.no)))
+      const episode = resolveEpisode(db, episodeId)
+      if (!episode) return []
+      const segs = db
+        .prepare('SELECT no FROM segment WHERE (episode_id = ? OR episode_id IS NULL) ORDER BY no')
+        .all(episode.id) as { no: number }[]
+      return segs.map((seg) => promptSegmentView(db, Number(seg.no), episodeId))
     },
 
-    save({ projectPath, no, text }) {
+    save({ projectPath, episodeId, no, text }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!text.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
-      const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(no) as { id: string } | undefined
-      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${no} 段`)
+      const ctx = segmentContext(db, no, episodeId)
       const latest = db
         .prepare('SELECT style_id, style_version FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
-        .get(seg.id) as { style_id: string; style_version: string } | undefined
-      insertRev(db, seg.id, text, latest?.style_id ?? 'manual', latest?.style_version ?? '?', 'manual')
-      mkdirSync(join(projectPath, '提示词'), { recursive: true })
-      writeFileSync(join(projectPath, '提示词', `段-${String(no).padStart(3, '0')}.md`), text, 'utf-8')
-      commitAll(projectPath, `[④提示词] 手改: 第 ${no} 段 rev${promptSegmentView(db, no).rev}`)
-      return promptSegmentView(db, no)
+        .get(ctx.id) as { style_id: string; style_version: string } | undefined
+      insertRev(db, ctx.id, text, latest?.style_id ?? 'manual', latest?.style_version ?? '?', 'manual')
+      writeFileSync(promptFile(projectPath, ctx.fileTag, no), text, 'utf-8')
+      commitAll(
+        projectPath,
+        `[④提示词] 手改: 第 ${ctx.episodeNo} 集第 ${no} 段 rev${promptSegmentView(db, no, episodeId).rev}`
+      )
+      return promptSegmentView(db, no, episodeId)
     },
 
-    diff({ projectPath, no }) {
+    diff({ projectPath, episodeId, no }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(no) as { id: string } | undefined
-      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${no} 段`)
+      const ctx = segmentContext(db, no, episodeId)
       const revs = db
         .prepare('SELECT rev, text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 2')
-        .all(seg.id) as { rev: number; text: string }[]
+        .all(ctx.id) as { rev: number; text: string }[]
       if (revs.length < 2) throw appError('validate', 'VALIDATION', '需要至少两个版本才能比较')
       const [to, from] = revs
       return { fromRev: from!.rev, toRev: to!.rev, lines: diffLines(from!.text, to!.text) }
     },
 
-    exportDraft({ projectPath }) {
+    exportDraft({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const project = db.prepare('SELECT name, aspect FROM project LIMIT 1').get() as
         | { name: string; aspect: string | null }
         | undefined
-      const segs = this.list({ projectPath })
+      const segs = this.list({ projectPath, episodeId })
       if (segs.length === 0 || segs.every((s) => !s.text.trim())) {
         throw appError('validate', 'VALIDATION', '还没有提示词，先渲染')
       }
 
+      const episode = resolveEpisode(db, episodeId)
+      const dir = promptDir(projectPath, episode ? episodeFileTag(db, episode) : null)
       const readJson = (name: string): unknown => {
-        const f = join(projectPath, '提示词', name)
+        const f = join(dir, name)
         return existsSync(f) ? JSON.parse(readFileSync(f, 'utf-8')) : null
       }
       const validation = readJson('一致性报告.json') as { issues?: { level: string; message: string }[] } | null
@@ -371,10 +421,11 @@ export function createPromptService(deps: {
       }
 
       for (const seg of segs) {
+        const ctx = segmentContext(db, seg.no, episodeId)
         const row = db
-          .prepare('SELECT requested_sec, content_sec, frames FROM segment WHERE no = ?')
-          .get(seg.no) as { requested_sec: number; content_sec: number; frames: number } | undefined
-        lines.push(`## 第 ${seg.no} 段`)
+          .prepare('SELECT requested_sec, content_sec, frames FROM segment WHERE id = ?')
+          .get(ctx.id) as { requested_sec: number; content_sec: number; frames: number } | undefined
+        lines.push(`## 第 ${ctx.episodeNo} 集 第 ${seg.no} 段`)
         if (row) {
           lines.push(
             `- 请求 ${row.requested_sec}s｜内容窗 ${Number(row.content_sec).toFixed(2)}s｜帧 ${row.frames}（rev${seg.rev}）`
@@ -383,40 +434,42 @@ export function createPromptService(deps: {
         lines.push('', '```text', seg.text.trim(), '```', '')
       }
 
-      const file = join(projectPath, '提示词', '草稿.md')
+      const file = join(dir, '草稿.md')
       writeFileSync(file, lines.join('\n'), 'utf-8')
-      commitAll(projectPath, `[④提示词] 导出草稿: ${segs.length} 段`)
+      commitAll(projectPath, `[④提示词] 导出草稿: 第 ${episode?.no ?? 1} 集 ${segs.length} 段`)
       return { file, segments: segs.length }
     },
 
-    consistency({ projectPath }) {
+    consistency({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const episode = resolveEpisode(db, episodeId)
       const row = db
-        .prepare('SELECT structured FROM script_doc WHERE structured IS NOT NULL ORDER BY rowid DESC LIMIT 1')
-        .get() as { structured: string } | undefined
+        .prepare(
+          'SELECT structured FROM script_doc WHERE (episode_id = ? OR episode_id IS NULL) AND structured IS NOT NULL ORDER BY rowid DESC LIMIT 1'
+        )
+        .get(episode?.id ?? '') as { structured: string } | undefined
       const structured = row ? ScriptStructuredSchema.parse(JSON.parse(row.structured)) : undefined
-      const prompts = this.list({ projectPath })
+      const prompts = this.list({ projectPath, episodeId })
       const result = checkConsistency({
         characters: structured?.extraction?.characters.map((c) => ({ name: c.name, aliases: c.aliases })) ?? [],
         scenes: structured?.extraction?.scenes.map((s) => ({ name: s.name })) ?? [],
         prompts: prompts.map((p) => ({ no: p.no, text: p.text }))
       })
-      mkdirSync(join(projectPath, '提示词'), { recursive: true })
-      writeFileSync(join(projectPath, '提示词', '一致性报告.json'), JSON.stringify(result, null, 2), 'utf-8')
-      commitAll(projectPath, `[④提示词] 一致性: ${result.errors} error / ${result.warnings} warn`)
+      const dir = promptDir(projectPath, episode ? episodeFileTag(db, episode) : null)
+      writeFileSync(join(dir, '一致性报告.json'), JSON.stringify(result, null, 2), 'utf-8')
+      commitAll(projectPath, `[④提示词] 一致性: 第 ${episode?.no ?? 1} 集 ${result.errors} error / ${result.warnings} warn`)
       return result
     },
 
-    async rewrite({ projectPath, no, instruction, llm }) {
+    async rewrite({ projectPath, episodeId, no, instruction, llm }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!instruction.trim()) throw appError('validate', 'VALIDATION', '请填写改写指令')
-      const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(no) as { id: string } | undefined
-      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${no} 段`)
+      const ctx = segmentContext(db, no, episodeId)
       const latest = db
         .prepare('SELECT text, style_id, style_version FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
-        .get(seg.id) as { text: string; style_id: string; style_version: string } | undefined
+        .get(ctx.id) as { text: string; style_id: string; style_version: string } | undefined
       if (!latest) throw appError('validate', 'VALIDATION', '该段还没有提示词')
       if (!llm.complete) throw appError('run', 'PROVIDER_ERROR', '当前 LLM 不支持文本改写')
       const result = await llm.complete({
@@ -428,10 +481,10 @@ export function createPromptService(deps: {
       if (!result.ok) throw result.error
       const text = result.data.trim()
       if (!text) throw appError('run', 'PROVIDER_ERROR', 'LLM 返回空内容')
-      const rev = insertRev(db, seg.id, text, latest.style_id, latest.style_version, 'ai')
-      writeFileSync(join(projectPath, '提示词', `段-${String(no).padStart(3, '0')}.md`), text, 'utf-8')
-      commitAll(projectPath, `[④提示词] 改写: 第 ${no} 段 rev${rev}`)
-      return promptSegmentView(db, no)
+      const rev = insertRev(db, ctx.id, text, latest.style_id, latest.style_version, 'ai')
+      writeFileSync(promptFile(projectPath, ctx.fileTag, no), text, 'utf-8')
+      commitAll(projectPath, `[④提示词] 改写: 第 ${ctx.episodeNo} 集第 ${no} 段 rev${rev}`)
+      return promptSegmentView(db, no, episodeId)
     },
 
     listStyles() {
@@ -449,7 +502,7 @@ export function createPromptService(deps: {
         })
     },
 
-    setLevel({ projectPath, level, no }) {
+    setLevel({ projectPath, episodeId, level, no }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (no === undefined) {
@@ -458,30 +511,30 @@ export function createPromptService(deps: {
         commitAll(projectPath, `[④提示词] 项目默认档位: ${PROMPT_LEVEL_LABELS[level]}`)
         return { no: null, level, projectLevel: level }
       }
-      const ctx = segmentContext(db, no)
+      const ctx = segmentContext(db, no, episodeId)
       db.prepare('UPDATE segment SET prompt_level = ? WHERE id = ?').run(level, ctx.id)
       const label = level ? PROMPT_LEVEL_LABELS[level] : `默认（${PROMPT_LEVEL_LABELS[ctx.projectLevel]}）`
-      commitAll(projectPath, `[④提示词] 第 ${no} 段档位: ${label}`)
+      commitAll(projectPath, `[④提示词] 第 ${ctx.episodeNo} 集第 ${no} 段档位: ${label}`)
       return { no, level, projectLevel: ctx.projectLevel }
     },
 
-    setGenre({ projectPath, no, genre }) {
+    setGenre({ projectPath, episodeId, no, genre }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const ctx = segmentContext(db, no)
+      const ctx = segmentContext(db, no, episodeId)
       db.prepare('UPDATE segment SET genre = ? WHERE id = ?').run(genre, ctx.id)
-      commitAll(projectPath, `[④提示词] 第 ${no} 段剧情类型: ${genre === 'action' ? '武戏' : '文戏'}`)
+      commitAll(projectPath, `[④提示词] 第 ${ctx.episodeNo} 集第 ${no} 段剧情类型: ${genre === 'action' ? '武戏' : '文戏'}`)
       return { no, genre }
     },
 
-    async aiRerunPreview({ projectPath, no, issue, desired, llm }) {
+    async aiRerunPreview({ projectPath, episodeId, no, issue, desired, llm }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!issue.trim() && !(desired ?? '').trim()) {
         throw appError('validate', 'VALIDATION', '先勾一个不满意项，或写清希望改成什么')
       }
       if (!llm.complete) throw appError('run', 'PROVIDER_ERROR', '当前 LLM 不支持文本改写')
-      const ctx = segmentContext(db, no)
+      const ctx = segmentContext(db, no, episodeId)
       const latest = latestPrompt(db, ctx.id)
       const result = await llm.complete({
         system: rerunEditSystem(ctx),
@@ -507,13 +560,13 @@ export function createPromptService(deps: {
       }
     },
 
-    commitRerun({ projectPath, no, issue, desired, shotNo, atSec, accepted, text, baseRev }) {
+    commitRerun({ projectPath, episodeId, no, issue, desired, shotNo, atSec, accepted, text, baseRev }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!issue.trim() && !(desired ?? '').trim()) {
         throw appError('validate', 'VALIDATION', '先勾一个不满意项，或写清希望改成什么')
       }
-      const ctx = segmentContext(db, no)
+      const ctx = segmentContext(db, no, episodeId)
       const latest = latestPrompt(db, ctx.id)
       if (baseRev !== undefined && latest.rev !== baseRev) {
         throw appError('validate', 'VALIDATION', '提示词已被改动，请重新打开重跑对话框')
@@ -525,7 +578,7 @@ export function createPromptService(deps: {
         if (text.includes('{{')) throw appError('validate', 'VALIDATION', '修改后的提示词含未替换变量')
         assertDialogueKept(latest.text, text)
         rev = insertRev(db, ctx.id, text, latest.style_id, latest.style_version, 'ai')
-        writeFileSync(join(projectPath, '提示词', `段-${String(no).padStart(3, '0')}.md`), text, 'utf-8')
+        writeFileSync(promptFile(projectPath, ctx.fileTag, no), text, 'utf-8')
         after = text
       }
       const feedbackId = insertFeedback(db, ctx, {
@@ -540,20 +593,20 @@ export function createPromptService(deps: {
       commitAll(
         projectPath,
         text !== undefined
-          ? `[④提示词] 重跑改写: 第 ${no} 段 rev${rev}（${accepted ? '采纳 AI' : '直接重抽'}）`
-          : `[④提示词] 重跑反馈: 第 ${no} 段（直接重抽）`
+          ? `[④提示词] 重跑改写: 第 ${ctx.episodeNo} 集第 ${no} 段 rev${rev}（${accepted ? '采纳 AI' : '直接重抽'}）`
+          : `[④提示词] 重跑反馈: 第 ${ctx.episodeNo} 集第 ${no} 段（直接重抽）`
       )
       return { no, rev, text: after, feedbackId }
     },
 
-    recordRerun({ projectPath, no, issue, desired, shotNo, atSec, accepted, promptBefore, promptAfter }) {
+    recordRerun({ projectPath, episodeId, no, issue, desired, shotNo, atSec, accepted, promptBefore, promptAfter }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!issue.trim() && !(desired ?? '').trim()) {
         throw appError('validate', 'VALIDATION', '先勾一个不满意项，或写清希望改成什么')
       }
       if (!promptBefore.trim()) throw appError('validate', 'VALIDATION', '重跑前该段没有提示词')
-      const ctx = segmentContext(db, no)
+      const ctx = segmentContext(db, no, episodeId)
       const feedbackId = insertFeedback(db, ctx, {
         issue,
         desired,
@@ -563,7 +616,7 @@ export function createPromptService(deps: {
         promptAfter,
         accepted
       })
-      commitAll(projectPath, `[④提示词] 重渲染反馈: 第 ${no} 段`)
+      commitAll(projectPath, `[④提示词] 重渲染反馈: 第 ${ctx.episodeNo} 集第 ${no} 段`)
       return feedbackViewById(db, feedbackId)
     },
 
@@ -578,7 +631,7 @@ export function createPromptService(deps: {
       return rows.map((row) => feedbackView(row))
     },
 
-    render({ projectPath, styleId, no }) {
+    render({ projectPath, episodeId, styleId, no }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const project = db.prepare('SELECT aspect, fps, prompt_level FROM project LIMIT 1').get() as
@@ -586,13 +639,19 @@ export function createPromptService(deps: {
         | undefined
       if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
       const projectLevel = promptLevelOrDefault(project.prompt_level)
+      // 只渲染本集：多集段号会重复，不按集过滤会把整部剧的段都渲染一遍
+      const episode = resolveEpisode(db, episodeId)
+      if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
+      const fileTag = episodeFileTag(db, episode)
 
       const dir = styleDir(styleId)
       const body = readFileSync(join(dir, 'template.md'), 'utf-8')
       const segs = (
         no === undefined
-          ? db.prepare('SELECT * FROM segment ORDER BY no').all()
-          : db.prepare('SELECT * FROM segment WHERE no = ?').all(no)
+          ? db.prepare('SELECT * FROM segment WHERE (episode_id = ? OR episode_id IS NULL) ORDER BY no').all(episode.id)
+          : db
+              .prepare('SELECT * FROM segment WHERE (episode_id = ? OR episode_id IS NULL) AND no = ?')
+              .all(episode.id, no)
       ) as Record<string, unknown>[]
       if (segs.length === 0) {
         throw appError('validate', 'VALIDATION', no === undefined ? '还没有分镜，先到分镜页生成' : `找不到第 ${no} 段`)
@@ -602,8 +661,6 @@ export function createPromptService(deps: {
 
       const files: string[] = []
       const segments: { no: number; text: string }[] = []
-      const outDir = join(projectPath, '提示词')
-      mkdirSync(outDir, { recursive: true })
 
       for (const seg of segs) {
         const shots = db.prepare('SELECT * FROM shot WHERE segment_id = ? ORDER BY no').all(String(seg['id'])) as unknown as ShotRow[]
@@ -646,14 +703,14 @@ export function createPromptService(deps: {
         const text = `${rendered.text.trimEnd()}\n\n${buildPerformanceGuide({ level, genre })}\n`
 
         const segNo = Number(seg['no'])
-        const file = join(outDir, `段-${String(segNo).padStart(3, '0')}.md`)
+        const file = promptFile(projectPath, fileTag, segNo)
         writeFileSync(file, text, 'utf-8')
         insertRev(db, String(seg['id']), text, styleId, styleVersion, 'template')
         files.push(file)
         segments.push({ no: segNo, text })
       }
 
-      commitAll(projectPath, `[④提示词] 渲染: ${styleId}，${segments.length} 段`)
+      commitAll(projectPath, `[④提示词] 渲染: ${styleId}，第 ${episode.no} 集 ${segments.length} 段`)
       return { files, segments }
     }
   }

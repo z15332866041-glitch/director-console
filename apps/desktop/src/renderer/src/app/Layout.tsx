@@ -5,6 +5,7 @@ import type { RouteKey } from './router'
 import { EmptyState } from '../ui/states'
 import { toggleTheme } from '../ui/theme'
 import type { Theme } from '../ui/theme'
+import { EpisodeSwitcher } from './EpisodeSwitcher'
 
 const NAV_GROUPS: { key: string; label: string; items: { key: RouteKey; label: string }[] }[] = [
   {
@@ -83,6 +84,7 @@ export function Layout({
     <div className="layout">
       <aside className="sidebar">
         <div className="brand">导演台</div>
+        <EpisodeSwitcher />
         <nav>
           {NAV_GROUPS.map((g) => {
             const isOpen = open[g.key] ?? false

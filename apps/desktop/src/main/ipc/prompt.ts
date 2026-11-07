@@ -4,7 +4,7 @@ import { register } from './register'
 import type { PromptService } from '../services/promptService'
 import type { LlmLike } from '../services/scriptService'
 
-const project = z.object({ projectPath: z.string().min(1) })
+const project = z.object({ projectPath: z.string().min(1), episodeId: z.string().min(1).optional() })
 
 const feedbackSchema = project.extend({
   no: z.number().int().positive(),
@@ -24,14 +24,14 @@ export function registerPromptChannels(svc: PromptService, getLlm: () => LlmLike
     }),
     (input) => svc.render(input)
   )
-  register(IPC.prompt.list, project, ({ projectPath }) => svc.list({ projectPath }))
+  register(IPC.prompt.list, project, (input) => svc.list(input))
   register(
     IPC.prompt.save,
     project.extend({ no: z.number().int().positive(), text: z.string().min(1) }),
     (input) => svc.save(input)
   )
-  register(IPC.prompt.consistency, project, ({ projectPath }) => svc.consistency({ projectPath }))
-  register(IPC.prompt.exportDraft, project, ({ projectPath }) => svc.exportDraft({ projectPath }))
+  register(IPC.prompt.consistency, project, (input) => svc.consistency(input))
+  register(IPC.prompt.exportDraft, project, (input) => svc.exportDraft(input))
   register(
     IPC.prompt.diff,
     project.extend({ no: z.number().int().positive() }),

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
+import { resolveEpisode } from './episodeService'
 
 export interface PreflightIssue {
   level: 'error' | 'warn'
@@ -18,12 +19,19 @@ export interface PreflightResult {
 }
 
 export interface PreflightService {
-  check(input: { projectPath: string; segmentFrom?: number; segmentTo?: number; profileId?: string }): PreflightResult
+  check(input: {
+    projectPath: string
+    /** 只预检该集的段；不传 = 默认集（第 1 集），保持旧调用可用 */
+    episodeId?: string
+    segmentFrom?: number
+    segmentTo?: number
+    profileId?: string
+  }): PreflightResult
 }
 
 export function createPreflightService(deps: { getDb: (path: string) => DatabaseSync | null }): PreflightService {
   return {
-    check({ projectPath, segmentFrom, segmentTo, profileId }) {
+    check({ projectPath, episodeId, segmentFrom, segmentTo, profileId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const issues: PreflightIssue[] = []
@@ -33,9 +41,15 @@ export function createPreflightService(deps: { getDb: (path: string) => Database
 
       const from = segmentFrom ?? 1
       const to = segmentTo ?? Number.MAX_SAFE_INTEGER
+      // 多集段号只在集内唯一：必须按集取段，否则会把别集同号段一起预检
+      // OR episode_id IS NULL 只兼容 v11 之前手工插入的旧行（迁移已回填）
+      const episode = resolveEpisode(db, episodeId)
+      if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
       const segs = db
-        .prepare('SELECT id, no, status, "cast" FROM segment WHERE no BETWEEN ? AND ? ORDER BY no')
-        .all(from, to) as { id: string; no: number; status: string; cast: string | null }[]
+        .prepare(
+          'SELECT id, no, status, "cast" FROM segment WHERE (episode_id = ? OR episode_id IS NULL) AND no BETWEEN ? AND ? ORDER BY no'
+        )
+        .all(episode.id, from, to) as { id: string; no: number; status: string; cast: string | null }[]
       if (segs.length === 0) push('error', 'NO_SEGMENT', '范围内没有分段')
 
       let unlocked = 0

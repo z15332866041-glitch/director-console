@@ -2,6 +2,12 @@ export interface Migration {
   version: number
   name: string
   sql: string
+  /**
+   * 需要重建表的迁移（改唯一键/列约束）：SQLite 不能直接改约束，只能建新表→拷数据→
+   * 删旧表→改名。这类迁移执行前必须先关外键（DROP 父表时子表行会撞外键），
+   * 迁移末尾统一用 PRAGMA foreign_key_check 自检，见 database.ts。
+   */
+  rebuild?: boolean
 }
 
 const INIT_SQL = `
@@ -373,6 +379,81 @@ CREATE INDEX IF NOT EXISTS idx_generation_episode ON generation(episode_id, vers
 CREATE INDEX IF NOT EXISTS idx_approval_episode ON approval(episode_id);
 `
 
+/**
+ * 集内段号（v11）：多集之后段号只在「本集内」唯一。
+ * 旧的 UNIQUE(project_id, no) 会让第 2 集从第 1 段重新编号时直接撞唯一键，
+ * SQLite 又不能改约束，只能重建表：
+ *   建 segment_v11 → 拷数据（episode_id 为空回填默认集）→ drop 旧表 → rename → 重建索引。
+ * shot / prompt_rev / generation / approval / qc_finding 的外键仍写 REFERENCES segment(id)，
+ * 改名后自动指回新表；迁移执行前关外键、提交前 foreign_key_check 自检（见 database.ts）。
+ *
+ * episode_id 保持可空只为兼容「v11 之前手工插入的旧行」：真实数据迁移时已全部回填，
+ * 应用写入路径一律带 episode_id。为防止旧式 NULL 行重复占段号，单独加一条部分唯一索引。
+ */
+const SEGMENT_UNIQUE_SQL = `
+CREATE TABLE segment_v11 (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  episode_id TEXT,
+  no INTEGER NOT NULL,
+  requested_sec REAL,
+  frames INTEGER,
+  actual_sec REAL,
+  lead_in_sec REAL DEFAULT 0.5,
+  tail_out_sec REAL DEFAULT 0.5,
+  content_sec REAL,
+  scene TEXT,
+  cast TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  current_version INTEGER NOT NULL DEFAULT 0,
+  prompt_level TEXT,
+  genre TEXT NOT NULL DEFAULT 'drama',
+  UNIQUE (episode_id, no),
+  FOREIGN KEY (project_id) REFERENCES project(id),
+  FOREIGN KEY (episode_id) REFERENCES episode(id)
+);
+
+-- 兜底：v10 已给每个项目建默认集；这里再补一次，避免空 episode_id 拷不进来
+INSERT INTO episode (id, project_id, no, title, status, source_path, created_at, updated_at)
+SELECT lower(hex(randomblob(16))), p.id, 1, '第 1 集', 'pending', NULL,
+       strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM project p
+WHERE NOT EXISTS (SELECT 1 FROM episode e WHERE e.project_id = p.id);
+
+INSERT INTO segment_v11 (
+  id, project_id, episode_id, no, requested_sec, frames, actual_sec,
+  lead_in_sec, tail_out_sec, content_sec, scene, cast, status, current_version, prompt_level, genre
+)
+SELECT
+  s.id,
+  s.project_id,
+  COALESCE(
+    s.episode_id,
+    (SELECT e.id FROM episode e WHERE e.project_id = s.project_id ORDER BY e.no LIMIT 1)
+  ),
+  s.no, s.requested_sec, s.frames, s.actual_sec,
+  s.lead_in_sec, s.tail_out_sec, s.content_sec, s.scene, s.cast, s.status, s.current_version,
+  s.prompt_level, COALESCE(s.genre, 'drama')
+FROM segment s;
+
+DROP TABLE segment;
+ALTER TABLE segment_v11 RENAME TO segment;
+
+CREATE INDEX IF NOT EXISTS idx_segment_project ON segment(project_id, no);
+CREATE INDEX IF NOT EXISTS idx_segment_episode ON segment(episode_id, no);
+-- 兼容旧行：没有 episode_id 的段仍按项目内段号唯一，不会重复占号
+CREATE UNIQUE INDEX IF NOT EXISTS ux_segment_legacy_no ON segment(project_id, no) WHERE episode_id IS NULL;
+
+-- 子表 episode_id 与 segment 对齐（正常 v10 已回填；留着兜住手工插入的旧行）
+UPDATE generation
+SET episode_id = (SELECT s.episode_id FROM segment s WHERE s.id = generation.segment_id)
+WHERE episode_id IS NULL;
+
+UPDATE approval
+SET episode_id = (SELECT s.episode_id FROM segment s WHERE s.id = approval.segment_id)
+WHERE episode_id IS NULL;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
@@ -383,5 +464,6 @@ export const MIGRATIONS: Migration[] = [
   { version: 7, name: 'shot_line_kind', sql: SHOT_LINE_KIND_SQL },
   { version: 8, name: 'prompt_level_genre_rerun_feedback', sql: PROMPT_LEVEL_GENRE_SQL + RERUN_FEEDBACK_SQL },
   { version: 9, name: 'voice_design', sql: VOICE_DESIGN_SQL },
-  { version: 10, name: 'episode', sql: EPISODE_SQL }
+  { version: 10, name: 'episode', sql: EPISODE_SQL },
+  { version: 11, name: 'segment_unique_per_episode', sql: SEGMENT_UNIQUE_SQL, rebuild: true }
 ]

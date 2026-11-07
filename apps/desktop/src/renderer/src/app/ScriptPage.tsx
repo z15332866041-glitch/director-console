@@ -12,8 +12,20 @@ import {
   highlightText,
   nameIndex
 } from './scriptHighlight'
+import { useEpisode } from './EpisodeContext'
+import { EpisodeImportDialog } from './EpisodeImportDialog'
+import { toEpisodeImportPayload } from './episodeStore'
+import type { ImportRowDraft } from './episodeStore'
 
 type Draft = ScriptExtraction
+
+/** 导入/演示剧本返回的公共形状（多集文本先预览确认）。 */
+interface ImportResultLike {
+  structured: ScriptStructured
+  encoding: string
+  episodes: { no: number; title: string; chars: number; text: string }[]
+  needsConfirm: boolean
+}
 
 interface SceneLike {
   index: number
@@ -58,6 +70,12 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     missing: { speaker: string; text: string }[]
     mismatched: { speaker: string; text: string; candidate: string }[]
   } | null>(null)
+  const [importRows, setImportRows] = useState<ImportRowDraft[]>([])
+  const [importOpen, setImportOpen] = useState(false)
+  const [importBusy, setImportBusy] = useState(false)
+
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
 
   const projectPath = project?.path ?? ''
   const extraction = draft ?? data?.extraction ?? null
@@ -82,14 +100,19 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
+    const ep = episodeId ? { episodeId } : {}
     const [r, sb] = await Promise.all([
-      window.dc.script.get({ projectPath }),
-      window.dc.storyboard.get({ projectPath })
+      window.dc.script.get({ projectPath, ...ep }),
+      window.dc.storyboard.get({ projectPath, ...ep })
     ])
     if (r.ok && r.data) {
       const doc = r.data as { structured: ScriptStructured | null }
       setData(doc.structured)
       setDraft(doc.structured?.extraction ?? null)
+    } else if (r.ok) {
+      // 切到空集：清掉上一集的剧本，避免串集显示
+      setData(null)
+      setDraft(null)
     }
     const st = await window.dc.storySetting.styleGet({ projectPath })
     if (st.ok) setStyle(st.data)
@@ -98,36 +121,74 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
 
   useEffect(() => {
     void load()
-  }, [projectPath])
+  }, [projectPath, episodeId])
+
+  // 多集文本只进预览弹窗，确认前不写库；单集导入直接落到当前集
+  const applyImportResult = (result: ImportResultLike, doneText: string): boolean => {
+    setEncoding(result.encoding)
+    if (result.needsConfirm && result.episodes.length > 0) {
+      setImportRows(
+        result.episodes.map((e) => ({ no: e.no, title: e.title, chars: e.chars, text: e.text }))
+      )
+      setImportOpen(true)
+      return true
+    }
+    setData(result.structured)
+    setDraft(result.structured.extraction ?? null)
+    setFocus(null)
+    toast.ok(doneText)
+    void scope.refresh()
+    return false
+  }
 
   const importScript = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
-    const r = await window.dc.script.import({ projectPath: project.path })
+    const r = await window.dc.script.import({ projectPath: project.path, ...(episodeId ? { episodeId } : {}) })
     setBusy(false)
     if (r.ok) {
-      setData(r.data.structured)
-      setDraft(r.data.structured.extraction ?? null)
-      setEncoding(r.data.encoding)
-      setFocus(null)
-      toast.ok(`已导入：${r.data.structured.stats.scenes} 场 / ${r.data.structured.stats.chars} 字（${r.data.encoding}）`)
+      applyImportResult(
+        r.data,
+        `已导入：${r.data.structured.stats.scenes} 场 / ${r.data.structured.stats.chars} 字（${r.data.encoding}）`
+      )
     } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const confirmImport = async (rows: ImportRowDraft[]): Promise<void> => {
+    if (!project) return
+    const payload = toEpisodeImportPayload(rows)
+    if (payload.length === 0) {
+      toast.warn('至少保留一集')
+      return
+    }
+    setImportBusy(true)
+    const r = await window.dc.script.importEpisodesConfirm({ projectPath: project.path, episodes: payload })
+    setImportBusy(false)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    setImportOpen(false)
+    setImportRows([])
+    const list = await scope.refresh()
+    const first = list.find((e) => e.no === 1) ?? list[0]
+    if (first && first.id !== scope.currentEpisodeId) scope.setEpisode(first.id)
+    else await load()
+    toast.ok(`已导入 ${r.data.episodes.length} 集`)
   }
 
   const seedDemo = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
-    const r = await window.dc.script.seedDemo({ projectPath: project.path })
+    const r = await window.dc.script.seedDemo({ projectPath: project.path, ...(episodeId ? { episodeId } : {}) })
     setBusy(false)
     if (r.ok) {
-      setData(r.data.structured)
-      setDraft(r.data.structured.extraction ?? null)
-      setEncoding(r.data.encoding)
       setFocus(null)
-      await load()
-      toast.ok(
+      const pending = applyImportResult(
+        r.data,
         `已载入测试剧本：${r.data.structured.stats.scenes} 场 / ${countDialogueLines(r.data.structured)} 句台词`
       )
+      if (!pending) await load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -141,7 +202,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     setBusy(true)
     setExtracting(true)
     setExtractError(null)
-    const r = await window.dc.script.extract({ projectPath: project.path })
+    const r = await window.dc.script.extract({ projectPath: project.path, ...(episodeId ? { episodeId } : {}) })
     setBusy(false)
     setExtracting(false)
     if (r.ok) {
@@ -161,7 +222,11 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   const save = async (): Promise<void> => {
     if (!project || !draft) return
     setBusy(true)
-    const r = await window.dc.script.saveExtraction({ projectPath: project.path, extraction: draft })
+    const r = await window.dc.script.saveExtraction({
+      projectPath: project.path,
+      ...(episodeId ? { episodeId } : {}),
+      extraction: draft
+    })
     setBusy(false)
     if (r.ok) toast.ok('已保存到 剧本/结构化.json')
     else toast.error(`${r.error.code}: ${r.error.message}`)
@@ -812,6 +877,17 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
           ) : null}
         </div>
       </Modal>
+
+      <EpisodeImportDialog
+        open={importOpen}
+        initialRows={importRows}
+        busy={importBusy}
+        onCancel={() => {
+          setImportOpen(false)
+          setImportRows([])
+        }}
+        onConfirm={(rows) => void confirmImport(rows)}
+      />
     </section>
   )
 }

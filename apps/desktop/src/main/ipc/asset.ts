@@ -53,13 +53,21 @@ export function registerAssetChannels(
   })
   register(
     IPC.asset.bind,
-    project.extend({ segmentNo: z.number().int().positive(), assetIds: z.array(z.string()) }),
+    project.extend({
+      segmentNo: z.number().int().positive(),
+      episodeId: z.string().min(1).optional(),
+      assetIds: z.array(z.string())
+    }),
     (input) => svc.bind(input)
   )
   register(IPC.asset.gap, project, ({ projectPath }) => svc.gap({ projectPath }))
   register(
     IPC.asset.manifest,
-    project.extend({ segmentNo: z.number().int().positive(), profileId: z.string().optional() }),
+    project.extend({
+      segmentNo: z.number().int().positive(),
+      episodeId: z.string().min(1).optional(),
+      profileId: z.string().optional()
+    }),
     (input) => svc.manifest(input)
   )
   register(IPC.asset.consistency, project, ({ projectPath }) => svc.consistency({ projectPath }))

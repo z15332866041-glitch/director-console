@@ -2,13 +2,20 @@ import { app, BrowserWindow, dialog } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { IPC, ScriptExtractionSchema, appError } from '@dc/contracts'
+import { EpisodeImportItemSchema, IPC, ScriptExtractionSchema, appError } from '@dc/contracts'
 import { register } from './register'
 import type { LlmLike, ScriptService } from '../services/scriptService'
 import type { ReconcileService } from '../services/reconcileService'
 import type { AsrService } from '../services/asrService'
 
-const projectSchema = z.object({ projectPath: z.string().min(1) })
+const projectSchema = z.object({ projectPath: z.string().min(1), episodeId: z.string().min(1).optional() })
+
+/** 导入确认落库：前端把预览里每集正文原样送回，按集号幂等写入。 */
+const episodesConfirmSchema = projectSchema.extend({
+  episodes: z.array(EpisodeImportItemSchema).min(1).max(200),
+  sourcePath: z.string().min(1).optional(),
+  encoding: z.string().min(1).optional()
+})
 
 const DEMO_TEMPLATE_NAME = '测试剧本-导演台.md'
 
@@ -28,7 +35,7 @@ export function registerScriptChannels(
   rec?: ReconcileService,
   asr?: AsrService
 ): void {
-  register(IPC.script.import, projectSchema, async ({ projectPath }) => {
+  register(IPC.script.import, projectSchema, async ({ projectPath, episodeId }) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const options = {
       properties: ['openFile' as const],
@@ -37,22 +44,28 @@ export function registerScriptChannels(
     const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     const filePath = r.filePaths[0]
     if (r.canceled || !filePath) throw appError('validate', 'VALIDATION', '未选择文件')
-    return svc.importScript({ projectPath, sourcePath: filePath })
+    return svc.importScript({ projectPath, sourcePath: filePath, episodeId })
   })
   register(
     IPC.script.importPath,
-    z.object({ projectPath: z.string().min(1), sourcePath: z.string().min(1), confirm: z.boolean().optional() }),
-    ({ projectPath, sourcePath, confirm }) => svc.importScript({ projectPath, sourcePath, confirm })
+    z.object({
+      projectPath: z.string().min(1),
+      sourcePath: z.string().min(1),
+      confirm: z.boolean().optional(),
+      episodeId: z.string().min(1).optional()
+    }),
+    ({ projectPath, sourcePath, confirm, episodeId }) => svc.importScript({ projectPath, sourcePath, confirm, episodeId })
   )
-  register(IPC.script.seedDemo, projectSchema, ({ projectPath }) => {
+  register(IPC.script.importEpisodesConfirm, episodesConfirmSchema, (input) => svc.importEpisodesConfirm(input))
+  register(IPC.script.seedDemo, projectSchema, ({ projectPath, episodeId }) => {
     const template = findDemoTemplate()
     if (!template) throw appError('validate', 'NOT_FOUND', '模板缺失：templates/测试剧本-导演台.md')
     mkdirSync(join(projectPath, '剧本'), { recursive: true })
     const target = join(projectPath, '剧本', DEMO_TEMPLATE_NAME)
     writeFileSync(target, readFileSync(template))
-    return svc.importScript({ projectPath, sourcePath: target })
+    return svc.importScript({ projectPath, sourcePath: target, episodeId })
   })
-  register(IPC.script.get, projectSchema, ({ projectPath }) => svc.get({ projectPath }))
+  register(IPC.script.get, projectSchema, ({ projectPath, episodeId }) => svc.get({ projectPath, episodeId }))
   register(
     IPC.script.reconcile,
     z.object({ projectPath: z.string().min(1), transcript: z.string().min(1) }),
@@ -63,10 +76,13 @@ export function registerScriptChannels(
     z.object({ projectPath: z.string().min(1), mediaPath: z.string().min(1) }),
     ({ mediaPath }) => asr!.transcribe({ mediaPath })
   )
-  register(IPC.script.extract, projectSchema, ({ projectPath }) => svc.extract({ projectPath, llm: getLlm() }))
+  register(IPC.script.extract, projectSchema, ({ projectPath, episodeId }) =>
+    svc.extract({ projectPath, episodeId, llm: getLlm() })
+  )
   register(
     IPC.script.saveExtraction,
-    z.object({ projectPath: z.string().min(1), extraction: ScriptExtractionSchema }),
-    ({ projectPath, extraction }) => svc.saveExtraction({ projectPath, extraction: ScriptExtractionSchema.parse(extraction) })
+    z.object({ projectPath: z.string().min(1), episodeId: z.string().min(1).optional(), extraction: ScriptExtractionSchema }),
+    ({ projectPath, episodeId, extraction }) =>
+      svc.saveExtraction({ projectPath, episodeId, extraction: ScriptExtractionSchema.parse(extraction) })
   )
 }

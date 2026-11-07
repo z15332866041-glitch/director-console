@@ -16,6 +16,7 @@ import { colorVar, rulerTicks, segmentSeconds, speakerTone, trackLayout } from '
 import type { SegmentLike, TrackBlock } from './visualTimeline'
 import { RerunFeedbackDialog, shotRefsOf } from './RerunFeedbackDialog'
 import type { RerunTarget } from './RerunFeedbackDialog'
+import { useEpisode } from './EpisodeContext'
 
 interface Style {
   id: string
@@ -96,6 +97,9 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const inFlight = useRef<Set<number>>(new Set())
 
   const projectPath = project?.path ?? ''
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
+  const epScope = episodeId ? { episodeId } : {}
   const filtered = useMemo(() => {
     const q = query.trim()
     if (!q) return segments
@@ -106,7 +110,8 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const refsByNo = useSegmentRefs(
     projectPath,
     visible.map((s) => s.no),
-    savedProfileId
+    savedProfileId,
+    episodeId
   )
   const [voices, setVoices] = useState<Record<number, VoiceClip[]>>({})
   // 参考图格数跟随当前工作流档案能力（GeneratePage 会把选中的档案 id 记在 localStorage）
@@ -115,9 +120,9 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const load = async (): Promise<void> => {
     if (!projectPath) return
     const [pr, sb, sc] = await Promise.all([
-      window.dc.prompt.list({ projectPath }),
-      window.dc.storyboard.get({ projectPath }),
-      window.dc.script.get({ projectPath })
+      window.dc.prompt.list({ projectPath, ...epScope }),
+      window.dc.storyboard.get({ projectPath, ...epScope }),
+      window.dc.script.get({ projectPath, ...epScope })
     ])
     if (!pr.ok) {
       toast.error(`${pr.error.code}: ${pr.error.message}`)
@@ -163,7 +168,16 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
   useEffect(() => {
     void load()
-  }, [projectPath])
+  }, [projectPath, episodeId])
+
+  // 切集：分页/编辑/版本选择都属于上一集，清掉避免串到新集同号段
+  useEffect(() => {
+    setPage(1)
+    setEditing({})
+    setSelectedRev({})
+    setIssues(null)
+    setRerunTarget(null)
+  }, [episodeId])
 
   useEffect(() => {
     if (!projectPath) return
@@ -189,6 +203,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
         const r = await window.dc.voice.allocate({
           projectPath,
           segmentNo: s.no,
+          ...epScope,
           ...(savedProfile ? { profileId: savedProfile } : {})
         })
         const clips = r.ok ? r.data.clips.map((c) => ({ character: c.character, durationSec: c.durationSec })) : []
@@ -203,7 +218,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     return () => {
       alive = false
     }
-  }, [projectPath, visible])
+  }, [projectPath, visible, episodeId])
 
   useEffect(() => {
     setPage(1)
@@ -216,7 +231,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     for (const seg of visible) {
       if (seg.rev < 2 || diffs[seg.no] || inFlight.current.has(seg.no)) continue
       inFlight.current.add(seg.no)
-      void window.dc.prompt.diff({ projectPath, no: seg.no }).then((r) => {
+      void window.dc.prompt.diff({ projectPath, ...epScope, no: seg.no }).then((r) => {
         inFlight.current.delete(seg.no)
         if (!r.ok) return
         const { fromRev, toRev, lines } = r.data
@@ -235,12 +250,12 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     return () => {
       alive = false
     }
-  }, [projectPath, visible, diffs])
+  }, [projectPath, visible, diffs, episodeId])
 
   const render = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
-    const r = await window.dc.prompt.render({ projectPath: project.path, styleId })
+    const r = await window.dc.prompt.render({ projectPath: project.path, ...epScope, styleId })
     setBusy(false)
     if (r.ok) {
       toast.ok(`已渲染 ${r.data.segments.length} 段（会覆盖手改，旧版本保留在 rev 历史）`)
@@ -251,7 +266,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const save = async (seg: Segment): Promise<void> => {
     if (!project) return
     setBusy(true)
-    const r = await window.dc.prompt.save({ projectPath: project.path, no: seg.no, text: seg.text })
+    const r = await window.dc.prompt.save({ projectPath: project.path, ...epScope, no: seg.no, text: seg.text })
     setBusy(false)
     if (r.ok) {
       rememberRev(project.path, seg.no, r.data.rev, r.data.text)
@@ -269,14 +284,14 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
   const exportDraft = async (): Promise<void> => {
     if (!project) return
-    const r = await window.dc.prompt.exportDraft({ projectPath: project.path })
+    const r = await window.dc.prompt.exportDraft({ projectPath: project.path, ...epScope })
     if (r.ok) toast.ok(`草稿已导出：${r.data.segments} 段 → 提示词/草稿.md`)
     else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
   const consistency = async (): Promise<void> => {
     if (!project) return
-    const r = await window.dc.prompt.consistency({ projectPath: project.path })
+    const r = await window.dc.prompt.consistency({ projectPath: project.path, ...epScope })
     if (r.ok) {
       setIssues(r.data.issues)
       toast.ok(`一致性检查：${r.data.errors} error / ${r.data.warnings} warning`)
@@ -291,7 +306,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       return
     }
     setBusy(true)
-    const r = await window.dc.prompt.chatEdit({ projectPath: project.path, no, instruction })
+    const r = await window.dc.prompt.chatEdit({ projectPath: project.path, ...epScope, no, instruction })
     setBusy(false)
     if (r.ok) {
       rememberRev(project.path, no, r.data.rev, r.data.text)
@@ -315,13 +330,13 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   /** 项目默认档位：保存后整片重渲染，规则立即生效。 */
   const changeProjectLevel = async (level: PromptLevel): Promise<void> => {
     setBusy(true)
-    const saved = await window.dc.prompt.setLevel({ projectPath, level })
+    const saved = await window.dc.prompt.setLevel({ projectPath, ...epScope, level })
     if (!saved.ok) {
       setBusy(false)
       toast.error(`${saved.error.code}: ${saved.error.message}`)
       return
     }
-    const r = await window.dc.prompt.render({ projectPath, styleId })
+    const r = await window.dc.prompt.render({ projectPath, ...epScope, styleId })
     setBusy(false)
     if (r.ok) {
       setSelectedRev({})
@@ -333,13 +348,13 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   /** 段级档位：保存后只重渲染该段。 */
   const changeSegmentLevel = async (seg: Segment, level: PromptLevel | null): Promise<void> => {
     setBusy(true)
-    const saved = await window.dc.prompt.setLevel({ projectPath, no: seg.no, level })
+    const saved = await window.dc.prompt.setLevel({ projectPath, ...epScope, no: seg.no, level })
     if (!saved.ok) {
       setBusy(false)
       toast.error(`${saved.error.code}: ${saved.error.message}`)
       return
     }
-    const r = await window.dc.prompt.render({ projectPath, styleId, no: seg.no })
+    const r = await window.dc.prompt.render({ projectPath, ...epScope, styleId, no: seg.no })
     setBusy(false)
     if (!r.ok) {
       toast.error(`${r.error.code}: ${r.error.message}`)
@@ -359,13 +374,13 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   /** 文戏/武戏：保存后重渲染该段，武戏规则才进提示词。 */
   const changeGenre = async (seg: Segment, genre: SegmentGenre): Promise<void> => {
     setBusy(true)
-    const saved = await window.dc.prompt.setGenre({ projectPath, no: seg.no, genre })
+    const saved = await window.dc.prompt.setGenre({ projectPath, ...epScope, no: seg.no, genre })
     if (!saved.ok) {
       setBusy(false)
       toast.error(`${saved.error.code}: ${saved.error.message}`)
       return
     }
-    const r = await window.dc.prompt.render({ projectPath, styleId, no: seg.no })
+    const r = await window.dc.prompt.render({ projectPath, ...epScope, styleId, no: seg.no })
     setBusy(false)
     if (!r.ok) {
       toast.error(`${r.error.code}: ${r.error.message}`)
@@ -418,7 +433,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     // 直接重抽：按当前档位/类型重渲染本段，再用新旧正文落一份真实反馈
     const before = seg.text
     setBusy(true)
-    const r = await window.dc.prompt.render({ projectPath, styleId, no: seg.no })
+    const r = await window.dc.prompt.render({ projectPath, ...epScope, styleId, no: seg.no })
     setBusy(false)
     if (!r.ok) {
       toast.error(`${r.error.code}: ${r.error.message}`)
@@ -427,6 +442,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     const after = r.data.segments[0]?.text ?? before
     const rec = await window.dc.prompt.recordRerun({
       projectPath,
+      ...epScope,
       ...input.feedback,
       accepted: false,
       promptBefore: before || after,
@@ -814,6 +830,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
         open={rerunTarget !== null}
         target={rerunTarget}
         projectPath={projectPath}
+        {...(episodeId ? { episodeId } : {})}
         onClose={() => setRerunTarget(null)}
         onConfirmed={onRerunConfirmed}
       />

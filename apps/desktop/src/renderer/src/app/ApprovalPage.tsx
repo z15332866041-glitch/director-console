@@ -11,6 +11,7 @@ import { buildSegmentCards } from './generateWall'
 import type { ApprovalLike, GenTaskLike, SegmentCard, SegmentLike } from './generateWall'
 import { APPROVAL_FILTERS, approvalStats, filterApprovals, isTypingTarget, shortcutOf, stepIndex } from './approvalWall'
 import type { ApprovalFilter } from './approvalWall'
+import { useEpisode } from './EpisodeContext'
 
 function verdictBadge(card: SegmentCard): { text: string; cls: string } {
   if (card.verdict === 'pass') return { text: '已通过', cls: 'b-ok' }
@@ -21,6 +22,9 @@ function verdictBadge(card: SegmentCard): { text: string; cls: string } {
 
 export function ApprovalPage({ project }: { project: Project | null }): React.JSX.Element {
   const projectPath = project?.path ?? ''
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
+  const epScope = episodeId ? { episodeId } : {}
   const [cards, setCards] = useState<SegmentCard[]>([])
   const [filter, setFilter] = useState<ApprovalFilter>('pending')
   const [selectedNo, setSelectedNo] = useState<number | null>(null)
@@ -32,9 +36,9 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
   const load = async (): Promise<void> => {
     if (!projectPath) return
     const [sb, gen, appr] = await Promise.all([
-      window.dc.storyboard.get({ projectPath }),
-      window.dc.generation.list({ projectPath }),
-      window.dc.approval.list({ projectPath })
+      window.dc.storyboard.get({ projectPath, ...epScope }),
+      window.dc.generation.list({ projectPath, ...epScope }),
+      window.dc.approval.list({ projectPath, ...epScope })
     ])
     if (sb.ok && gen.ok && appr.ok) {
       setCards(
@@ -45,6 +49,7 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
         })
       )
     } else {
+      setCards([])
       const failed = [sb, gen, appr].find((r) => !r.ok)
       if (failed && !failed.ok) toast.error(`${failed.error.code}: ${failed.error.message}`)
     }
@@ -52,7 +57,13 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
 
   useEffect(() => {
     void load()
-  }, [projectPath])
+  }, [projectPath, episodeId])
+
+  // 切集：驳回原因与选中段都属于上一集，清掉避免误带到新集同号段
+  useEffect(() => {
+    setNotes({})
+    setSelectedNo(null)
+  }, [episodeId])
 
   const stats = useMemo(() => approvalStats(cards), [cards])
   const filtered = useMemo(() => filterApprovals(cards, filter), [cards, filter])
@@ -80,6 +91,7 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
     setBusy(true)
     const r = await window.dc.approval.submit({
       projectPath,
+      ...epScope,
       segmentNo,
       verdict,
       ...(note ? { note } : {})
@@ -100,7 +112,7 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
   const batchPass = async (): Promise<void> => {
     if (!projectPath) return
     setBusy(true)
-    const r = await window.dc.approval.batchPass({ projectPath })
+    const r = await window.dc.approval.batchPass({ projectPath, ...epScope })
     setBusy(false)
     if (r.ok) {
       toast.ok(`批量通过 ${r.data.passed} 段，跳过 ${r.data.skipped} 段`)

@@ -7,6 +7,8 @@ import { BarChart, ChartsRow, Donut, Stat } from '../ui/charts'
 import { formatAmount, formatPct, formatSec } from '../ui/charts'
 import { approvalParts, computeReportStats, durationBars, reportHint } from './reportStats'
 import type { ReportApprovalLike, ReportSegmentLike } from './reportStats'
+import { useEpisode } from './EpisodeContext'
+import { episodeNoLabel } from './episodeStore'
 
 interface StoryboardSegment {
   no: number
@@ -16,6 +18,9 @@ interface StoryboardSegment {
 
 export function ReportPage({ project }: { project: Project | null }): React.JSX.Element {
   const projectPath = project?.path ?? ''
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
+  const epScope = episodeId ? { episodeId } : {}
   const [md, setMd] = useState<string | null>(null)
   const [segments, setSegments] = useState<ReportSegmentLike[]>([])
   const [approvals, setApprovals] = useState<ReportApprovalLike[]>([])
@@ -26,9 +31,9 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
   const load = async (): Promise<void> => {
     if (!projectPath) return
     const [r, sb, ap, cost, usage] = await Promise.all([
-      window.dc.report.get({ projectPath }),
-      window.dc.storyboard.get({ projectPath }),
-      window.dc.approval.list({ projectPath }),
+      window.dc.report.get({ projectPath, ...epScope }),
+      window.dc.storyboard.get({ projectPath, ...epScope }),
+      window.dc.approval.list({ projectPath, ...epScope }),
       window.dc.cost.summary({ projectPath }),
       window.dc.usage.list({ projectPath })
     ])
@@ -65,7 +70,7 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
 
   useEffect(() => {
     void load()
-  }, [projectPath])
+  }, [projectPath, episodeId])
 
   const stats = useMemo(
     () => computeReportStats({ segments, approvals, costTotals }),
@@ -87,7 +92,7 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
   const generate = async (): Promise<void> => {
     if (!projectPath) return
     setBusy(true)
-    const r = await window.dc.report.generate({ projectPath })
+    const r = await window.dc.report.generate({ projectPath, ...epScope })
     setBusy(false)
     if (r.ok) {
       toast.ok(`报告已生成：${r.data.counts.segments ?? 0} 段 / ${r.data.counts.shots ?? 0} 镜`)
@@ -107,7 +112,14 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
   return (
     <>
       <section className="panel">
-        <h2>生产报告</h2>
+        <h2>
+          生产报告
+          {scope.currentEpisode ? (
+            <span className="report-episode">
+              第 {episodeNoLabel(scope.currentEpisode.no)} 集 · {scope.currentEpisode.title}
+            </span>
+          ) : null}
+        </h2>
         <div className="row row-tight">
           <Button type="button" onClick={() => void generate()} disabled={busy}>
             {busy ? '生成中…' : '生成报告'}
@@ -199,7 +211,7 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
 
       <section className="panel report-panel">
         <h3>报告正文</h3>
-        {md ? <pre className="report-pre">{md}</pre> : <EmptyState title="还没有报告" hint="点“生成报告”汇总当前项目。" />}
+        {md ? <pre className="report-pre">{md}</pre> : <EmptyState title="还没有报告" hint="点“生成报告”汇总当前集。" />}
       </section>
     </>
   )

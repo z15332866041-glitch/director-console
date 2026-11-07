@@ -1,4 +1,15 @@
-import type { KeyTestResult, Project, ProviderId, RecentProject, ScriptExtraction, ScriptStructured, SecretInfo, StorySetting } from '@dc/contracts'
+import type {
+  Episode,
+  EpisodeStatus,
+  KeyTestResult,
+  Project,
+  ProviderId,
+  RecentProject,
+  ScriptExtraction,
+  ScriptStructured,
+  SecretInfo,
+  StorySetting
+} from '@dc/contracts'
 
 export interface DcResult<T> {
   ok: true
@@ -175,6 +186,16 @@ export interface AssetImageGenerationSummary {
   }[]
 }
 
+/** 导入剧本的返回：多集文本先只给预览（needsConfirm=true），确认后才写库。 */
+export interface ScriptImportResultView {
+  doc: unknown
+  structured: ScriptStructured
+  encoding: string
+  episodes: { no: number; title: string; chars: number; text: string }[]
+  preview: string
+  needsConfirm: boolean
+}
+
 export interface DcApi {
   app: {
     getVersion(): Promise<DcResultOrError<string>>
@@ -188,12 +209,27 @@ export interface DcApi {
     listRecent(): Promise<DcResultOrError<RecentProject[]>>
     pickDirectory(): Promise<DcResultOrError<string>>
   }
+  /** 一部剧多集：集的增删改排序（错误信息为中文可执行提示）。 */
+  episode: {
+    list(input: { projectPath: string }): Promise<DcResultOrError<Episode[]>>
+    create(input: { projectPath: string; title?: string; no?: number; sourcePath?: string }): Promise<DcResultOrError<Episode>>
+    rename(input: { projectPath: string; id: string; title: string }): Promise<DcResultOrError<Episode>>
+    remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<{ removed: string }>>
+    reorder(input: { projectPath: string; ids: string[] }): Promise<DcResultOrError<Episode[]>>
+    setStatus(input: { projectPath: string; id: string; status: EpisodeStatus }): Promise<DcResultOrError<Episode>>
+  }
   approval: {
-    list(input: { projectPath: string }): Promise<
+    list(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<{ segmentNo: number; version: number; file: string | null; verdict: string | null; note: string | null; at: string | null }[]>
     >
-    submit(input: { projectPath: string; segmentNo: number; verdict: 'pass' | 'reject'; note?: string }): Promise<DcResultOrError<unknown>>
-    batchPass(input: { projectPath: string }): Promise<DcResultOrError<{ passed: number; skipped: number }>>
+    submit(input: {
+      projectPath: string
+      episodeId?: string
+      segmentNo: number
+      verdict: 'pass' | 'reject'
+      note?: string
+    }): Promise<DcResultOrError<unknown>>
+    batchPass(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<{ passed: number; skipped: number }>>
   }
   export: {
     deliverables(input: { projectPath: string }): Promise<
@@ -201,8 +237,8 @@ export interface DcApi {
     >
   }
   report: {
-    generate(input: { projectPath: string }): Promise<DcResultOrError<{ mdFile: string; manifestFile: string; counts: Record<string, number> }>>
-    get(input: { projectPath: string }): Promise<DcResultOrError<{ md: string | null; manifest: unknown }>>
+    generate(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<{ mdFile: string; manifestFile: string; counts: Record<string, number> }>>
+    get(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<{ md: string | null; manifest: unknown }>>
   }
   character: {
     list(input: { projectPath: string }): Promise<DcResultOrError<unknown[]>>
@@ -293,7 +329,13 @@ export interface DcApi {
     }): Promise<DcResultOrError<{ id: string; character: string; durationSec: number | null; isLead: boolean }>>
     update(input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResultOrError<unknown>>
     remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<{ removed: boolean }>>
-    allocate(input: { projectPath: string; segmentNo: number; target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'; profileId?: string }): Promise<
+    allocate(input: {
+      projectPath: string
+      segmentNo: number
+      episodeId?: string
+      target?: 'h3' | 'seedance-2.0' | 'seedance-2.5'
+      profileId?: string
+    }): Promise<
       DcResultOrError<{
         segmentNo: number
         speakers: string[]
@@ -385,7 +427,7 @@ export interface DcApi {
     >
   }
   preflight: {
-    check(input: { projectPath: string; segmentFrom?: number; segmentTo?: number; profileId?: string }): Promise<
+    check(input: { projectPath: string; episodeId?: string; segmentFrom?: number; segmentTo?: number; profileId?: string }): Promise<
       DcResultOrError<{
         issues: { level: string; code: string; message: string; segmentNo?: number }[]
         errors: number
@@ -427,7 +469,7 @@ export interface DcApi {
     >
   }
   batch: {
-    create(input: { projectPath: string; segmentFrom: number; segmentTo: number; profileId?: string }): Promise<
+    create(input: { projectPath: string; episodeId?: string; segmentFrom: number; segmentTo: number; profileId?: string }): Promise<
       DcResultOrError<{ id: string; state: string; taskIds: string[]; progress: Record<string, number> }>
     >
     list(input: { projectPath: string }): Promise<
@@ -437,6 +479,7 @@ export interface DcApi {
           state: string
           from: number
           to: number
+          episodeId: string | null
           progress: { total: number; queued: number; running: number; done: number; failed: number; cancelled: number }
         }[]
       >
@@ -445,7 +488,7 @@ export interface DcApi {
     resume(input: { projectPath: string; id: string }): Promise<DcResultOrError<unknown>>
   }
   generation: {
-    list(input: { projectPath: string }): Promise<
+    list(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<
         {
           id: string
@@ -458,15 +501,21 @@ export interface DcApi {
         }[]
       >
     >
-    start(input: { projectPath: string; segmentNo: number; prompt: string; profileId?: string }): Promise<DcResultOrError<unknown>>
+    start(input: {
+      projectPath: string
+      episodeId?: string
+      segmentNo: number
+      prompt: string
+      profileId?: string
+    }): Promise<DcResultOrError<unknown>>
     cancel(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
     retry(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
-    run(input: { projectPath: string }): Promise<
+    run(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<{ processed: number; failed: number; retried?: number; cancelled: number }>
     >
     rerun(input: { projectPath: string; id: string }): Promise<DcResultOrError<{ id: string; version: number }>>
     recover(input: { projectPath: string }): Promise<DcResultOrError<{ interrupted: number }>>
-    versions(input: { projectPath: string; segmentNo: number }): Promise<
+    versions(input: { projectPath: string; episodeId?: string; segmentNo: number }): Promise<
       DcResultOrError<{ file: string; version: number; bytes: number }[]>
     >
     openPath(input: { projectPath: string; relPath: string }): Promise<DcResultOrError<void>>
@@ -508,7 +557,7 @@ export interface DcApi {
     generateMissing(input: { projectPath: string }): Promise<DcResultOrError<AssetImageGenerationSummary>>
     onProgress(handler: (progress: AssetImageProgress) => void): () => void
     pick(input: { multiple?: boolean }): Promise<DcResultOrError<string[]>>
-    bind(input: { projectPath: string; segmentNo: number; assetIds: string[] }): Promise<DcResultOrError<unknown>>
+    bind(input: { projectPath: string; segmentNo: number; episodeId?: string; assetIds: string[] }): Promise<DcResultOrError<unknown>>
     gap(input: { projectPath: string }): Promise<DcResultOrError<{ segmentNo: number; reason: string }[]>>
     generate(input: {
       projectPath: string
@@ -520,7 +569,7 @@ export interface DcApi {
     }): Promise<
       DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>
     >
-    manifest(input: { projectPath: string; segmentNo: number; profileId?: string }): Promise<
+    manifest(input: { projectPath: string; segmentNo: number; episodeId?: string; profileId?: string }): Promise<
       DcResultOrError<{
         refs: {
           order: number
@@ -543,10 +592,10 @@ export interface DcApi {
   }
   prompt: {
     styles(): Promise<DcResultOrError<{ id: string; displayName: string; version: string; model?: string }[]>>
-    render(input: { projectPath: string; styleId: string; no?: number }): Promise<
+    render(input: { projectPath: string; episodeId?: string; styleId: string; no?: number }): Promise<
       DcResultOrError<{ files: string[]; segments: { no: number; text: string }[] }>
     >
-    list(input: { projectPath: string }): Promise<
+    list(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<
         {
           no: number
@@ -561,25 +610,27 @@ export interface DcApi {
         }[]
       >
     >
-    save(input: { projectPath: string; no: number; text: string }): Promise<
+    save(input: { projectPath: string; episodeId?: string; no: number; text: string }): Promise<
       DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }>
     >
-    diff(input: { projectPath: string; no: number }): Promise<
+    diff(input: { projectPath: string; episodeId?: string; no: number }): Promise<
       DcResultOrError<{ fromRev: number; toRev: number; lines: { type: 'same' | 'add' | 'del'; text: string }[] }>
     >
-    chatEdit(input: { projectPath: string; no: number; instruction: string }): Promise<
+    chatEdit(input: { projectPath: string; episodeId?: string; no: number; instruction: string }): Promise<
       DcResultOrError<{ no: number; text: string; rev: number; styleId: string | null; edited: boolean }>
     >
     setLevel(input: {
       projectPath: string
+      episodeId?: string
       level: 'simple' | 'emotion' | 'detailed' | null
       no?: number
     }): Promise<DcResultOrError<{ no: number | null; level: 'simple' | 'emotion' | 'detailed' | null; projectLevel: 'simple' | 'emotion' | 'detailed' }>>
-    setGenre(input: { projectPath: string; no: number; genre: 'drama' | 'action' }): Promise<
+    setGenre(input: { projectPath: string; episodeId?: string; no: number; genre: 'drama' | 'action' }): Promise<
       DcResultOrError<{ no: number; genre: 'drama' | 'action' }>
     >
     aiRerunPreview(input: {
       projectPath: string
+      episodeId?: string
       no: number
       issue: string
       desired?: string
@@ -596,6 +647,7 @@ export interface DcApi {
     >
     commitRerun(input: {
       projectPath: string
+      episodeId?: string
       no: number
       issue: string
       desired?: string
@@ -607,6 +659,7 @@ export interface DcApi {
     }): Promise<DcResultOrError<{ no: number; rev: number; text: string; feedbackId: string }>>
     recordRerun(input: {
       projectPath: string
+      episodeId?: string
       no: number
       issue: string
       desired?: string
@@ -629,7 +682,7 @@ export interface DcApi {
         createdAt: string
       }>
     >
-    feedbackList(input: { projectPath: string; limit?: number }): Promise<
+    feedbackList(input: { projectPath: string; episodeId?: string; limit?: number }): Promise<
       DcResultOrError<
         {
           id: string
@@ -645,43 +698,50 @@ export interface DcApi {
         }[]
       >
     >
-    consistency(input: { projectPath: string }): Promise<
+    consistency(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<{
         issues: { level: string; code: string; message: string; segmentNo?: number }[]
         errors: number
         warnings: number
       }>
     >
-    exportDraft(input: { projectPath: string }): Promise<DcResultOrError<{ file: string; segments: number }>>
+    exportDraft(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<{ file: string; segments: number }>>
   }
   storyboard: {
     generate(input: {
       projectPath: string
+      episodeId?: string
       mode: 'all' | 'batch'
       sceneFrom?: number
       sceneTo?: number
     }): Promise<DcResultOrError<{ segments: number; shots: number; totalSec: number; notes: string[] }>>
-    get(input: { projectPath: string }): Promise<DcResultOrError<{ segments: unknown[] }>>
-    save(input: { projectPath: string; shots: unknown[] }): Promise<
+    get(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<{ segments: unknown[] }>>
+    save(input: { projectPath: string; episodeId?: string; shots: unknown[] }): Promise<
       DcResultOrError<{ segments: number; shots: number; totalSec: number; notes: string[] }>
     >
-    validate(input: { projectPath: string }): Promise<
+    validate(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<{
         issues: { level: 'error' | 'warn' | 'info'; code: string; message: string }[]
         errors: number
         warnings: number
       }>
     >
-    lock(input: { projectPath: string }): Promise<
+    lock(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<{ version: number; warnings: number; issues: unknown[] }>
     >
   }
   script: {
-    importPath(input: { projectPath: string; sourcePath: string }): Promise<DcResultOrError<{ chars: number }>>
-    seedDemo(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>
-    import(input: { projectPath: string }): Promise<DcResultOrError<{ doc: unknown; structured: ScriptStructured; encoding: string }>>
-    get(input: { projectPath: string }): Promise<DcResultOrError<unknown>>
-    extract(input: { projectPath: string }): Promise<DcResultOrError<ScriptExtraction>>
+    importPath(input: { projectPath: string; sourcePath: string; episodeId?: string }): Promise<DcResultOrError<ScriptImportResultView>>
+    importEpisodesConfirm(input: {
+      projectPath: string
+      episodes: { no: number; title: string; text: string }[]
+      sourcePath?: string
+      encoding?: string
+    }): Promise<DcResultOrError<{ episodes: { id: string; no: number; title: string; chars: number }[] }>>
+    seedDemo(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<ScriptImportResultView>>
+    import(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<ScriptImportResultView>>
+    get(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<unknown>>
+    extract(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<ScriptExtraction>>
     transcribe(input: { projectPath: string; mediaPath: string }): Promise<DcResultOrError<{ text: string }>>
     reconcile(input: { projectPath: string; transcript: string }): Promise<
       DcResultOrError<{
@@ -691,7 +751,7 @@ export interface DcApi {
         coverage: number
       }>
     >
-    saveExtraction(input: { projectPath: string; extraction: ScriptExtraction }): Promise<DcResultOrError<ScriptExtraction>>
+    saveExtraction(input: { projectPath: string; episodeId?: string; extraction: ScriptExtraction }): Promise<DcResultOrError<ScriptExtraction>>
   }
   settings: {
     listKeys(): Promise<DcResultOrError<SecretInfo[]>>

@@ -7,6 +7,7 @@ import type { AudioAllocation, AudioLine, AudioTarget, VoiceSample } from '@dc/c
 import { commitAll } from './workspaceService'
 import { readNarrator } from './narrator'
 import { resolveProfileCapability } from './assetService'
+import { resolveSegmentRef } from './episodeService'
 
 export interface SegmentAllocation extends AudioAllocation {
   segmentNo: number
@@ -23,6 +24,8 @@ export interface AudioAssignService {
   allocateSegment(input: {
     projectPath: string
     segmentNo: number
+    /** 不传 = 默认集（第 1 集） */
+    episodeId?: string
     target?: AudioTarget
     profileId?: string
   }): SegmentAllocation
@@ -53,11 +56,13 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
     projectPath: string,
     segmentNo: number,
     target: AudioTarget = 'h3',
-    profileId?: string
+    profileId?: string,
+    episodeId?: string
   ): SegmentAllocation {
     const db = dbOf(projectPath)
-    const seg = db.prepare('SELECT id FROM segment WHERE no = ?').get(segmentNo) as { id: string } | undefined
-    if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+    const ref = resolveSegmentRef(db, segmentNo, episodeId)
+    if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+    const seg = { id: ref.id }
     const shots = db
       .prepare('SELECT speaker, line, line_kind FROM shot WHERE segment_id = ? ORDER BY no')
       .all(seg.id) as { speaker: string | null; line: string | null; line_kind: string | null }[]
@@ -129,14 +134,18 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
   }
 
   return {
-    allocateSegment({ projectPath, segmentNo, target, profileId }) {
-      return allocate(projectPath, segmentNo, target ?? 'h3', profileId)
+    allocateSegment({ projectPath, segmentNo, episodeId, target, profileId }) {
+      return allocate(projectPath, segmentNo, target ?? 'h3', profileId, episodeId)
     },
 
     allocateAll({ projectPath, target, profileId }) {
       const db = dbOf(projectPath)
-      const segs = db.prepare('SELECT no FROM segment ORDER BY no').all() as { no: number }[]
-      const all = segs.map((s) => allocate(projectPath, s.no, target ?? 'h3', profileId))
+      // 带上每段所属集：跨集同号段不能按集号默认落点解析
+      const segs = db.prepare('SELECT no, episode_id FROM segment ORDER BY no').all() as {
+        no: number
+        episode_id: string | null
+      }[]
+      const all = segs.map((s) => allocate(projectPath, s.no, target ?? 'h3', profileId, s.episode_id ?? undefined))
       mkdirSync(join(projectPath, '剧本'), { recursive: true })
       writeFileSync(join(projectPath, '剧本', '音频分配.json'), JSON.stringify(all, null, 2), 'utf-8')
       commitAll(projectPath, `[⑩音色] 音频分配(${target ?? 'h3'}): ${all.length} 段`)

@@ -1180,3 +1180,53 @@
 .rerun-preview { display: flex; flex-direction: column; gap: 8px; }
 /* 重跑对话框比默认弹窗宽一点：diff 要能看清 */
 .modal:has(.rerun-target) { width: min(760px, 94vw); }
+
+/* ---------- 分集：报告页当前集标签 / 导入确认弹窗 ---------- */
+.report-episode {
+  margin-left: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.import-episodes-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+  padding-bottom: 6px;
+}
+
+.import-episodes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.import-episode-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.import-episode-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.import-episode-no {
+  width: 64px;
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.import-episode-chars {
+  width: 72px;
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}

@@ -91,6 +91,31 @@ export const EpisodeSplitPreviewSchema = z.object({
 })
 export type EpisodeSplitPreview = z.infer<typeof EpisodeSplitPreviewSchema>
 
+/**
+ * 导入确认落库：一条 = 一集的集号、标题与正文。
+ * 前端确认预览后把每集正文原样送回，服务层按集号幂等写入（重复确认只更新不新增）。
+ */
+export const EpisodeImportItemSchema = z.object({
+  no: z.number().int().positive(),
+  title: z.string(),
+  text: z.string().min(1)
+})
+export type EpisodeImportItem = z.infer<typeof EpisodeImportItemSchema>
+
+/** 导入确认结果：每集落库后的 id / 集号 / 标题 / 正文字数。 */
+export const EpisodeImportRowSchema = z.object({
+  id: z.string(),
+  no: z.number().int().positive(),
+  title: z.string(),
+  chars: z.number().int().nonnegative()
+})
+export type EpisodeImportRow = z.infer<typeof EpisodeImportRowSchema>
+
+export const EpisodeImportResultSchema = z.object({
+  episodes: z.array(EpisodeImportRowSchema)
+})
+export type EpisodeImportResult = z.infer<typeof EpisodeImportResultSchema>
+
 /* ---------- 剧本 ---------- */
 
 export const ScriptDocSchema = z.object({

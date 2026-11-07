@@ -29,6 +29,8 @@ import { createExportService } from './services/exportService'
 import { createReportService } from './services/reportService'
 import { registerScriptChannels } from './ipc/script'
 import { createScriptService } from './services/scriptService'
+import { registerEpisodeChannels } from './ipc/episode'
+import { createEpisodeService } from './services/episodeService'
 import { registerStorySettingChannels } from './ipc/storySetting'
 import { createStorySettingService } from './services/storySetting'
 import { createReconcileService } from './services/reconcileService'
@@ -375,6 +377,7 @@ if (!gotLock) {
     const scriptService = createScriptService({ getDb: (p) => projectService.getDb(p) })
     const storyboardService = createStoryboardService({ getDb: (p) => projectService.getDb(p) })
     const promptService = createPromptService({ getDb: (p) => projectService.getDb(p), templatesDir })
+    registerEpisodeChannels(createEpisodeService({ getDb: (p) => projectService.getDb(p) }))
     registerScriptChannels(
       scriptService,
       getLlm,
@@ -529,20 +532,30 @@ if (!gotLock) {
     const generationService = createGenerationService({
       getDb: (p) => projectService.getDb(p),
       // 单段生成也要走同一套参考图/音频解析：场景图 → 角色 → 道具，并受档案能力截断
-      referencesFor: (projectPath, segmentNo, profileId) => {
+      referencesFor: (projectPath, segmentNo, profileId, episodeId) => {
         try {
           return assetService
-            .manifest({ projectPath, segmentNo, ...(profileId ? { profileId } : {}) })
+            .manifest({
+              projectPath,
+              segmentNo,
+              ...(profileId ? { profileId } : {}),
+              ...(episodeId ? { episodeId } : {})
+            })
             .refs.filter((r) => r.exists)
             .map((r) => r.path)
         } catch {
           return []
         }
       },
-      audioRefsFor: (projectPath, segmentNo, profileId) => {
+      audioRefsFor: (projectPath, segmentNo, profileId, episodeId) => {
         try {
           return audioAssignService
-            .allocateSegment({ projectPath, segmentNo, ...(profileId ? { profileId } : {}) })
+            .allocateSegment({
+              projectPath,
+              segmentNo,
+              ...(profileId ? { profileId } : {}),
+              ...(episodeId ? { episodeId } : {})
+            })
             .clips.map((c) => c.path)
         } catch {
           return []
@@ -552,19 +565,29 @@ if (!gotLock) {
     const batchService = createBatchService({
       getDb: (p) => projectService.getDb(p),
       generation: generationService,
-      audioRefs: (projectPath, segmentNo, profileId) => {
+      audioRefs: (projectPath, segmentNo, profileId, episodeId) => {
         try {
           return audioAssignService
-            .allocateSegment({ projectPath, segmentNo, ...(profileId ? { profileId } : {}) })
+            .allocateSegment({
+              projectPath,
+              segmentNo,
+              ...(profileId ? { profileId } : {}),
+              ...(episodeId ? { episodeId } : {})
+            })
             .clips.map((c) => c.path)
         } catch {
           return []
         }
       },
-      references: (projectPath, segmentNo, profileId) => {
+      references: (projectPath, segmentNo, profileId, episodeId) => {
         try {
           return assetService
-            .manifest({ projectPath, segmentNo, ...(profileId ? { profileId } : {}) })
+            .manifest({
+              projectPath,
+              segmentNo,
+              ...(profileId ? { profileId } : {}),
+              ...(episodeId ? { episodeId } : {})
+            })
             .refs.filter((r) => r.exists)
             .map((r) => r.path)
         } catch {

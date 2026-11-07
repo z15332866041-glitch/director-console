@@ -9,6 +9,7 @@ import { Drawer, Pager } from '../ui/wallUi'
 import { pageSlice } from '../ui/wall'
 import { Frame, trackStyle } from '../ui/visual'
 import { firstExistingRef, useSegmentRefs } from '../ui/segmentRefs'
+import { useEpisode } from './EpisodeContext'
 import {
   bubbleFits,
   colorVar,
@@ -95,19 +96,22 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
   const [version, setVersion] = useState(0)
 
   const projectPath = project?.path ?? ''
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
   const visibleSegments = useMemo(() => pageSlice(segments, page, size), [segments, page, size])
   const refNos = useMemo(
     () => visibleSegments.filter((s) => !genFiles[s.no]).map((s) => s.no),
     [visibleSegments, genFiles]
   )
-  const refsByNo = useSegmentRefs(projectPath, refNos)
+  const refsByNo = useSegmentRefs(projectPath, refNos, undefined, episodeId)
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
+    const ep = episodeId ? { episodeId } : {}
     const [sb, gen, sc] = await Promise.all([
-      window.dc.storyboard.get({ projectPath }),
-      window.dc.generation.list({ projectPath }),
-      window.dc.script.get({ projectPath })
+      window.dc.storyboard.get({ projectPath, ...ep }),
+      window.dc.generation.list({ projectPath, ...ep }),
+      window.dc.script.get({ projectPath, ...ep })
     ])
     if (!sb.ok) {
       toast.error(`${sb.error.code}: ${sb.error.message}`)
@@ -177,13 +181,14 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
 
   useEffect(() => {
     void load()
-  }, [projectPath])
+  }, [projectPath, episodeId])
 
   const run = async (mode: 'all' | 'batch'): Promise<void> => {
     if (!project) return
     setBusy(true)
     const r = await window.dc.storyboard.generate({
       projectPath: project.path,
+      ...(episodeId ? { episodeId } : {}),
       mode,
       ...(mode === 'batch' ? { sceneFrom: Number(from), sceneTo: Number(to) } : {})
     })
@@ -198,7 +203,11 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
   const save = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
-    const r = await window.dc.storyboard.save({ projectPath: project.path, shots: draft })
+    const r = await window.dc.storyboard.save({
+      projectPath: project.path,
+      ...(episodeId ? { episodeId } : {}),
+      shots: draft
+    })
     setBusy(false)
     if (r.ok) {
       toast.ok(`已保存：${r.data.segments} 段 / ${r.data.shots} 镜（自动重排）`)
@@ -212,7 +221,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
     const ok = await confirmDialog('锁版分镜', '锁版后本版本不可再改，会生成快照与 Git tag。继续？')
     if (!ok) return
     setBusy(true)
-    const r = await window.dc.storyboard.lock({ projectPath: project.path })
+    const r = await window.dc.storyboard.lock({ projectPath: project.path, ...(episodeId ? { episodeId } : {}) })
     setBusy(false)
     if (r.ok) {
       toast.ok(`已锁版 v${r.data.version}（warn ${r.data.warnings}）`)
@@ -223,7 +232,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
   const validate = async (): Promise<void> => {
     if (!project) return
     setBusy(true)
-    const r = await window.dc.storyboard.validate({ projectPath: project.path })
+    const r = await window.dc.storyboard.validate({ projectPath: project.path, ...(episodeId ? { episodeId } : {}) })
     setBusy(false)
     if (r.ok) {
       setIssues(r.data.issues)

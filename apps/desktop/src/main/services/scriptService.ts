@@ -26,11 +26,13 @@ export interface LlmLike {
   complete?(req: LlmRequest): Promise<Result<string>>
 }
 
-/** 导入拆分预览的一行（供 UI 确认）。 */
+/** 导入拆分预览的一行（供 UI 确认；text 用于确认落库时原样回传）。 */
 export interface ScriptImportEpisode {
   no: number
   title: string
   chars: number
+  /** 该集正文（含集标题行）；确认时 importEpisodesConfirm 直接接收 */
+  text: string
 }
 
 export interface ScriptImportResult {
@@ -46,6 +48,20 @@ export interface ScriptImportResult {
   needsConfirm: boolean
 }
 
+/** 导入确认落库的入参：一条 = 一集。 */
+export interface EpisodeImportInput {
+  projectPath: string
+  episodes: { no: number; title: string; text: string }[]
+  /** 原始文件路径（可空；只记录来源，不重复读文件） */
+  sourcePath?: string
+  /** 来源编码（确认后写审计日志用） */
+  encoding?: string
+}
+
+export interface EpisodeImportOutcome {
+  episodes: { id: string; no: number; title: string; chars: number }[]
+}
+
 export interface ScriptService {
   importScript(input: {
     projectPath: string
@@ -55,6 +71,8 @@ export interface ScriptService {
     /** 可选集：不传时落到默认集（第 1 集） */
     episodeId?: string
   }): Promise<ScriptImportResult>
+  /** 确认导入：按集号幂等写入 episode + script_doc + 剧本/集/第NN集.md */
+  importEpisodesConfirm(input: EpisodeImportInput): EpisodeImportOutcome
   get(input: { projectPath: string; episodeId?: string }): ScriptDoc | null
   extract(input: { projectPath: string; episodeId?: string; llm: LlmLike }): Promise<ScriptExtraction>
   saveExtraction(input: {
@@ -113,6 +131,76 @@ function buildSplitPreview(sections: EpisodeSection[]): string {
     .join('\n\n')
 }
 
+interface EpisodeWriteResult {
+  rows: EpisodeImportOutcome['episodes']
+  docs: { docId: string; structured: ScriptStructured }[]
+}
+
+/**
+ * 按集落库的唯一入口（拆分导入确认 / 直接确认导入共用）：
+ * - 集号必须唯一且为正整数；重复集号按「更新」处理（ensureEpisode + upsertScriptDoc 都不会插入重复行）；
+ * - 只有 pending 的集才推进到 scripted，重复确认不会把已出分镜/已交付的集打回；
+ * - 统一包一个事务，DB 提交后再落 剧本/集/第NN集.md，避免出现半套数据。
+ */
+function writeEpisodeDocs(
+  db: DatabaseSync,
+  projectPath: string,
+  projectId: string,
+  items: { no: number; title: string; text: string }[],
+  sourcePath: string | null
+): EpisodeWriteResult {
+  if (items.length === 0) throw appError('validate', 'VALIDATION', '没有可确认的集')
+  const seen = new Set<number>()
+  for (const item of items) {
+    if (!Number.isInteger(item.no) || item.no < 1) {
+      throw appError('validate', 'VALIDATION', `集号必须是正整数：${String(item.no)}`)
+    }
+    if (seen.has(item.no)) {
+      throw appError('validate', 'VALIDATION', `导入的集号重复：第 ${item.no} 集；请先合并或改集号`)
+    }
+    if (!item.text.trim()) {
+      throw appError('validate', 'VALIDATION', `第 ${item.no} 集正文为空，不能导入`)
+    }
+    seen.add(item.no)
+  }
+
+  const result: EpisodeWriteResult = { rows: [], docs: [] }
+  db.exec('BEGIN')
+  try {
+    for (const item of items) {
+      let episode = ensureEpisode(db, projectId, item.no, item.title, sourcePath ?? undefined)
+      const status = db.prepare('SELECT status FROM episode WHERE id = ?').get(episode.id) as
+        | { status: string }
+        | undefined
+      if (status?.status === 'pending') {
+        episode = updateEpisode(db, episode.id, { status: 'scripted' }) ?? episode
+      }
+      const structured = parseText(item.text)
+      // 确认时不带 sourcePath（例如二次确认）→ 保留该集原有的来源路径，不覆盖成空
+      const existingSrc = db
+        .prepare('SELECT src_path FROM script_doc WHERE episode_id = ? ORDER BY rowid DESC LIMIT 1')
+        .get(episode.id) as { src_path: string } | undefined
+      const srcPath = sourcePath ?? existingSrc?.src_path ?? ''
+      const docId = upsertScriptDoc(db, projectId, episode.id, srcPath, structured)
+      result.rows.push({ id: episode.id, no: episode.no, title: episode.title, chars: structured.stats.chars })
+      result.docs.push({ docId, structured })
+    }
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+
+  // 每集正文留档：确认后直接能看到「剧本/集/第NN集.md」
+  const episodeDir = join(projectPath, '剧本', '集')
+  mkdirSync(episodeDir, { recursive: true })
+  for (let i = 0; i < items.length; i++) {
+    const row = result.rows[i]!
+    writeFileSync(join(episodeDir, `第${String(row.no).padStart(2, '0')}集.md`), parseText(items[i]!.text).raw, 'utf-8')
+  }
+  return result
+}
+
 export function createScriptService(deps: { getDb: (path: string) => DatabaseSync | null }): ScriptService {
   async function readSource(sourcePath: string): Promise<{ buf: Buffer; text: string; encoding: string }> {
     const buf = readFileSync(sourcePath)
@@ -146,7 +234,8 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
         const episodes: ScriptImportEpisode[] = sections.map((s) => ({
           no: s.no,
           title: s.title,
-          chars: s.text.length
+          chars: s.text.length,
+          text: s.text
         }))
         const preview = buildSplitPreview(sections)
         // 预览确认阶段：不写库、不落盘，保证确认前项目状态不变
@@ -158,37 +247,32 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
         mkdirSync(importDir, { recursive: true })
         writeFileSync(join(importDir, safeName), buf)
 
-        const written: { doc: ScriptDoc; structured: ScriptStructured }[] = []
-        db.exec('BEGIN')
-        try {
-          for (const section of sections) {
-            const episode = ensureEpisode(db, projectId, section.no, section.title, sourcePath)
-            const sectionStructured = parseText(section.text)
-            const docId = upsertScriptDoc(db, projectId, episode.id, sourcePath, sectionStructured)
-            const updated = updateEpisode(db, episode.id, { status: 'scripted', sourcePath }) ?? episode
-            written.push({
-              doc: {
-                id: docId,
-                projectId,
-                srcPath: sourcePath,
-                kind: 'prose',
-                structured: sectionStructured
-              },
-              structured: sectionStructured
-            })
-            // 用更新后的集号/标题回填预览（ensureEpisode 可能复用已有集）
-            const target = episodes.find((e) => e.no === section.no)
-            if (target) {
-              target.no = updated.no
-              target.title = updated.title
-              target.chars = sectionStructured.stats.chars
-            }
+        const result = writeEpisodeDocs(
+          db,
+          projectPath,
+          projectId,
+          sections.map((s) => ({ no: s.no, title: s.title, text: s.text })),
+          sourcePath
+        )
+        // 用回填后的集号/标题/字数刷新预览（ensureEpisode 可能复用已有集）
+        for (const row of result.rows) {
+          const target = episodes.find((e) => e.no === row.no)
+          if (target) {
+            target.no = row.no
+            target.title = row.title
+            target.chars = row.chars
           }
-          db.exec('COMMIT')
-        } catch (e) {
-          db.exec('ROLLBACK')
-          throw e
         }
+        const written = result.docs.map((item) => ({
+          doc: {
+            id: item.docId,
+            projectId,
+            srcPath: sourcePath,
+            kind: 'prose' as const,
+            structured: item.structured
+          },
+          structured: item.structured
+        }))
 
         writeFileSync(join(projectPath, '剧本', '正文.md'), structured.raw, 'utf-8')
         writeFileSync(
@@ -196,16 +280,6 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
           JSON.stringify(written[0]!.structured, null, 2),
           'utf-8'
         )
-        const episodeDir = join(projectPath, '剧本', '集')
-        mkdirSync(episodeDir, { recursive: true })
-        // 每集正文留档（标题行保留在正文里）
-        for (const section of sections) {
-          writeFileSync(
-            join(episodeDir, `第${String(section.no).padStart(2, '0')}集.md`),
-            parseText(section.text).raw,
-            'utf-8'
-          )
-        }
         commitAll(
           projectPath,
           `[②剧本] 拆分导入: ${written.length} 集（${encoding}，${structured.stats.chars} 字）`
@@ -254,12 +328,33 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
           {
             no: updated?.no ?? episode.no,
             title: updated?.title ?? renamed ?? episode.title,
-            chars: structured.stats.chars
+            chars: structured.stats.chars,
+            text
           }
         ],
         preview: text.slice(0, 200),
         needsConfirm: false
       }
+    },
+
+    importEpisodesConfirm({ projectPath, episodes, sourcePath, encoding }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const projectId = currentProjectId(db)
+      if (!projectId) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
+      // 标题空时按集号兜底；正文解析与拆分导入共用 parseText，保证字数/场次口径一致
+      const items = episodes.map((item) => ({
+        no: item.no,
+        title: item.title.trim() || `第 ${item.no} 集`,
+        text: item.text
+      }))
+      const result = writeEpisodeDocs(db, projectPath, projectId, items, sourcePath ?? null)
+      const summary = result.rows.map((row) => `第${row.no}集 ${row.chars}字`).join('，')
+      commitAll(
+        projectPath,
+        `[②剧本] 确认导入: ${result.rows.length} 集（${summary}${encoding ? `，${encoding}` : ''}）`
+      )
+      return { episodes: result.rows }
     },
 
     async extract({ projectPath, episodeId, llm }) {

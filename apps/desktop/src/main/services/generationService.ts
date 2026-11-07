@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { assertSegmentScene } from './assetService'
-import { resolveEpisode } from './episodeService'
+import { resolveEpisode, resolveSegmentRef } from './episodeService'
 
 export interface GenerationTask {
   id: string
@@ -41,6 +41,8 @@ export type GenerationExecutor = (task: {
 export interface GenerationService {
   enqueue(input: {
     projectPath: string
+    /** 不传 = 默认集（第 1 集） */
+    episodeId?: string
     segmentNo: number
     profileId?: string
     prompt: string
@@ -52,9 +54,11 @@ export interface GenerationService {
   retry(input: { projectPath: string; id: string }): void
   rerun(input: { projectPath: string; id: string }): GenerationTask
   recover(input: { projectPath: string }): { interrupted: number }
-  versions(input: { projectPath: string; segmentNo: number }): { file: string; version: number; bytes: number }[]
+  versions(input: { projectPath: string; episodeId?: string; segmentNo: number }): { file: string; version: number; bytes: number }[]
   runQueue(input: {
     projectPath: string
+    /** 只跑该集排队的任务；不传 = 全项目队列（旧行为） */
+    episodeId?: string
     executor: GenerationExecutor
     concurrency?: number
     maxAttempts?: number
@@ -66,8 +70,8 @@ export interface GenerationService {
 export function createGenerationService(deps: {
   getDb: (path: string) => DatabaseSync | null
   /** 单段生成时自动解析参考图/参考音频；批量生成会显式传入，避免重复解析。 */
-  referencesFor?: (projectPath: string, segmentNo: number, profileId?: string) => string[]
-  audioRefsFor?: (projectPath: string, segmentNo: number, profileId?: string) => string[]
+  referencesFor?: (projectPath: string, segmentNo: number, profileId?: string, episodeId?: string) => string[]
+  audioRefsFor?: (projectPath: string, segmentNo: number, profileId?: string, episodeId?: string) => string[]
 }): GenerationService {
   function rowToTask(row: Record<string, unknown>): GenerationTask {
     return {
@@ -95,18 +99,18 @@ export function createGenerationService(deps: {
   }
 
   return {
-    enqueue({ projectPath, segmentNo, profileId, prompt, audioRefs, references }) {
+    enqueue({ projectPath, episodeId, segmentNo, profileId, prompt, audioRefs, references }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
-      const seg = db.prepare('SELECT id, episode_id FROM segment WHERE no = ?').get(segmentNo) as
-        | { id: string; episode_id: string | null }
-        | undefined
-      if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      // 多集段号会重复：先定集再取段，避免把第 2 集第 1 段当成第 1 集第 1 段
+      const ref = resolveSegmentRef(db, segmentNo, episodeId)
+      if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      const seg = { id: ref.id, episode_id: ref.episodeId }
       // 场景门禁：每段必须有可用场景图，缺图直接拒绝，避免无场景盲生成
-      assertSegmentScene(db, projectPath, segmentNo)
-      const resolvedRefs = references ?? deps.referencesFor?.(projectPath, segmentNo, profileId) ?? []
-      const resolvedAudioRefs = audioRefs ?? deps.audioRefsFor?.(projectPath, segmentNo, profileId) ?? []
+      assertSegmentScene(db, projectPath, segmentNo, episodeId)
+      const resolvedRefs = references ?? deps.referencesFor?.(projectPath, segmentNo, profileId, episodeId) ?? []
+      const resolvedAudioRefs = audioRefs ?? deps.audioRefsFor?.(projectPath, segmentNo, profileId, episodeId) ?? []
       const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(seg.id) as {
         v: number | null
       }
@@ -141,10 +145,10 @@ export function createGenerationService(deps: {
         request['audio'] = { requested: requestedAudio, effective: 0, clips: [], degradedReason: 'no_workflow_profile' }
       }
       const id = randomUUID()
-      const episodeId = seg.episode_id ?? resolveEpisode(db)?.id ?? null
+      const targetEpisodeId: string | null = seg.episode_id ?? resolveEpisode(db)?.id ?? null
       db.prepare(
         'INSERT INTO generation (id, segment_id, episode_id, version, provider, workflow_profile_id, request, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-      ).run(id, seg.id, episodeId, version, 'runninghub', profileId ?? null, JSON.stringify(request), 'queued')
+      ).run(id, seg.id, targetEpisodeId, version, 'runninghub', profileId ?? null, JSON.stringify(request), 'queued')
       return query(db, 'WHERE g.id = ?', [id])[0]!
     },
 
@@ -179,9 +183,13 @@ export function createGenerationService(deps: {
       db.prepare("UPDATE generation SET state = 'queued', error_code = NULL WHERE id = ?").run(id)
     },
 
-    versions({ projectPath, segmentNo }) {
+    versions({ projectPath, episodeId, segmentNo }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      // 指定集时先确认该集确有这一段，避免跨集同号段查错集
+      if (episodeId && !resolveSegmentRef(db, segmentNo, episodeId)) {
+        throw appError('validate', 'NOT_FOUND', `第 ${segmentNo} 段不在该集`)
+      }
       const dir = join(projectPath, '生成', `段${String(segmentNo).padStart(2, '0')}`)
       if (!existsSync(dir)) return []
       return readdirSync(dir)
@@ -211,7 +219,7 @@ export function createGenerationService(deps: {
         'SELECT s.no, s.episode_id FROM generation g JOIN segment s ON s.id = g.segment_id WHERE g.id = ?'
       ).get(id) as { no: number; episode_id: string | null } | undefined
       if (!segNo) throw appError('validate', 'NOT_FOUND', '找不到任务对应分段')
-      assertSegmentScene(db, projectPath, segNo.no)
+      assertSegmentScene(db, projectPath, segNo.no, segNo.episode_id ?? undefined)
       const segId = String(row['segment_id'])
       const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(segId) as {
         v: number | null
@@ -233,9 +241,11 @@ export function createGenerationService(deps: {
       return query(db, 'WHERE g.id = ?', [newId])[0]!
     },
 
-    async runQueue({ projectPath, executor, concurrency = 1, maxAttempts, baseDelayMs, onRetry }) {
+    async runQueue({ projectPath, episodeId, executor, concurrency = 1, maxAttempts, baseDelayMs, onRetry }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      // 按集跑队列：只消费本集任务，避免在 A 集点「运行」把 B 集排队任务一起跑掉
+      const episode = episodeId ? resolveEpisode(db, episodeId) : null
       const readSetting = (key: string, fallback: number): number => {
         const row = db.prepare('SELECT value FROM setting WHERE key = ?').get(key) as { value: string } | undefined
         const n = Number(row?.value ?? fallback)
@@ -248,7 +258,14 @@ export function createGenerationService(deps: {
       let retried = 0
       let cancelled = 0
 
-      const pick = (): GenerationTask[] => query(db, "WHERE g.state = 'queued'").slice(0, Math.max(1, concurrency))
+      const pick = (): GenerationTask[] =>
+        episode
+          ? query(
+              db,
+              "WHERE g.state = 'queued' AND (g.episode_id = ? OR s.episode_id = ? OR s.episode_id IS NULL)",
+              [episode.id, episode.id]
+            ).slice(0, Math.max(1, concurrency))
+          : query(db, "WHERE g.state = 'queued'").slice(0, Math.max(1, concurrency))
       // 带条件的 claim：取消可能发生在 pick 与 claim 之间，只允许 queued → running
       const claim = db.prepare("UPDATE generation SET state = 'running' WHERE id = ? AND state = 'queued'")
       const done = db.prepare(

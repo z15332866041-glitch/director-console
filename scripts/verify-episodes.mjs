@@ -63,7 +63,8 @@ db.close()
 
 const docByEpisode = new Map(docs.map((d) => [d.episode_id, d]))
 const failures = []
-if (version.user_version !== 10) failures.push(`user_version=${String(version.user_version)}，期望 10`)
+// 第一阶段验收时是 10；第二阶段 v11 重建了 segment 唯一键，开库会升到 11
+if (version.user_version !== 11) failures.push(`user_version=${String(version.user_version)}，期望 11`)
 if (episodes.length !== 3) failures.push(`episode 条数=${episodes.length}，期望 3`)
 if (docs.length !== 3) failures.push(`script_doc 条数=${docs.length}，期望 3`)
 for (const ep of episodes) {

@@ -11,7 +11,9 @@ export function registerPreflightChannels(svc: PreflightService, audit?: AuditSe
       projectPath: z.string().min(1),
       segmentFrom: z.number().int().positive().optional(),
       segmentTo: z.number().int().positive().optional(),
-      profileId: z.string().optional()
+      profileId: z.string().optional(),
+      /** 不传 = 默认集（第 1 集）；多集之后预检必须按集取段 */
+      episodeId: z.string().min(1).optional()
     }),
     (input) => {
       const r = svc.check(input)

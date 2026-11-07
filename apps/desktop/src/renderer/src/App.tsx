@@ -21,6 +21,7 @@ import { ConfirmHost, ToastHost } from './ui/feedback'
 import { AgentDock } from './ui/AgentDock'
 import { AssistantPage } from './app/AssistantPage'
 import { PlaceholderPage } from './app/pages'
+import { EpisodeProvider } from './app/EpisodeContext'
 
 export default function App(): React.JSX.Element {
   const [route, setRoute] = useState<RouteKey>(() => parseHash(window.location.hash))
@@ -85,13 +86,13 @@ export default function App(): React.JSX.Element {
     )
 
   return (
-    <>
+    <EpisodeProvider projectPath={project?.path ?? ''}>
       <Layout route={route} version={version} hasProject={project !== null} onNavigate={navigate}>
         {body}
       </Layout>
       <AgentDock project={project} onNavigate={navigate} />
       <ToastHost />
       <ConfirmHost />
-    </>
+    </EpisodeProvider>
   )
 }

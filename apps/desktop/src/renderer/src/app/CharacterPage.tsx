@@ -3,6 +3,7 @@ import type { Project, StorySetting } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { confirmDialog, toast } from '../ui/feedback'
+import { useEpisode } from './EpisodeContext'
 import { mediaUrl } from '../ui/media'
 import { baseName } from '../ui/format'
 import { Chips, Drawer, Pager } from '../ui/wallUi'
@@ -85,6 +86,9 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
   const [localRefs, setLocalRefs] = useState<string[]>([])
 
   const projectPath = project?.path ?? ''
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
+  const epScope = episodeId ? { episodeId } : {}
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
@@ -122,14 +126,16 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
     if (!projectPath || segRequested.current) return
     segRequested.current = true
     setSegLoading(true)
-    const sb = await window.dc.storyboard.get({ projectPath })
+    const sb = await window.dc.storyboard.get({ projectPath, ...epScope })
     if (!sb.ok) {
       setSegCast([])
       setSegLoading(false)
       return
     }
     const nos = (sb.data.segments as { no: number }[]).map((s) => s.no)
-    const manifests = await Promise.all(nos.map((no) => window.dc.asset.manifest({ projectPath, segmentNo: no })))
+    const manifests = await Promise.all(
+      nos.map((no) => window.dc.asset.manifest({ projectPath, segmentNo: no, ...epScope }))
+    )
     const out: SegCast[] = []
     manifests.forEach((m, i) => {
       const no = nos[i]
@@ -140,6 +146,14 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
     setSegCast(out)
     setSegLoading(false)
   }
+
+  // 切集：段引用统计属于上一集，清缓存后按新集重算
+  useEffect(() => {
+    segRequested.current = false
+    setSegCast(null)
+    if (openName) void ensureSegCast()
+    // ensureSegCast 依赖当前集的 epScope，只跟 episodeId 重算
+  }, [episodeId])
 
   const openDrawer = (row: CharacterLike): void => {
     setOpenName(row.name)
@@ -272,7 +286,7 @@ export function CharacterPage({ project }: { project: Project | null }): React.J
     for (const no of segs) {
       const current = segCast?.find((s) => s.no === no)
       const next = (current?.assetIds ?? []).filter((id) => id !== asset.id)
-      const r = await window.dc.asset.bind({ projectPath, segmentNo: no, assetIds: next })
+      const r = await window.dc.asset.bind({ projectPath, ...epScope, segmentNo: no, assetIds: next })
       if (!r.ok) failed++
     }
     setBusy(false)

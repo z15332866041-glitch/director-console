@@ -42,7 +42,8 @@ describe('migration v10 (episode)', () => {
 
     const db = openDatabase(dbPath)
     const version = db.prepare('PRAGMA user_version').get() as { user_version: number }
-    expect(version.user_version).toBe(10)
+    // v10 建立 episode 表；开库会继续升到最新版本（v11 重建 segment 唯一键）
+    expect(version.user_version).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
 
     const episodes = db.prepare('SELECT id, project_id, no, title, status FROM episode').all() as {
       id: string

@@ -6,6 +6,7 @@ import { Donut, Stat } from '../ui/charts'
 import { formatPct, formatSec } from '../ui/charts'
 import { homeGaps, missingVoiceNames, progressOf, recentTasks, summarizeTasks, taskStateLabel } from './homeDashboard'
 import type { HomeTaskLike, VoiceLike } from './homeDashboard'
+import { useEpisode } from './EpisodeContext'
 
 const NEED_KEYS: { id: string; label: string; where: string }[] = [
   { id: 'openai', label: 'LLM / VLM 密钥', where: '设置 → LLM（OpenAI 兼容，opencode go / 智谱 / 通义均可）' },
@@ -34,6 +35,9 @@ interface Dashboard {
 
 export function HomePage({ version, project }: { version: string; project: Project | null }): React.JSX.Element {
   const projectPath = project?.path ?? ''
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
+  const epScope = episodeId ? { episodeId } : {}
   const [present, setPresent] = useState<string[]>([])
   const [model, setModel] = useState('')
   const [diag, setDiag] = useState<{ okCount: number; failCount: number } | null>(null)
@@ -62,11 +66,11 @@ export function HomePage({ version, project }: { version: string; project: Proje
     let alive = true
     void (async () => {
       const [sb, ap, gap, chars, gen] = await Promise.all([
-        window.dc.storyboard.get({ projectPath }),
-        window.dc.approval.list({ projectPath }),
+        window.dc.storyboard.get({ projectPath, ...epScope }),
+        window.dc.approval.list({ projectPath, ...epScope }),
         window.dc.asset.gap({ projectPath }),
         window.dc.character.list({ projectPath }),
-        window.dc.generation.list({ projectPath })
+        window.dc.generation.list({ projectPath, ...epScope })
       ])
       if (!alive) return
       const segments = sb.ok ? (sb.data.segments as { no: number; timing?: { actualSec?: number }; shots?: unknown[] }[]) : []
@@ -83,7 +87,7 @@ export function HomePage({ version, project }: { version: string; project: Proje
     return () => {
       alive = false
     }
-  }, [projectPath])
+  }, [projectPath, episodeId])
 
   const missingKeys = NEED_KEYS.filter((k) => !present.includes(k.id))
   const progress = progressOf(dash?.passed ?? 0, dash?.segments ?? 0)

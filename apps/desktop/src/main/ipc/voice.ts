@@ -51,7 +51,12 @@ export function registerVoiceChannels(
   const target = z.enum(['h3', 'seedance-2.0', 'seedance-2.5']).optional()
   register(
     IPC.voice.allocate,
-    project.extend({ segmentNo: z.number().int().positive(), target, profileId: z.string().optional() }),
+    project.extend({
+      segmentNo: z.number().int().positive(),
+      episodeId: z.string().min(1).optional(),
+      target,
+      profileId: z.string().optional()
+    }),
     (input) => assign!.allocateSegment(input)
   )
   register(IPC.voice.allocateAll, project.extend({ target, profileId: z.string().optional() }), (input) =>

@@ -3,12 +3,15 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import type { GenerationService } from './generationService'
 import { assertSegmentScene } from './assetService'
+import { resolveEpisode } from './episodeService'
 
 export interface BatchInfo {
   id: string
   state: string
   from: number
   to: number
+  /** 批次所属集；旧批次（多集之前）为 null，按全项目范围展示 */
+  episodeId: string | null
   taskIds: string[]
   progress: { total: number; queued: number; running: number; done: number; failed: number; cancelled: number }
 }
@@ -17,6 +20,7 @@ interface BatchRange {
   from: number
   to: number
   profileId?: string
+  episodeId?: string
   taskIds: string[]
 }
 
@@ -26,6 +30,8 @@ export interface BatchService {
     segmentFrom: number
     segmentTo: number
     profileId?: string
+    /** 不传 = 默认集（第 1 集）；批量只在集内取段，避免跨集串段 */
+    episodeId?: string
   }): BatchInfo
   list(input: { projectPath: string }): BatchInfo[]
   pause(input: { projectPath: string; id: string }): BatchInfo
@@ -36,8 +42,8 @@ export interface BatchService {
 export function createBatchService(deps: {
   getDb: (path: string) => DatabaseSync | null
   generation: GenerationService
-  audioRefs?: (projectPath: string, segmentNo: number, profileId?: string) => string[]
-  references?: (projectPath: string, segmentNo: number, profileId?: string) => string[]
+  audioRefs?: (projectPath: string, segmentNo: number, profileId?: string, episodeId?: string) => string[]
+  references?: (projectPath: string, segmentNo: number, profileId?: string, episodeId?: string) => string[]
 }): BatchService {
   function parse(row: Record<string, unknown>): BatchInfo {
     const range = row['range'] ? (JSON.parse(String(row['range'])) as BatchRange) : { from: 0, to: 0, taskIds: [] }
@@ -46,6 +52,7 @@ export function createBatchService(deps: {
       state: String(row['state']),
       from: range.from,
       to: range.to,
+      episodeId: range.episodeId ?? null,
       taskIds: range.taskIds ?? [],
       progress: { total: 0, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 }
     }
@@ -62,14 +69,22 @@ export function createBatchService(deps: {
   }
 
   return {
-    create({ projectPath, segmentFrom, segmentTo, profileId }) {
+    create({ projectPath, segmentFrom, segmentTo, profileId, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
       if (segmentTo < segmentFrom) throw appError('validate', 'VALIDATION', '结束段不能小于起始段')
+      const episode = resolveEpisode(db, episodeId)
+      if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
 
-      const segs = db.prepare('SELECT id, no FROM segment WHERE no BETWEEN ? AND ? ORDER BY no').all(segmentFrom, segmentTo) as {
+      // 段号只在集内唯一：先定集再取段，跨集同号段不会被重复入队
+      // OR episode_id IS NULL 只兼容 v11 之前手工插入的旧行（迁移已回填），避免旧项目批次失效
+      const segs = db
+        .prepare(
+          'SELECT id, no FROM segment WHERE (episode_id = ? OR episode_id IS NULL) AND no BETWEEN ? AND ? ORDER BY no'
+        )
+        .all(episode.id, segmentFrom, segmentTo) as {
         id: string
         no: number
       }[]
@@ -82,16 +97,17 @@ export function createBatchService(deps: {
           .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
           .get(seg.id) as { text: string } | undefined
         if (!rev?.text) throw appError('validate', 'VALIDATION', `第 ${seg.no} 段没有提示词，先渲染`)
-        assertSegmentScene(db, projectPath, seg.no)
+        assertSegmentScene(db, projectPath, seg.no, episode.id)
         prompts.set(seg.no, rev.text)
       }
 
       const taskIds: string[] = []
       for (const seg of segs) {
-        const audio = deps.audioRefs?.(projectPath, seg.no, profileId) ?? []
-        const refs = deps.references?.(projectPath, seg.no, profileId) ?? []
+        const audio = deps.audioRefs?.(projectPath, seg.no, profileId, episode.id) ?? []
+        const refs = deps.references?.(projectPath, seg.no, profileId, episode.id) ?? []
         const task = deps.generation.enqueue({
           projectPath,
+          episodeId: episode.id,
           segmentNo: seg.no,
           prompt: prompts.get(seg.no) ?? '',
           ...(profileId ? { profileId } : {}),
@@ -102,11 +118,25 @@ export function createBatchService(deps: {
       }
 
       const id = randomUUID()
-      const range: BatchRange = { from: segmentFrom, to: segmentTo, ...(profileId ? { profileId } : {}), taskIds }
+      const range: BatchRange = {
+        from: segmentFrom,
+        to: segmentTo,
+        episodeId: episode.id,
+        ...(profileId ? { profileId } : {}),
+        taskIds
+      }
       db.prepare(
         "INSERT INTO batch (id, project_id, range, state, estimated_cost, started_at) VALUES (?, ?, ?, 'queued', NULL, ?)"
       ).run(id, project.id, JSON.stringify(range), new Date().toISOString())
-      return withProgress(db, { id, state: 'queued', from: segmentFrom, to: segmentTo, taskIds, progress: { total: 0, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 } })
+      return withProgress(db, {
+        id,
+        state: 'queued',
+        from: segmentFrom,
+        to: segmentTo,
+        episodeId: episode.id,
+        taskIds,
+        progress: { total: 0, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 }
+      })
     },
 
     list({ projectPath }) {

@@ -18,6 +18,7 @@ import {
   withAsset,
   withoutAsset
 } from './assetsWall'
+import { useEpisode } from './EpisodeContext'
 import type { AssetCard, AssetFilter, AssetLike, AssetUsage, SegmentRefs } from './assetsWall'
 
 interface Gap {
@@ -46,6 +47,9 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 
 export function AssetsPage({ project }: { project: Project | null }): React.JSX.Element {
   const projectPath = project?.path ?? ''
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
+  const epScope = episodeId ? { episodeId } : {}
   const [assets, setAssets] = useState<AssetLike[]>([])
   const [gaps, setGaps] = useState<Gap[]>([])
   const [usage, setUsage] = useState<AssetUsage | null>(null)
@@ -104,7 +108,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
   const loadUsage = async (): Promise<void> => {
     if (!projectPath) return
     setUsageNote('统计引用中…')
-    const sb = await window.dc.storyboard.get({ projectPath })
+    const sb = await window.dc.storyboard.get({ projectPath, ...epScope })
     if (!sb.ok) {
       setUsageNote('读不到分镜，引用数暂缺')
       return
@@ -116,7 +120,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
       return
     }
     const refs = await mapLimit(nos, 6, async (no) => {
-      const r = await window.dc.asset.manifest({ projectPath, segmentNo: no })
+      const r = await window.dc.asset.manifest({ projectPath, segmentNo: no, ...epScope })
       const list = r.ok
         ? (r.data.refs as unknown as { assetId?: string; name: string; exists: boolean; manual?: boolean }[]).filter(
             (ref) => ref.manual !== false
@@ -136,7 +140,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     if (!projectPath) return
     setUsage(null)
     void loadUsage()
-  }, [projectPath])
+  }, [projectPath, episodeId])
 
   // 一键生成进度：主进程逐张推送（只认资产页的 progress scope）
   useEffect(() => {
@@ -178,7 +182,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     const existing = usage.bySegment[toSegment] ?? []
     const next = withAsset(existing, assetId)
     setBusy(true)
-    const r = await window.dc.asset.bind({ projectPath, segmentNo: toSegment, assetIds: next })
+    const r = await window.dc.asset.bind({ projectPath, ...epScope, segmentNo: toSegment, assetIds: next })
     setBusy(false)
     if (r.ok) {
       toast.ok(`已绑定到第 ${toSegment} 段（本段参考 ${next.length} 张）`)
@@ -196,7 +200,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     const existing = usage.bySegment[fromSegment] ?? []
     const next = withoutAsset(existing, assetId)
     setBusy(true)
-    const r = await window.dc.asset.bind({ projectPath, segmentNo: fromSegment, assetIds: next })
+    const r = await window.dc.asset.bind({ projectPath, ...epScope, segmentNo: fromSegment, assetIds: next })
     setBusy(false)
     if (r.ok) {
       toast.ok(`已从第 ${fromSegment} 段解绑（本段还剩 ${next.length} 张）`)
@@ -216,7 +220,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
     let ids = usage.bySegment[no] ?? []
     for (const id of selectedIds) ids = withAsset(ids, id)
     setBusy(true)
-    const r = await window.dc.asset.bind({ projectPath, segmentNo: no, assetIds: ids })
+    const r = await window.dc.asset.bind({ projectPath, ...epScope, segmentNo: no, assetIds: ids })
     setBusy(false)
     if (r.ok) {
       toast.ok(`第 ${no} 段现在有 ${ids.length} 张参考图`)
@@ -228,7 +232,7 @@ export function AssetsPage({ project }: { project: Project | null }): React.JSX.
 
   const showManifest = async (): Promise<void> => {
     if (!projectPath) return
-    const r = await window.dc.asset.manifest({ projectPath, segmentNo: Number(segmentNo) })
+    const r = await window.dc.asset.manifest({ projectPath, ...epScope, segmentNo: Number(segmentNo) })
     if (r.ok) setManifest(r.data)
     else toast.error(`${r.error.code}: ${r.error.message}`)
   }
