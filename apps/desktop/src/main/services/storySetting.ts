@@ -1,10 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { StorySettingSchema, appError } from '@dc/contracts'
+import { StorySettingSchema, StoryStyleSchema, appError } from '@dc/contracts'
+import type { StoryStyle } from '@dc/contracts'
 import type { StorySetting } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 
 /** 项目库 setting 表里的固定 key：value 存 StorySetting 的 JSON */
 export const STORY_SETTING_KEY = 'story.setting'
+/** 全剧风格：value 存 StoryStyle 的 JSON */
+export const STORY_STYLE_KEY = 'story.style'
 
 /** 旧项目没有 setting 时的安全默认：当代中国短剧 */
 export const DEFAULT_STORY_ERA = '当代'
@@ -46,6 +49,20 @@ export function resolveStorySetting(setting?: StorySetting | null): StorySetting
     country: clean(setting?.country) ?? DEFAULT_STORY_COUNTRY,
     ...(clean(setting?.region) ? { region: clean(setting?.region) } : {}),
     ...(clean(setting?.note) ? { note: clean(setting?.note) } : {})
+  }
+}
+
+/** 读取项目全剧风格；没设置返回 null。 */
+export function readStoryStyle(db: DatabaseSync): StoryStyle | null {
+  const row = db.prepare('SELECT value FROM setting WHERE key = ?').get(STORY_STYLE_KEY) as
+    | { value: string | null }
+    | undefined
+  if (!row?.value) return null
+  try {
+    const parsed = StoryStyleSchema.safeParse(JSON.parse(row.value))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
   }
 }
 
@@ -111,6 +128,8 @@ export function buildStorySettingPrompt(setting?: StorySetting | null): string {
 export interface StorySettingService {
   get(input: { projectPath: string }): StorySetting
   set(input: { projectPath: string; setting: StorySetting }): StorySetting
+  getStyle(input: { projectPath: string }): StoryStyle | null
+  setStyle(input: { projectPath: string; style: StoryStyle }): StoryStyle
 }
 
 export function createStorySettingService(deps: {
@@ -134,6 +153,32 @@ export function createStorySettingService(deps: {
       const resolved = writeStorySetting(db, setting)
       commitAll(projectPath, `[②剧本] 故事设定: ${formatStorySetting(resolved)}`)
       return resolved
+    },
+
+    getStyle({ projectPath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) return null
+      const row = db.prepare('SELECT value FROM setting WHERE key = ?').get(STORY_STYLE_KEY) as
+        | { value: string | null }
+        | undefined
+      if (!row?.value) return null
+      try {
+        const parsed = StoryStyleSchema.safeParse(JSON.parse(row.value))
+        return parsed.success ? parsed.data : null
+      } catch {
+        return null
+      }
+    },
+
+    setStyle({ projectPath, style }) {
+      const db = dbOf(projectPath)
+      const parsed = StoryStyleSchema.parse(style)
+      db.prepare('INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
+        STORY_STYLE_KEY,
+        JSON.stringify(parsed)
+      )
+      commitAll(projectPath, `[②剧本] 全剧风格: ${parsed.name}`)
+      return parsed
     }
   }
 }

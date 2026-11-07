@@ -116,7 +116,9 @@ export const IPC = {
   },
   storySetting: {
     get: 'dc:storySetting:get',
-    set: 'dc:storySetting:set'
+    set: 'dc:storySetting:set',
+    styleGet: 'dc:storySetting:styleGet',
+    styleSet: 'dc:storySetting:styleSet'
   },
   agent: {
     chat: 'dc:agent:chat',

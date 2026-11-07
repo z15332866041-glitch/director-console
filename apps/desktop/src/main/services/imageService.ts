@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError, buildPropPrompt } from '@dc/contracts'
 import { commitAll } from './workspaceService'
+import { readStoryStyle } from './storySetting'
 
 export interface ImageGenProvider {
   id: string
@@ -111,7 +112,9 @@ export function createImageService(deps: {
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
       // 道具图只画物品本身：去掉环境从句并强制白底/无桌面约束，避免把桌子带进画面
-      const effectivePrompt = kind === 'prop' ? buildPropPrompt(prompt) : prompt
+      const rawPrompt = kind === 'prop' ? buildPropPrompt(prompt) : prompt
+      const style = kind === 'character' ? null : readStoryStyle(db)
+      const effectivePrompt = style ? `${style.prompt}\n${rawPrompt}` : rawPrompt
       const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
       if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
 
@@ -123,7 +126,10 @@ export function createImageService(deps: {
 
       // 显式参考图优先，segment cast 派生图补位；去重后最多 9 张
       const implicit = segmentNo ? castReferences(db, projectPath, segmentNo) : []
-      const referencesUsed = mergeReferences(projectPath, [explicitRefs, implicit])
+      const styleRefs = style?.referencePath && existsSync(absoluteReference(projectPath, style.referencePath))
+        ? [style.referencePath]
+        : []
+      const referencesUsed = mergeReferences(projectPath, [explicitRefs, implicit, styleRefs])
 
       const result = await provider.generate({
         prompt: effectivePrompt,

@@ -227,6 +227,10 @@ export interface DcApi {
   storySetting: {
     get(input: { projectPath: string }): Promise<DcResultOrError<StorySetting>>
     set(input: { projectPath: string; setting: StorySetting }): Promise<DcResultOrError<StorySetting>>
+    styleGet(input: { projectPath: string }): Promise<DcResultOrError<{ id: string; name: string; prompt: string; referencePath?: string } | null>>
+    styleSet(input: { projectPath: string; style: { id: string; name: string; prompt: string; referencePath?: string } }): Promise<
+      DcResultOrError<{ id: string; name: string; prompt: string; referencePath?: string }>
+    >
   },
   agent: {
     chat(input: { projectPath: string; message: string }): Promise<DcResultOrError<{ reply: string; proposal: { tool: string; args: Record<string, unknown>; reason: string } | null; plan: { tool: string; args: Record<string, unknown>; reason: string }[] | null }>>

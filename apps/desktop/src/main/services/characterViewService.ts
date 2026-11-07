@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { CHARACTER_SHEET_RATIO, CHARACTER_SHEET_SIZE, buildCharacterViewPrompt, buildSafeSheetPrompt } from './characterViewPrompt'
-import { readStorySetting } from './storySetting'
+import { readStorySetting, readStoryStyle } from './storySetting'
 import type { CharacterViewVariant } from './characterViewPrompt'
 import type { ImageGenProvider, ImageGenerateResult, ImageService } from './imageService'
 
@@ -65,10 +65,11 @@ export function createCharacterViewService(deps: {
       const aliases = parseJsonArray<string>(character.aliases)
       // 项目级故事设定（年代/国家/地域）：每次生图都现读，用户改完立即生效
       const setting = readStorySetting(db)
+      const style = readStoryStyle(db)
       const explicit = (references ?? []).map((r) => r.trim()).filter(Boolean)
       // 重新抽卡：默认不带任何参考图；只有用户手动勾选/导入的才作为图生图参考
       const merged = explicit.filter((ref, i, all) => all.indexOf(ref) === i)
-      const prompt = buildCharacterViewPrompt({
+      const basePrompt = buildCharacterViewPrompt({
         name: character.name,
         variant,
         aliases,
@@ -77,6 +78,9 @@ export function createCharacterViewService(deps: {
         setting,
         hasReferences: merged.length > 0
       })
+      // 全剧风格只进生图链路：拼在最前面，风格参考图排在最后
+      const prompt = style ? `${style.prompt}\n${basePrompt}` : basePrompt
+      if (style?.referencePath && !merged.includes(style.referencePath)) merged.push(style.referencePath)
 
       const request = {
         projectPath,

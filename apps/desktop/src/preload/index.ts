@@ -73,7 +73,10 @@ const api = {
   storySetting: {
     get: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storySetting.get, input),
     set: (input: { projectPath: string; setting: Record<string, string | undefined> }): Promise<DcResult<unknown>> =>
-      invoke(IPC.storySetting.set, input)
+      invoke(IPC.storySetting.set, input),
+    styleGet: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.storySetting.styleGet, input),
+    styleSet: (input: { projectPath: string; style: Record<string, unknown> }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storySetting.styleSet, input)
   },
   agent: {
     chat: (input: { projectPath: string; message: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.chat, input),

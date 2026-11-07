@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Project, ScriptExtraction, ScriptStructured } from '@dc/contracts'
+import { STYLE_PRESETS } from '@dc/contracts'
+import type { Project, ScriptExtraction, ScriptStructured, StoryStyle } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
-import { toast } from '../ui/feedback'
+import { Modal, toast } from '../ui/feedback'
 import { Stat } from '../ui/visual'
 import {
   characterColor,
@@ -44,6 +45,9 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
   const [extracting, setExtracting] = useState(false)
+  const [style, setStyle] = useState<StoryStyle | null>(null)
+  const [styleOpen, setStyleOpen] = useState(false)
+  const [styleDraft, setStyleDraft] = useState<StoryStyle>({ id: 'custom', name: '自定义', prompt: '' })
   const [extractError, setExtractError] = useState<string | null>(null)
   const [transcript, setTranscript] = useState('')
   const [mediaPath, setMediaPath] = useState('')
@@ -87,6 +91,8 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
       setData(doc.structured)
       setDraft(doc.structured?.extraction ?? null)
     }
+    const st = await window.dc.storySetting.styleGet({ projectPath })
+    if (st.ok) setStyle(st.data)
     setSegmentCount(sb.ok ? (sb.data.segments as unknown[]).length : null)
   }
 
@@ -127,6 +133,11 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
 
   const extract = async (): Promise<void> => {
     if (!project) return
+    if (!style) {
+      toast.warn('先确认全剧风格，再抽取')
+      setStyleOpen(true)
+      return
+    }
     setBusy(true)
     setExtracting(true)
     setExtractError(null)
@@ -207,6 +218,20 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     setDraft(next)
   }
 
+  const saveStyle = async (): Promise<void> => {
+    if (!project) return
+    if (!styleDraft.prompt.trim()) {
+      toast.warn('风格提示词不能为空')
+      return
+    }
+    const r = await window.dc.storySetting.styleSet({ projectPath: project.path, style: styleDraft })
+    if (r.ok) {
+      setStyle(r.data)
+      setStyleOpen(false)
+      toast.ok(`全剧风格：${r.data.name}`)
+    } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   return (
     <section className="panel">
       <div className="vis-top">
@@ -216,6 +241,15 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
             {project.name} · 支持 txt / md / docx / pdf（编码自动识别；扫描件提示先 OCR）
             {encoding ? ` · 上次编码 ${encoding}` : ''}
             {draft?.docType ? ` · 文档类型 ${draft.docType}` : ''}
+          </p>
+          <p className="inline-note">
+            全剧风格：{style?.name ?? '未选择'}
+            <button type="button" className="link" style={{ marginLeft: 8 }} onClick={() => {
+              setStyleDraft(style ?? { id: 'custom', name: '自定义', prompt: '' })
+              setStyleOpen(true)
+            }}>
+              {style ? '更换' : '选择风格'}
+            </button>
           </p>
         </div>
         <div className="vis-actions">
@@ -722,6 +756,62 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
           </details>
         </>
       )}
+
+      <Modal
+        open={styleOpen}
+        title="选择全剧风格"
+        onClose={() => setStyleOpen(false)}
+        footer={
+          <>
+            <Button type="button" variant="ghost" onClick={() => setStyleOpen(false)}>
+              取消
+            </Button>
+            <Button type="button" variant="primary" onClick={() => void saveStyle()}>
+              确认风格
+            </Button>
+          </>
+        }
+      >
+        <div className="style-presets">
+          {STYLE_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className={styleDraft.id === preset.id ? 'style-preset on' : 'style-preset'}
+              onClick={() => setStyleDraft({ id: preset.id, name: preset.label, prompt: preset.prompt })}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+        <div className="section-title" style={{ marginTop: 12 }}>
+          风格提示词
+        </div>
+        <textarea
+          className="input"
+          rows={5}
+          value={styleDraft.prompt}
+          onChange={(e) => setStyleDraft({ ...styleDraft, id: 'custom', name: '自定义', prompt: e.target.value })}
+          style={{ width: '100%' }}
+        />
+        <div className="row row-tight" style={{ marginTop: 8 }}>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={async () => {
+              const r = await window.dc.asset.pick({ multiple: false })
+              if (r.ok && r.data[0]) setStyleDraft({ ...styleDraft, referencePath: r.data[0] })
+            }}
+          >
+            风格参考图{styleDraft.referencePath ? '（已选）' : ''}
+          </Button>
+          {styleDraft.referencePath ? (
+            <button type="button" className="link" onClick={() => setStyleDraft({ ...styleDraft, referencePath: undefined })}>
+              移除
+            </button>
+          ) : null}
+        </div>
+      </Modal>
     </section>
   )
 }
