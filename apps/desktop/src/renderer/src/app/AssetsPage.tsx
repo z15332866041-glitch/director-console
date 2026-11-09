@@ -297,7 +297,7 @@ export function AssetsPage({
     setBulkBusy(true)
     setBulkProgress(null)
     setBulkSummary(null)
-    const r = await window.dc.asset.generateMissing({ projectPath })
+    const r = await window.dc.asset.generateMissing({ projectPath, ...(episodeId ? { episodeId } : {}) })
     setBulkBusy(false)
     if (r.ok) {
       setBulkSummary({
@@ -345,7 +345,8 @@ export function AssetsPage({
       prompt: prompt.trim(),
       references: genRefPaths,
       kind: genKind,
-      name: genName.trim() || undefined
+      name: genName.trim() || undefined,
+      ...(episodeId ? { episodeId } : {})
     })
     setGenBusy(false)
     if (r.ok) {
@@ -370,7 +371,13 @@ export function AssetsPage({
     const failed: string[] = []
     for (let i = 0; i < npcTargets.length; i++) {
       const row = npcTargets[i]!
-      const r = await window.dc.character.generateViews({ projectPath, name: row.name, variant: 'sheet', references: [] })
+      const r = await window.dc.character.generateViews({
+        projectPath,
+        name: row.name,
+        variant: 'sheet',
+        references: [],
+        ...(episodeId ? { episodeId } : {})
+      })
       if (!r.ok) failed.push(`${row.name}（${r.error.code}）`)
       setNpcRun({ total: npcTargets.length, done: i + 1, failed: [...failed] })
     }
@@ -807,6 +814,7 @@ export function AssetsPage({
               openCard.asset.kind === 'character' || openCard.asset.kind === 'scene' ? (
                 <PhaseSection
                   projectPath={projectPath}
+                  {...(episodeId ? { episodeId } : {})}
                   assetId={openCard.asset.id}
                   kind={openCard.asset.kind === 'character' ? 'character' : 'scene'}
                   name={openCard.asset.name}

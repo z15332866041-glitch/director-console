@@ -1,12 +1,14 @@
 import { net } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { NodeInfo, RunningHubClient } from '@dc/adapters'
 import type { GenerationExecutor } from './generationService'
 import { log } from '../log/logger'
 import { generationDuration } from './generationDuration'
+import { resolveEpisode } from './episodeService'
+import { generationVideoFile } from './generationPaths'
 import { probeWorkflowSlots } from './workflowProbe'
 import type { WorkflowSlot } from './workflowProbe'
 
@@ -18,6 +20,8 @@ export interface ExecutorDeps {
     projectPath: string
     taskId: string
     segmentNo: number
+    /** 任务归属的集；无集上下文（旧行）时为 null */
+    episodeId: string | null
     elapsedMs: number
     costCoins?: number
     durationSec?: number
@@ -260,11 +264,15 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
 
     const bytes = await (deps.download ?? defaultDownload)(fileUrl)
     const sha = createHash('sha256').update(bytes).digest('hex')
-    const segDir = join(projectPath, '生成', `段${String(task.segmentNo).padStart(2, '0')}`)
-    mkdirSync(segDir, { recursive: true })
-    const file = join(segDir, `段${String(task.segmentNo).padStart(2, '0')}-V${task.version}.mp4`)
+    // 按集隔离：生成/第NN集/段NN/段NN-Vx.mp4；旧行没有集号时按默认集兜底
+    const episode =
+      task.episodeNo !== null && task.episodeId !== null
+        ? { id: task.episodeId, no: task.episodeNo }
+        : resolveEpisode(db)
+    const rel = generationVideoFile(task.episodeNo ?? episode?.no ?? 1, task.segmentNo, task.version)
+    const file = join(projectPath, rel)
+    mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, bytes)
-    const rel = file.slice(projectPath.length + 1).replace(/\\/g, '/')
 
     const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }
     db.prepare(
@@ -283,6 +291,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       projectPath,
       taskId: created.data,
       segmentNo: task.segmentNo,
+      episodeId: episode?.id ?? null,
       elapsedMs: Date.now() - startedAt,
       ...(typeof durationMeta['targetSec'] === 'number' ? { durationSec: durationMeta['targetSec'] as number } : {}),
       ...(typeof done.data.costCoins === 'number' ? { costCoins: done.data.costCoins } : {})

@@ -12,6 +12,8 @@ export interface CharacterViewInput {
   variant: CharacterViewVariant
   /** 用户额外勾选/选择的参考图（项目相对或绝对路径） */
   references?: string[]
+  /** 生成时所在的集：只用于用量台账归属，角色资产全剧共享 */
+  episodeId?: string
   provider: ImageGenProvider
 }
 
@@ -50,7 +52,7 @@ export function createCharacterViewService(deps: {
 }): CharacterViewService {
 
   return {
-    async generate({ projectPath, name, variant, references, provider }) {
+    async generate({ projectPath, name, variant, references, episodeId, provider }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const character = db
@@ -89,6 +91,7 @@ export function createCharacterViewService(deps: {
         references: merged,
         size: CHARACTER_SHEET_SIZE,
         ratio: CHARACTER_SHEET_RATIO,
+        ...(episodeId ? { episodeId } : {}),
         provider
       }
       try {

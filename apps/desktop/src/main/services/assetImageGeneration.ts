@@ -49,6 +49,8 @@ export interface AssetImageGenerationService {
   plan(input: { projectPath: string }): { tasks: MissingImageTask[]; skipped: AssetImageGenerationItem[] }
   generateMissing(input: {
     projectPath: string
+    /** 生成时所在的集：只用于用量台账归属 */
+    episodeId?: string
     provider: ImageGenProvider
     onProgress?: (progress: AssetImageProgress) => void
   }): Promise<AssetImageGenerationSummary>
@@ -200,7 +202,7 @@ export function createAssetImageGenerationService(deps: {
       return planMissingAssetImages(db)
     },
 
-    async generateMissing({ projectPath, provider, onProgress }) {
+    async generateMissing({ projectPath, episodeId, provider, onProgress }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const { tasks, skipped } = planMissingAssetImages(db)
@@ -224,6 +226,7 @@ export function createAssetImageGenerationService(deps: {
             kind: task.kind,
             name: task.name,
             references,
+            ...(episodeId ? { episodeId } : {}),
             provider
           })
           mergeTaskFeatures(db, task)

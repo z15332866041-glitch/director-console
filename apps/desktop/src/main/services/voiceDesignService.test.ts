@@ -50,7 +50,7 @@ function setup(opts: { audio?: MinimaxAudioClient; now?: number } = {}) {
 }
 
 describe('voiceDesignService propose', () => {
-  it('builds a six-dimension prompt and a 42–50 char preview from the local template', () => {
+  it('builds a six-dimension prompt and a 46–56 char preview from the local template', () => {
     const { projects, project, characters, design } = setup()
     for (const [name, appearance] of [
       ['保安', '五十二岁男性，圆脸，秃顶，蓝色制服'],
@@ -64,8 +64,8 @@ describe('voiceDesignService propose', () => {
       const previewLen = Array.from(proposal.previewText).length
       expect(promptLen, `${name} prompt`).toBeGreaterThanOrEqual(80)
       expect(promptLen, `${name} prompt`).toBeLessThanOrEqual(120)
-      expect(previewLen, `${name} preview`).toBeGreaterThanOrEqual(42)
-      expect(previewLen, `${name} preview`).toBeLessThanOrEqual(50)
+      expect(previewLen, `${name} preview`).toBeGreaterThanOrEqual(46)
+      expect(previewLen, `${name} preview`).toBeLessThanOrEqual(56)
       expect(proposal.estimatedSec).toBeGreaterThan(8)
       expect(proposal.estimatedSec).toBeLessThan(14)
       expect(proposal.source).toBe('template')

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Project } from '@dc/contracts'
+import { useEpisode } from '../app/EpisodeContext'
+import { episodeNoLabel } from '../app/episodeStore'
 import { toast } from './feedback'
 import './agentDock.css'
 
@@ -52,6 +54,10 @@ export function AgentDock({
   const bodyRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const projectPath = project?.path ?? null
+  const scope = useEpisode()
+  const currentEpisode = scope.currentEpisode
+  const episodeId = scope.currentEpisodeId ?? undefined
+  const episodeLabel = currentEpisode ? `第 ${episodeNoLabel(currentEpisode.no)} 集` : ''
 
   // 换项目就换会话，避免把上一个项目的气泡带过来
   useEffect(() => {
@@ -61,6 +67,21 @@ export function AgentDock({
     setPlanResults([])
     setNotice('')
   }, [projectPath])
+
+  // 切集：上一集的提议/计划是按旧集算出来的，执行会写到新集，必须清掉；
+  // 已经发出的对话保留，新消息一律带当前集。
+  const prevEpisodeRef = useRef<string | null>(null)
+  useEffect(() => {
+    const prev = prevEpisodeRef.current
+    prevEpisodeRef.current = scope.currentEpisodeId
+    if (!prev || prev === scope.currentEpisodeId) return
+    setProposal(null)
+    setPlan(null)
+    setPlanResults([])
+    if (open && scope.currentEpisode) {
+      setNotice(`已切换到第 ${episodeNoLabel(scope.currentEpisode.no)} 集，后续对话与工具调用都作用在这一集`)
+    }
+  }, [open, scope.currentEpisodeId, scope.currentEpisode])
 
   // 面板打开时按 Esc 关闭；弹层（modal / lightbox）打开时让给弹层
   useEffect(() => {
@@ -99,7 +120,7 @@ export function AgentDock({
     setBusy('chat')
     setTurns((prev) => [...prev, { role: 'user', content: text }])
     setDraft('')
-    const r = await window.dc.agent.chat({ projectPath: path, message: text })
+    const r = await window.dc.agent.chat({ projectPath: path, message: text, episodeId })
     setBusy(null)
     if (!r.ok) {
       toast.error(`${r.error.code}: ${r.error.message}`)
@@ -115,7 +136,12 @@ export function AgentDock({
   const execute = async (): Promise<void> => {
     if (!proposal || !project || busy) return
     setBusy('exec')
-    const r = await window.dc.agent.execute({ projectPath: project.path, tool: proposal.tool, args: proposal.args })
+    const r = await window.dc.agent.execute({
+      projectPath: project.path,
+      tool: proposal.tool,
+      args: proposal.args,
+      episodeId
+    })
     setBusy(null)
     if (!r.ok) {
       toast.error(`${r.error.code}: ${r.error.message}`)
@@ -129,7 +155,7 @@ export function AgentDock({
   const runPlan = async (): Promise<void> => {
     if (!plan || plan.length === 0 || !project || busy) return
     setBusy('plan')
-    const r = await window.dc.agent.runPlan({ projectPath: project.path, steps: plan })
+    const r = await window.dc.agent.runPlan({ projectPath: project.path, steps: plan, episodeId })
     setBusy(null)
     if (!r.ok) {
       toast.error(`${r.error.code}: ${r.error.message}`)
@@ -181,8 +207,15 @@ export function AgentDock({
             </span>
             <div className="agent-dock-titles">
               <strong>导演台助手</strong>
-              <span className={project ? 'agent-dock-project' : 'agent-dock-project is-empty'}>
-                {project ? project.name : '未打开项目'}
+              <span className="agent-dock-subline">
+                <span className={project ? 'agent-dock-project' : 'agent-dock-project is-empty'}>
+                  {project ? project.name : '未打开项目'}
+                </span>
+                {project && currentEpisode ? (
+                  <span className="agent-dock-episode" title="当前集（工具读写都落在这一集）">
+                    {episodeLabel}
+                  </span>
+                ) : null}
               </span>
             </div>
             <button type="button" className="agent-dock-close" aria-label="关闭助手" title="关闭（Esc）" onClick={toggle}>

@@ -44,7 +44,9 @@ export function registerCharacterChannels(
       projectPath: z.string().min(1),
       name: z.string().min(1),
       variant: viewVariant,
-      references: z.array(z.string().min(1)).max(MAX_IMAGE_REFERENCES).optional()
+      references: z.array(z.string().min(1)).max(MAX_IMAGE_REFERENCES).optional(),
+      /** 只用于用量台账归属；不传 = 无集上下文 */
+      episodeId: z.string().min(1).optional()
     }),
     (input) => views.generate({ ...input, variant: 'sheet', provider: getProvider() })
   )

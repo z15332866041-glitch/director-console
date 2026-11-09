@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 
-export type UsageKind = 'llm' | 'image' | 'video'
+export type UsageKind = 'llm' | 'image' | 'video' | 'voice'
 
 export interface UsageEntry {
   id: string
   at: string
   kind: UsageKind
+  /** 这条账归属的集；NULL = 全项目（迁移前历史账目 / 无集上下文的全局调用） */
+  episodeId: string | null
   provider: string | null
   model: string | null
   promptTokens: number
@@ -27,6 +29,8 @@ export interface UsageService {
   record(input: {
     projectPath: string
     kind: UsageKind
+    /** 当前集；全局设置/连通性测试等无集上下文的调用不传 */
+    episodeId?: string
     provider?: string
     model?: string
     promptTokens?: number
@@ -36,14 +40,26 @@ export interface UsageService {
     refId?: string
     meta?: unknown
   }): void
-  list(input: { projectPath: string; kind?: UsageKind; from?: string; to?: string; limit?: number }): UsageEntry[]
-  summary(input: { projectPath: string; from?: string; to?: string }): UsageSummary
+  /** episodeId 不传 = 全项目口径 */
+  list(input: { projectPath: string; episodeId?: string; kind?: UsageKind; from?: string; to?: string; limit?: number }): UsageEntry[]
+  /** episodeId 不传 = 全项目口径 */
+  summary(input: { projectPath: string; episodeId?: string; from?: string; to?: string }): UsageSummary
 }
 
 export function createUsageService(deps: { getDb: (path: string) => DatabaseSync | null }): UsageService {
-  function where(input: { kind?: UsageKind; from?: string; to?: string }): { sql: string; params: (string | number)[] } {
+  function where(input: {
+    episodeId?: string
+    kind?: UsageKind
+    from?: string
+    to?: string
+  }): { sql: string; params: (string | number)[] } {
     const clauses: string[] = []
     const params: (string | number)[] = []
+    // 传集 = 只看本集（NULL 的历史账目不混进来）；不传 = 全项目
+    if (input.episodeId) {
+      clauses.push('episode_id = ?')
+      params.push(input.episodeId)
+    }
     if (input.kind) {
       clauses.push('kind = ?')
       params.push(input.kind)
@@ -64,11 +80,12 @@ export function createUsageService(deps: { getDb: (path: string) => DatabaseSync
       const db = deps.getDb(input.projectPath)
       if (!db) return
       db.prepare(
-        'INSERT INTO usage_log (id, at, kind, provider, model, prompt_tokens, completion_tokens, cost_amount, cost_unit, ref_id, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO usage_log (id, at, kind, episode_id, provider, model, prompt_tokens, completion_tokens, cost_amount, cost_unit, ref_id, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         randomUUID(),
         new Date().toISOString(),
         input.kind,
+        input.episodeId ?? null,
         input.provider ?? null,
         input.model ?? null,
         input.promptTokens ?? 0,
@@ -91,6 +108,7 @@ export function createUsageService(deps: { getDb: (path: string) => DatabaseSync
         id: String(r['id']),
         at: String(r['at']),
         kind: String(r['kind']) as UsageKind,
+        episodeId: (r['episode_id'] as string | null) ?? null,
         provider: (r['provider'] as string | null) ?? null,
         model: (r['model'] as string | null) ?? null,
         promptTokens: Number(r['prompt_tokens'] ?? 0),

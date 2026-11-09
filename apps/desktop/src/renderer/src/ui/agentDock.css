@@ -141,6 +141,26 @@
   white-space: nowrap;
 }
 
+/* 当前集徽标：浮窗头部一眼看到助手读写的是哪一集 */
+.agent-dock-subline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-dock-episode {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
 .agent-dock-project.is-empty {
   color: var(--muted);
 }

@@ -31,6 +31,8 @@ export interface PhaseGenerationInput {
   phaseId: string
   /** 用户额外勾选的参考图（项目相对或绝对路径）；排在父阶段图之后 */
   references?: string[]
+  /** 生成时所在的集：只用于用量台账归属，资产库全剧共享 */
+  episodeId?: string
   provider: ImageGenProvider
 }
 
@@ -77,6 +79,8 @@ export interface PhaseTreeInput {
   kind: PhaseAssetKind
   name: string
   references?: string[]
+  /** 生成时所在的集：只用于用量台账归属 */
+  episodeId?: string
   provider: ImageGenProvider
   onProgress?: (progress: PhaseGenerationProgress) => void
 }
@@ -284,6 +288,8 @@ export function createAssetPhaseService(deps: {
     asset: AssetRow
     phaseId: string
     explicit: string[]
+    /** 用量台账归属的集；不传 = 无集上下文 */
+    episodeId?: string
     provider: ImageGenProvider
   }): Promise<PhaseGenerationResult> {
     const { db, projectPath, asset } = input
@@ -331,6 +337,7 @@ export function createAssetPhaseService(deps: {
       name: asset.name,
       references,
       phaseId: phase.id,
+      ...(input.episodeId ? { episodeId: input.episodeId } : {}),
       // 风格已拼进 buildPhaseImagePrompt，避免 imageService 再前置一次
       appendStyle: false,
       provider: input.provider
@@ -363,6 +370,7 @@ export function createAssetPhaseService(deps: {
         asset,
         phaseId: input.phaseId,
         explicit,
+        ...(input.episodeId ? { episodeId: input.episodeId } : {}),
         provider: input.provider
       })
     },
@@ -402,6 +410,7 @@ export function createAssetPhaseService(deps: {
             asset,
             phaseId: phase.id,
             explicit,
+            ...(input.episodeId ? { episodeId: input.episodeId } : {}),
             provider: input.provider
           })
           generated++

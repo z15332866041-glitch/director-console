@@ -152,7 +152,8 @@ describe('runninghub executor', () => {
     const t = gen.list({ projectPath: project.path }).find((x) => x.id === task.id)
     expect(t?.state).toBe('done')
     expect(existsSync(join(project.path, t!.file!))).toBe(true)
-    expect(t!.file).toContain('生成/段01/段01-V1.mp4')
+    // v13 起按集隔离：默认集也写 生成/第01集/段01/...
+    expect(t!.file).toContain('生成/第01集/段01/段01-V1.mp4')
     const versions = gen.versions({ projectPath: project.path, segmentNo: 1 })
     expect(versions).toHaveLength(1)
     expect(versions[0]?.version).toBe(1)
@@ -204,7 +205,7 @@ describe('runninghub executor', () => {
     const row = gen.list({ projectPath: project.path }).find((x) => x.id === task.id)
     expect(row?.state).toBe('cancelled')
     expect(row?.file).toBeNull()
-    expect(existsSync(join(project.path, '生成', '段01', '段01-V1.mp4'))).toBe(false)
+    expect(existsSync(join(project.path, '生成', '第01集', '段01', '段01-V1.mp4'))).toBe(false)
     projects.close({ path: project.path })
   })
 

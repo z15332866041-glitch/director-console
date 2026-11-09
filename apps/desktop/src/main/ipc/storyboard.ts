@@ -21,8 +21,8 @@ const saveSchema = z.object({
   episodeId
 })
 
-export function registerStoryboardChannels(svc: StoryboardService, getLlm: () => LlmLike): void {
-  register(IPC.storyboard.generate, schema, (input) => svc.generate({ ...input, llm: getLlm() }))
+export function registerStoryboardChannels(svc: StoryboardService, getLlm: (episodeId?: string) => LlmLike): void {
+  register(IPC.storyboard.generate, schema, (input) => svc.generate({ ...input, llm: getLlm(input.episodeId) }))
   register(IPC.storyboard.get, z.object({ projectPath: z.string().min(1), episodeId }), ({ projectPath, episodeId }) =>
     svc.get({ projectPath, episodeId })
   )

@@ -8,6 +8,7 @@ import { toast } from '../ui/feedback'
 import { AUDIO_RULES } from '../ui/roleRules'
 import type { Importance } from '../ui/roleRules'
 import { Waveform } from '../ui/charts'
+import { useEpisode } from './EpisodeContext'
 import {
   adoptableSec,
   buildVoiceCards,
@@ -72,6 +73,8 @@ const TONES: Record<'ok' | 'none' | 'bad', string> = { ok: 'tag tag-ok', none: '
 
 export function VoicePage({ project }: { project: Project | null }): React.JSX.Element {
   const projectPath = project?.path ?? ''
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
   const [cards, setCards] = useState<VoiceCard[]>([])
   const [filter, setFilter] = useState<VoiceFilter>('all')
   const [query, setQuery] = useState('')
@@ -327,7 +330,8 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
         characterId: designFor,
         prompt,
         previewText: preview,
-        count: 1
+        count: 1,
+        ...(episodeId ? { episodeId } : {})
       })
       if (token !== designToken.current) return
       if (r.ok && r.data.length > 0) {

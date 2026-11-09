@@ -34,8 +34,8 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
       window.dc.report.get({ projectPath, ...epScope }),
       window.dc.storyboard.get({ projectPath, ...epScope }),
       window.dc.approval.list({ projectPath, ...epScope }),
-      window.dc.cost.summary({ projectPath }),
-      window.dc.usage.list({ projectPath })
+      window.dc.cost.summary({ projectPath, ...epScope }),
+      window.dc.usage.list({ projectPath, ...epScope })
     ])
     if (r.ok) setMd(r.data.md)
     if (sb.ok) {

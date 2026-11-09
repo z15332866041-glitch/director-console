@@ -31,7 +31,8 @@ function findDemoTemplate(): string | null {
 
 export function registerScriptChannels(
   svc: ScriptService,
-  getLlm: () => LlmLike,
+  /** 传 episodeId = 本次 LLM 用量记到该集；不传 = 无集上下文 */
+  getLlm: (episodeId?: string) => LlmLike,
   rec?: ReconcileService,
   asr?: AsrService
 ): void {
@@ -77,7 +78,7 @@ export function registerScriptChannels(
     ({ mediaPath }) => asr!.transcribe({ mediaPath })
   )
   register(IPC.script.extract, projectSchema, ({ projectPath, episodeId }) =>
-    svc.extract({ projectPath, episodeId, llm: getLlm() })
+    svc.extract({ projectPath, episodeId, llm: getLlm(episodeId) })
   )
   register(
     IPC.script.saveExtraction,

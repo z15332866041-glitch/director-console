@@ -38,7 +38,8 @@ describe('migration v12 (segment.ref_override)', () => {
     const db = openDatabase(dbPath)
     const version = db.prepare('PRAGMA user_version').get() as { user_version: number }
     expect(version.user_version).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
-    expect(MIGRATIONS[MIGRATIONS.length - 1]!.version).toBe(12)
+    // v12 之后还有 v13（用量按集），这里只断言至少到 v12 且 ref_override 已就位
+    expect(version.user_version).toBeGreaterThanOrEqual(12)
     expect(columns(db)).toContain('ref_override')
     expect((db.prepare("SELECT ref_override FROM segment WHERE id = 's1'").get() as { ref_override: string | null }).ref_override).toBeNull()
 

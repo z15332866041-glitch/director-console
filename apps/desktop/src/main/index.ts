@@ -331,12 +331,25 @@ if (!gotLock) {
       getDb: (p) => projectService.getDb(p),
       voice: voiceService,
       getAudio: getAudioProvider,
-      minIntervalMs: 3000
+      minIntervalMs: 6000,
+      onUsage: (info) => {
+        usageService.record({
+          projectPath: info.projectPath,
+          kind: 'voice',
+          ...(info.episodeId ? { episodeId: info.episodeId } : {}),
+          provider: 'minimax',
+          meta: { characterId: info.characterId, count: info.count }
+        })
+      }
     })
     registerVoiceChannels(voiceService, audioAssignService, audioExportService, voiceDesignService)
 
     const llmSessionId = randomUUID()
-    const getLlm = (): ReturnType<typeof createOpenAiLlm> => {
+    /**
+     * 每次调用都新建适配器：episodeId 属于「这次调用」的上下文，不能挂到全局回调上。
+     * 不传 = 无集上下文（助手对话等），用量台账留空，按全项目口径统计。
+     */
+    const getLlm = (episodeId?: string): ReturnType<typeof createOpenAiLlm> => {
       const cfg = llmConfigService.get()
       const key = secretService.get(cfg.provider)
       if (!key) {
@@ -354,6 +367,7 @@ if (!gotLock) {
           usageService.record({
             projectPath: activeProjectPath,
             kind: 'llm',
+            ...(episodeId ? { episodeId } : {}),
             provider: cfg.provider,
             model: cfg.model,
             promptTokens: u.promptTokens,
@@ -633,6 +647,7 @@ if (!gotLock) {
           usageService.record({
             projectPath: info.projectPath,
             kind: 'video',
+            ...(info.episodeId ? { episodeId: info.episodeId } : {}),
             provider: 'runninghub',
             refId: info.taskId,
             ...(typeof info.costCoins === 'number' ? { costAmount: info.costCoins, costUnit: 'coins' } : {}),
@@ -653,6 +668,7 @@ if (!gotLock) {
         usageService.record({
           projectPath: info.projectPath,
           kind: 'image',
+          ...(info.episodeId ? { episodeId: info.episodeId } : {}),
           provider: info.provider,
           refId: info.assetId,
           meta: { references: info.references }
@@ -686,8 +702,17 @@ if (!gotLock) {
           generate: (input) => imageService.generate({ ...input, provider: getImageProvider() })
         },
         videoRun: async (projectPath, args) => {
-          batchService.create({ projectPath, segmentFrom: args.segmentFrom, segmentTo: args.segmentTo })
-          const r = await generationService.runQueue({ projectPath, executor: executorFor(projectPath) })
+          batchService.create({
+            projectPath,
+            segmentFrom: args.segmentFrom,
+            segmentTo: args.segmentTo,
+            episodeId: args.episodeId
+          })
+          const r = await generationService.runQueue({
+            projectPath,
+            episodeId: args.episodeId,
+            executor: executorFor(projectPath)
+          })
           return { processed: r.processed, failed: r.failed }
         }
       }),

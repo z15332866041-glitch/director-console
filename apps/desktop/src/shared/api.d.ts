@@ -330,6 +330,7 @@ export interface DcApi {
       name: string
       variant: 'sheet'
       references?: string[]
+      episodeId?: string
     }): Promise<DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>>
     remove(input: { projectPath: string; id: string }): Promise<DcResultOrError<unknown>>
   },
@@ -342,9 +343,9 @@ export interface DcApi {
     >
   },
   agent: {
-    chat(input: { projectPath: string; message: string }): Promise<DcResultOrError<{ reply: string; proposal: { tool: string; args: Record<string, unknown>; reason: string } | null; plan: { tool: string; args: Record<string, unknown>; reason: string }[] | null }>>
-    execute(input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResultOrError<{ summary: string }>>
-    runPlan(input: { projectPath: string; steps: { tool: string; args: Record<string, unknown>; reason?: string }[]; runId?: string }): Promise<DcResultOrError<{ runId: string; results: { index: number; total: number; tool: string; reason: string; ok: boolean; state: 'done' | 'failed' | 'skipped'; summary: string }[]; stopped: boolean; completed: boolean; summary: string }>>
+    chat(input: { projectPath: string; message: string; episodeId?: string }): Promise<DcResultOrError<{ reply: string; proposal: { tool: string; args: Record<string, unknown>; reason: string } | null; plan: { tool: string; args: Record<string, unknown>; reason: string }[] | null }>>
+    execute(input: { projectPath: string; tool: string; args: Record<string, unknown>; episodeId?: string }): Promise<DcResultOrError<{ summary: string }>>
+    runPlan(input: { projectPath: string; steps: { tool: string; args: Record<string, unknown>; reason?: string }[]; runId?: string; episodeId?: string }): Promise<DcResultOrError<{ runId: string; results: { index: number; total: number; tool: string; reason: string; ok: boolean; state: 'done' | 'failed' | 'skipped'; summary: string }[]; stopped: boolean; completed: boolean; summary: string }>>
     paidAuth(input: { projectPath: string }): Promise<DcResultOrError<{ mode: 'none' | 'once' | 'times' | 'always'; remaining: number }>>
     grantPaid(input: { projectPath: string; mode: 'once' | 'times' | 'always'; times?: number }): Promise<DcResultOrError<{ mode: 'none' | 'once' | 'times' | 'always'; remaining: number }>>
     history(input: { projectPath: string }): Promise<DcResultOrError<{ role: 'user' | 'assistant'; content: string; at: string }[]>>
@@ -364,6 +365,7 @@ export interface DcApi {
       prompt: string
       previewText: string
       count?: number
+      episodeId?: string
     }): Promise<DcResultOrError<VoiceDesignCandidateView[]>>
     designAdopt(input: { projectPath: string; candidateId: string; durationSec: number }): Promise<
       DcResultOrError<{
@@ -443,12 +445,20 @@ export interface DcApi {
     >
   }
   usage: {
-    list(input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<
+    list(input: {
+      projectPath: string
+      episodeId?: string
+      kind?: 'llm' | 'image' | 'video' | 'voice'
+      from?: string
+      to?: string
+      limit?: number
+    }): Promise<
       DcResultOrError<
         {
           id: string
           at: string
           kind: string
+          episodeId: string | null
           provider: string | null
           model: string | null
           promptTokens: number
@@ -459,7 +469,7 @@ export interface DcApi {
         }[]
       >
     >
-    summary(input: { projectPath: string; from?: string; to?: string }): Promise<
+    summary(input: { projectPath: string; episodeId?: string; from?: string; to?: string }): Promise<
       DcResultOrError<{
         totals: { kind: string; count: number; promptTokens: number; completionTokens: number; cost: number }[]
         byProvider: { provider: string; count: number; cost: number }[]
@@ -510,7 +520,7 @@ export interface DcApi {
     >
   }
   cost: {
-    summary(input: { projectPath: string }): Promise<
+    summary(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<{
         tasks: number
         done: number
@@ -521,7 +531,7 @@ export interface DcApi {
         exceeded: boolean
       }>
     >
-    dashboard(input: { projectPath: string; topN?: number }): Promise<
+    dashboard(input: { projectPath: string; episodeId?: string; topN?: number }): Promise<
       DcResultOrError<{
         totals: Record<string, number>
         bySegment: { no: number; amount: number; tasks: number }[]
@@ -627,19 +637,21 @@ export interface DcApi {
     list(input: { projectPath: string }): Promise<DcResultOrError<AssetImageView[]>>
     upsert(input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResultOrError<unknown>>
     updatePrompt(input: { projectPath: string; assetId: string; prompt: string }): Promise<DcResultOrError<AssetImageView>>
-    generateMissing(input: { projectPath: string }): Promise<DcResultOrError<AssetImageGenerationSummary>>
+    generateMissing(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<AssetImageGenerationSummary>>
     generatePhase(input: {
       projectPath: string
       kind: 'character' | 'scene'
       name: string
       phaseId: string
       references?: string[]
+      episodeId?: string
     }): Promise<DcResultOrError<AssetPhaseGenerationResult>>
     generatePhaseTree(input: {
       projectPath: string
       kind: 'character' | 'scene'
       name: string
       references?: string[]
+      episodeId?: string
     }): Promise<DcResultOrError<AssetPhaseTreeSummary>>
     savePhases(input: {
       projectPath: string
@@ -658,6 +670,7 @@ export interface DcApi {
       references?: string[]
       kind?: 'generated' | 'character' | 'scene' | 'prop'
       name?: string
+      episodeId?: string
     }): Promise<
       DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>
     >

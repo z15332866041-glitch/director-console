@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
@@ -79,8 +79,43 @@ export function createReportService(deps: { getDb: (path: string) => DatabaseSyn
       const doneGen = countScopedWhere('generation', "state = 'done'")
       const failedGen = countScopedWhere('generation', "state = 'failed'")
       const promptSegs = countDistinctScoped('prompt_rev')
-      // 用量日志没有集维度：集报告不带全项目用量，避免把别集成本算进来
-      const usage = episode ? null : createUsageService({ getDb: deps.getDb }).summary({ projectPath })
+      // 用量台账按集（v13）：集报告只算本集账目；不传集 = 全项目口径
+      const usage = createUsageService({ getDb: deps.getDb }).summary({
+        projectPath,
+        ...(episode ? { episodeId: episode.id } : {})
+      })
+      // 成片文件清单：直接用 generation 里记录的相对路径（v13 起是 生成/第NN集/段NN/...，旧项目是 生成/段NN/...）
+      const fileRows = (
+        episode
+          ? segIds.length === 0
+            ? []
+            : db
+                .prepare(
+                  `SELECT s.no AS no, g.version AS version, g.file AS file
+                   FROM generation g JOIN segment s ON s.id = g.segment_id
+                   WHERE g.state = 'done' AND g.file IS NOT NULL AND g.segment_id IN (${segIds.map(() => '?').join(',')})
+                   ORDER BY s.no, g.version`
+                )
+                .all(...segIds)
+          : db
+              .prepare(
+                `SELECT s.no AS no, g.version AS version, g.file AS file
+                 FROM generation g JOIN segment s ON s.id = g.segment_id
+                 WHERE g.state = 'done' AND g.file IS NOT NULL
+                 ORDER BY s.no, g.version`
+              )
+              .all()
+      ) as { no: number; version: number; file: string }[]
+      const generatedFiles = fileRows.map((row) => {
+        const abs = join(projectPath, row.file)
+        return {
+          segmentNo: Number(row.no),
+          version: Number(row.version),
+          file: row.file,
+          exists: existsSync(abs),
+          bytes: existsSync(abs) ? statSync(abs).size : 0
+        }
+      })
 
       const qcDir = join(projectPath, '质检')
       const reconcile = readJson(join(projectPath, '剧本', '台词对账.json')) as { coverage?: number } | null
@@ -108,10 +143,22 @@ export function createReportService(deps: { getDb: (path: string) => DatabaseSyn
       lines.push(`- 人脸可疑段：${face?.flagged ?? 0}`)
 
       if (usage) {
-        lines.push('', '## 用量', '')
+        lines.push('', episode ? '## 本集用量' : '## 用量', '')
         lines.push('| 类型 | 次数 | 输入 token | 输出 token | 成本 |', '|---|---|---|---|---|')
         for (const t of usage.totals) {
           lines.push(`| ${t.kind} | ${t.count} | ${t.promptTokens} | ${t.completionTokens} | ${t.cost} |`)
+        }
+        if (usage.totals.length === 0) lines.push('| — | 0 | 0 | 0 | 0 |')
+      }
+
+      lines.push('', '## 成片文件', '')
+      if (generatedFiles.length === 0) {
+        lines.push('- 暂无成片')
+      } else {
+        for (const f of generatedFiles.slice(0, 200)) {
+          lines.push(
+            `- ${f.file}（段 ${f.segmentNo} v${f.version}，${f.exists ? `${f.bytes} 字节` : '文件缺失'}）`
+          )
         }
       }
 
@@ -149,6 +196,7 @@ export function createReportService(deps: { getDb: (path: string) => DatabaseSyn
             counts: { segments, shots, locked, approved, rejected, doneGen, failedGen, promptSegs },
             qc: { reconcile, ocr, face, audioPlan },
             usage: usage?.totals ?? null,
+            generatedFiles,
             files: media
           },
           null,

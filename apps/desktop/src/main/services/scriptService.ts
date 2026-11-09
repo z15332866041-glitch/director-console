@@ -156,7 +156,11 @@ function writeEpisodeDocs(
       throw appError('validate', 'VALIDATION', `集号必须是正整数：${String(item.no)}`)
     }
     if (seen.has(item.no)) {
-      throw appError('validate', 'VALIDATION', `导入的集号重复：第 ${item.no} 集；请先合并或改集号`)
+      throw appError(
+        'validate',
+        'VALIDATION',
+        `集号重复：第 ${item.no} 集；同一批里每集只能出现一次，合并后的集号不能与其它集冲突`
+      )
     }
     if (!item.text.trim()) {
       throw appError('validate', 'VALIDATION', `第 ${item.no} 集正文为空，不能导入`)

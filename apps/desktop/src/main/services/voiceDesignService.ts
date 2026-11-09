@@ -84,6 +84,8 @@ export interface VoiceDesignService {
     prompt: string
     previewText: string
     count?: number
+    /** 设计时所在的集：只用于用量台账归属 */
+    episodeId?: string
   }): Promise<VoiceDesignCandidate[]>
   adopt(input: { projectPath: string; candidateId: string; durationSec: number }): AdoptResult
   discard(input: { projectPath: string; candidateId: string }): { discarded: boolean }
@@ -96,18 +98,25 @@ export interface VoiceDesignDeps {
   voice: VoiceService
   /** 惰性取适配器：没配 key 时只在真正设计时抛错，不影响打开角色页 */
   getAudio: () => MinimaxAudioClient
-  /** 同一服务实例两次设计请求的最小间隔（20 RPM → 3000ms） */
+  /** 同一服务实例两次设计请求的最小间隔（MiniMax 限流 10 RPM → 6000ms，留余量） */
   minIntervalMs?: number
   sleep?: (ms: number) => Promise<void>
   now?: () => number
   /** 候选保留天数（prune），默认 7 天 */
   keepDays?: number
+  /** 每次 design 结束后记一条用量（次数 = 实际生成候选数）；episodeId 由调用方按当前集传入 */
+  onUsage?: (info: {
+    projectPath: string
+    characterId: string
+    count: number
+    episodeId: string | null
+  }) => void
 }
 
 const DEFAULT_COUNT = 3
 const MAX_COUNT = 3
 const DEFAULT_KEEP_DAYS = 7
-const RATE_LIMIT_GAP_MS = 3000
+const RATE_LIMIT_GAP_MS = 6000
 
 const PROVIDER_ID = 'minimax'
 
@@ -422,7 +431,7 @@ const NICKNAMES_MALE = ['老张', '小李', '王师傅', '老周', '强子', '�
 const NICKNAMES_FEMALE = ['刘姐', '王姐', '小芳', '李婶', '周姐', '阿珍', '陈姐', '张姨'] as const
 const CLOSERS = ['你说，这日子到底图个啥？', '你说，这事儿能怪我吗？', '你说，人这一辈子图个啥？', '你说，换了你该怎么办？'] as const
 
-/** 试听文本：第一人称自述 + 1 个数字 + 1 个专有名词 + 问句收尾，42–50 字。 */
+/** 试听文本：第一人称自述 + 1 个数字 + 1 个专有名词 + 问句收尾，46–56 字。 */
 export function previewFromBrief(character: CharacterVoiceRow, brief: VoiceBrief): string {
   const seed = hashOf(character.name)
   const place = pick(PLACES, seed)
@@ -433,12 +442,20 @@ export function previewFromBrief(character: CharacterVoiceRow, brief: VoiceBrief
   const optional = [`在${workplace}干了${years}年，`, `街坊都喊我${nickname}，`, `这些年见的事儿不少，`]
   const closer = pick(CLOSERS, seed + 3)
   const text = (extras: string[]): string => `${prefix}${extras.join('')}${closer}`
-  // 从空开始补到 ≥42 字，再压到 ≤50 字
-  const chosen: string[] = []
-  let idx = 0
-  while (charCount(text(chosen)) < 42 && idx < optional.length) chosen.push(optional[idx++]!)
-  while (charCount(text(chosen)) > 50 && chosen.length > 0) chosen.pop()
-  return text(chosen)
+  // 在 [46, 56] 字窗口内取最长的一档；全超上限就退到窗口内最短；仍不足则补一句垫字后收口
+  let fallback = ''
+  for (let n = optional.length; n >= 0; n--) {
+    const candidate = text(optional.slice(0, n))
+    const len = charCount(candidate)
+    if (len <= 56) {
+      if (len >= 46) return candidate
+      fallback = candidate
+      break
+    }
+  }
+  const padded = fallback.replace(closer, `这两年过得不容易，${closer}`)
+  if (charCount(padded) <= 56) return padded
+  return fallback
 }
 
 function estimateSec(previewText: string): number {
@@ -507,7 +524,7 @@ export function createVoiceDesignService(deps: VoiceDesignDeps): VoiceDesignServ
       }
     },
 
-    async design({ projectPath, characterId, prompt, previewText, count }) {
+    async design({ projectPath, characterId, prompt, previewText, count, episodeId }) {
       const db = dbOf(deps.getDb(projectPath))
       const character = characterOf(db, characterId)
       const text = String(prompt ?? '').trim()
@@ -552,6 +569,15 @@ export function createVoiceDesignService(deps: VoiceDesignDeps): VoiceDesignServ
         }
       } finally {
         if (created.length) commitAll(projectPath, `[⑩音色] 生成 ${character.name} 参考音（${created.length} 候选）`)
+      }
+      // 用量台账：音色设计按次记（只记成功生成的候选数），归属当前集
+      if (created.length > 0) {
+        deps.onUsage?.({
+          projectPath,
+          characterId: character.name,
+          count: created.length,
+          episodeId: episodeId ?? null
+        })
       }
       return created
     },

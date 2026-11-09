@@ -96,6 +96,7 @@ const api = {
       name: string
       variant: 'sheet'
       references?: string[]
+      episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.character.generateViews, input),
     remove: (input: { projectPath: string; id: string }): Promise<DcResult<unknown>> => invoke(IPC.character.remove, input)
   },
@@ -108,11 +109,19 @@ const api = {
       invoke(IPC.storySetting.styleSet, input)
   },
   agent: {
-    chat: (input: { projectPath: string; message: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.chat, input),
-    execute: (input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<DcResult<unknown>> =>
-      invoke(IPC.agent.execute, input),
-    runPlan: (input: { projectPath: string; steps: { tool: string; args: Record<string, unknown>; reason?: string }[] }): Promise<DcResult<unknown>> =>
-      invoke(IPC.agent.runPlan, input),
+    chat: (input: { projectPath: string; message: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.agent.chat, input),
+    execute: (input: {
+      projectPath: string
+      tool: string
+      args: Record<string, unknown>
+      episodeId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.agent.execute, input),
+    runPlan: (input: {
+      projectPath: string
+      steps: { tool: string; args: Record<string, unknown>; reason?: string }[]
+      episodeId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.agent.runPlan, input),
     paidAuth: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.paidAuth, input),
     grantPaid: (input: { projectPath: string; mode: 'once' | 'times' | 'always'; times?: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.agent.grantPaid, input),
@@ -155,6 +164,7 @@ const api = {
       prompt: string
       previewText: string
       count?: number
+      episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.voice.design, input),
     designAdopt: (input: { projectPath: string; candidateId: string; durationSec: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.voice.designAdopt, input),
@@ -165,9 +175,15 @@ const api = {
     designPrune: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.voice.designPrune, input)
   },
   usage: {
-    list: (input: { projectPath: string; kind?: 'llm' | 'image' | 'video'; from?: string; to?: string; limit?: number }): Promise<DcResult<unknown>> =>
-      invoke(IPC.usage.list, input),
-    summary: (input: { projectPath: string; from?: string; to?: string }): Promise<DcResult<unknown>> =>
+    list: (input: {
+      projectPath: string
+      episodeId?: string
+      kind?: 'llm' | 'image' | 'video' | 'voice'
+      from?: string
+      to?: string
+      limit?: number
+    }): Promise<DcResult<unknown>> => invoke(IPC.usage.list, input),
+    summary: (input: { projectPath: string; episodeId?: string; from?: string; to?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.usage.summary, input)
   },
   qc: {
@@ -201,10 +217,11 @@ const api = {
     }): Promise<DcResult<unknown>> => invoke(IPC.generation.preflight, input)
   },
   cost: {
-    summary: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.cost.summary, input),
+    summary: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.cost.summary, input),
     setEstimate: (input: { projectPath: string; perTask?: number; budget?: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.cost.setEstimate, input),
-    dashboard: (input: { projectPath: string; topN?: number }): Promise<DcResult<unknown>> =>
+    dashboard: (input: { projectPath: string; episodeId?: string; topN?: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.cost.dashboard, input)
   },
   batch: {
@@ -275,8 +292,9 @@ const api = {
       references?: string[]
       kind?: 'generated' | 'character' | 'scene' | 'prop'
       name?: string
+      episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.generate, input),
-    generateMissing: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
+    generateMissing: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.asset.generateMissing, input),
     generatePhase: (input: {
       projectPath: string
@@ -284,12 +302,14 @@ const api = {
       name: string
       phaseId: string
       references?: string[]
+      episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.generatePhase, input),
     generatePhaseTree: (input: {
       projectPath: string
       kind: 'character' | 'scene'
       name: string
       references?: string[]
+      episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.generatePhaseTree, input),
     savePhases: (input: {
       projectPath: string

@@ -5,11 +5,14 @@ import { EmptyState } from '../ui/states'
 import { BarChart, Donut, Stat } from '../ui/charts'
 import type { DonutPart } from '../ui/charts'
 import { formatAmount } from '../ui/charts'
+import { useEpisode } from './EpisodeContext'
+import { episodeNoLabel } from './episodeStore'
 
 interface Entry {
   id: string
   at: string
   kind: string
+  episodeId: string | null
   provider: string | null
   model: string | null
   promptTokens: number
@@ -25,21 +28,33 @@ interface Summary {
   byProvider: { provider: string; count: number; cost: number }[]
 }
 
-const KIND_LABEL: Record<string, string> = { llm: 'LLM', image: '生图', video: '视频' }
+const KIND_LABEL: Record<string, string> = { llm: 'LLM', image: '生图', video: '视频', voice: '音色设计' }
 
 const PROVIDER_COLORS = ['var(--accent)', 'var(--ok)', 'var(--wait-fg)', 'var(--danger)', 'var(--muted)']
 
+type ScopeMode = 'episode' | 'all'
+
 export function UsagePage({ project }: { project: Project | null }): React.JSX.Element {
   const projectPath = project?.path ?? ''
+  const episodeScope = useEpisode()
+  const currentEpisodeId = episodeScope.currentEpisodeId ?? undefined
+  const episodes = episodeScope.episodes
   const [entries, setEntries] = useState<Entry[]>([])
-  const [kind, setKind] = useState<'' | 'llm' | 'image' | 'video'>('')
+  const [kind, setKind] = useState<'' | 'llm' | 'image' | 'video' | 'voice'>('')
   const [summary, setSummary] = useState<Summary | null>(null)
+  // 默认跟随当前集；「全剧」= 不传 episodeId，按全项目口径统计
+  const [scopeMode, setScopeMode] = useState<ScopeMode>('episode')
+  const episodeId = scopeMode === 'episode' ? currentEpisodeId : undefined
+  const epLabel = episodeScope.currentEpisode
+    ? `第 ${episodeNoLabel(episodeScope.currentEpisode.no)} 集`
+    : '当前集'
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
+    const epScope = episodeId ? { episodeId } : {}
     const [l, s] = await Promise.all([
-      window.dc.usage.list({ projectPath, ...(kind ? { kind } : {}) }),
-      window.dc.usage.summary({ projectPath })
+      window.dc.usage.list({ projectPath, ...epScope, ...(kind ? { kind } : {}) }),
+      window.dc.usage.summary({ projectPath, ...epScope })
     ])
     if (l.ok) setEntries(l.data as unknown as Entry[])
     if (s.ok) setSummary(s.data)
@@ -47,7 +62,7 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
 
   useEffect(() => {
     void load()
-  }, [projectPath, kind])
+  }, [projectPath, episodeId, kind])
 
   const totals = summary?.totals ?? []
   const byProvider = summary?.byProvider ?? []
@@ -65,6 +80,9 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
   }))
   const kindBars = totals.map((t) => t.count)
   const kindLabels = totals.map((t) => KIND_LABEL[t.kind] ?? t.kind)
+  // 全剧口径下把集号标出来：同一笔账知道是哪一集花的
+  const showEpisodeCol = scopeMode === 'all'
+  const episodeNoById = useMemo(() => new Map(episodes.map((e) => [e.id, e.no])), [episodes])
 
   if (!project) {
     return (
@@ -77,7 +95,30 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
 
   return (
     <section className="panel">
-      <h2>用量台账</h2>
+      <h2>
+        用量台账
+        <span className="report-episode">{scopeMode === 'episode' ? `${epLabel} · 本集用量` : '全剧用量'}</span>
+      </h2>
+
+      <div className="row row-tight">
+        <Button
+          type="button"
+          variant={scopeMode === 'episode' ? 'primary' : 'ghost'}
+          onClick={() => setScopeMode('episode')}
+          disabled={!currentEpisodeId}
+          title={currentEpisodeId ? `只看${epLabel}的账目` : '还没有集，先到剧本页导入'}
+        >
+          本集用量
+        </Button>
+        <Button type="button" variant={scopeMode === 'all' ? 'primary' : 'ghost'} onClick={() => setScopeMode('all')}>
+          全剧
+        </Button>
+        <span className="muted small">
+          {scopeMode === 'episode'
+            ? '统计范围：当前集（切集后自动刷新）'
+            : '统计范围：全项目（含历史/无集归属的账目）'}
+        </span>
+      </div>
 
       <div className="stat-grid">
         <Stat label="调用次数" value={totalCount} sub={`${totals.length} 种类型`} />
@@ -110,26 +151,31 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
       </div>
 
       <div className="row">
-        <Select value={kind} onChange={(e) => setKind(e.target.value as '' | 'llm' | 'image' | 'video')}>
+        <Select value={kind} onChange={(e) => setKind(e.target.value as '' | 'llm' | 'image' | 'video' | 'voice')}>
           <option value="">全部类型</option>
           <option value="llm">LLM</option>
           <option value="image">生图</option>
           <option value="video">视频</option>
+          <option value="voice">音色设计</option>
         </Select>
         <Button type="button" variant="ghost" onClick={() => void load()}>
           刷新
         </Button>
-        <span className="muted small">表格随类型筛选刷新；上面的图始终按全量汇总。</span>
+        <span className="muted small">表格随类型筛选刷新；上面的图按当前范围汇总。</span>
       </div>
 
       {entries.length === 0 ? (
-        <EmptyState title="还没有用量记录" hint="跑一次结构化抽取或生成后，这里会有记录。" />
+        <EmptyState
+          title={scopeMode === 'episode' ? `${epLabel}还没有用量记录` : '还没有用量记录'}
+          hint="跑一次结构化抽取、生图或生成后，这里会有记录；切到「全剧」可看全部集。"
+        />
       ) : (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
                 <th>时间</th>
+                {showEpisodeCol ? <th>集</th> : null}
                 <th>类型</th>
                 <th>供应商</th>
                 <th>模型</th>
@@ -141,17 +187,24 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
               {entries.map((e) => (
                 <tr key={e.id}>
                   <td className="muted">{e.at.slice(0, 19).replace('T', ' ')}</td>
+                  {showEpisodeCol ? (
+                    <td>
+                      {e.episodeId ? `第 ${episodeNoLabel(episodeNoById.get(e.episodeId) ?? 1)} 集` : '全项目'}
+                    </td>
+                  ) : null}
                   <td>{KIND_LABEL[e.kind] ?? e.kind}</td>
                   <td>{e.provider ?? '—'}</td>
                   <td>{e.model ?? '—'}</td>
                   <td>
                     {e.kind === 'image'
                       ? '1 张'
-                      : e.kind === 'video'
-                        ? e.meta?.durationSec
-                          ? `${Number(e.meta.durationSec).toFixed(1)}s`
-                          : '—'
-                        : `${e.promptTokens} / ${e.completionTokens}`}
+                      : e.kind === 'voice'
+                        ? `${Number((e.meta as { count?: number } | null)?.count ?? 1)} 条`
+                        : e.kind === 'video'
+                          ? e.meta?.durationSec
+                            ? `${Number(e.meta.durationSec).toFixed(1)}s`
+                            : '—'
+                          : `${e.promptTokens} / ${e.completionTokens}`}
                   </td>
                   <td>
                     {e.costAmount} {e.costUnit ?? ''}

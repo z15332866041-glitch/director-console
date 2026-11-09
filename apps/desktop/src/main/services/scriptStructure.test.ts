@@ -37,11 +37,11 @@ describe('extraction prompt', () => {
     expect(EXTRACTION_SYSTEM).toContain('同样必须带族裔与国家')
   })
 
-  it('asks for a six-dimension voice prompt and a 42–50 char preview for speaking roles and the narrator', () => {
+  it('asks for a six-dimension voice prompt and a 46–56 char preview for speaking roles and the narrator', () => {
     expect(EXTRACTION_SYSTEM).toContain('voicePrompt')
     expect(EXTRACTION_SYSTEM).toContain('voicePreview')
     expect(EXTRACTION_SYSTEM).toContain('六槽位')
-    expect(EXTRACTION_SYSTEM).toContain('42–50 字')
+    expect(EXTRACTION_SYSTEM).toContain('46–56 字')
     expect(EXTRACTION_SYSTEM).toContain('第一人称自我介绍')
     expect(EXTRACTION_SYSTEM).toContain('旁白单独写一条')
     expect(EXTRACTION_SYSTEM).toContain('非主角旁白')

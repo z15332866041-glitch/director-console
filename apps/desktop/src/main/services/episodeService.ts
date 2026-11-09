@@ -261,6 +261,8 @@ function deleteEpisodeCascade(db: DatabaseSync, episodeId: string): void {
     db.prepare('DELETE FROM approval WHERE episode_id = ?').run(episodeId)
     db.prepare('DELETE FROM segment WHERE episode_id = ?').run(episodeId)
     db.prepare('DELETE FROM script_doc WHERE episode_id = ?').run(episodeId)
+    // 用量台账是账：删集不删历史流水，只把集归属置空，退回「全项目」口径
+    db.prepare('UPDATE usage_log SET episode_id = NULL WHERE episode_id = ?').run(episodeId)
     db.prepare('DELETE FROM episode WHERE id = ?').run(episodeId)
     db.exec('COMMIT')
   } catch (e) {

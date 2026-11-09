@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError, buildPropPrompt } from '@dc/contracts'
+import { resolveSegmentRef } from './episodeService'
 import { commitAll } from './workspaceService'
 import { readStoryStyle } from './storySetting'
 
@@ -33,6 +34,8 @@ export interface ImageGenerateInput {
   phaseId?: string
   /** false = 调用方已自行拼好全剧风格，imageService 不再前置风格提示词（阶段图用） */
   appendStyle?: boolean
+  /** 生成时所在的集：只用于用量台账归属，资产库本身全剧共享 */
+  episodeId?: string
   /** 目标尺寸（如 1024x1536）；由供应商适配器决定是否直接使用 */
   size?: string
   /** 宽高比回退（如 2:3）：供应商不支持上面的尺寸时使用 */
@@ -101,9 +104,16 @@ export function mergeReferences(projectPath: string, groups: string[][], max = M
   return out
 }
 
-/** segment cast 的隐式参考：每个 cast 资产取第一张图。 */
-function castReferences(db: DatabaseSync, projectPath: string, segmentNo: number): string[] {
-  const seg = db.prepare('SELECT id, "cast" FROM segment WHERE no = ?').get(segmentNo) as
+/** segment cast 的隐式参考：每个 cast 资产取第一张图。段号只在集内唯一，必须按集解析。 */
+function castReferences(
+  db: DatabaseSync,
+  projectPath: string,
+  segmentNo: number,
+  episodeId?: string
+): string[] {
+  const ref = resolveSegmentRef(db, segmentNo, episodeId)
+  if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+  const seg = db.prepare('SELECT id, "cast" FROM segment WHERE id = ?').get(ref.id) as
     | { id: string; cast: string | null }
     | undefined
   if (!seg) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
@@ -120,10 +130,17 @@ function castReferences(db: DatabaseSync, projectPath: string, segmentNo: number
 
 export function createImageService(deps: {
   getDb: (path: string) => DatabaseSync | null
-  onUsage?: (info: { projectPath: string; assetId: string; provider: string; references: number }) => void
+  onUsage?: (info: {
+    projectPath: string
+    assetId: string
+    provider: string
+    references: number
+    /** 生成时所在的集；没有集上下文时为 null */
+    episodeId: string | null
+  }) => void
 }): ImageService {
   return {
-    async generate({ projectPath, prompt, segmentNo, references: explicit, kind = 'generated', name, phaseId, appendStyle = true, size, ratio, provider }) {
+    async generate({ projectPath, prompt, segmentNo, episodeId, references: explicit, kind = 'generated', name, phaseId, appendStyle = true, size, ratio, provider }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
@@ -141,7 +158,7 @@ export function createImageService(deps: {
       }
 
       // 显式参考图优先，segment cast 派生图补位；去重后最多 9 张
-      const implicit = segmentNo ? castReferences(db, projectPath, segmentNo) : []
+      const implicit = segmentNo ? castReferences(db, projectPath, segmentNo, episodeId) : []
       const styleRefs = style?.referencePath && existsSync(absoluteReference(projectPath, style.referencePath))
         ? [style.referencePath]
         : []
@@ -202,7 +219,13 @@ export function createImageService(deps: {
         ).run(id, project.id, kind, assetName, JSON.stringify([]), JSON.stringify(images), JSON.stringify(features), 'ready')
       }
       commitAll(projectPath, `[⑤资产] 生成: ${kind}/${assetName} ← ${rel}（参考 ${referencesUsed.length}）`)
-      deps.onUsage?.({ projectPath, assetId: id, provider: provider.id, references: referencesUsed.length })
+      deps.onUsage?.({
+        projectPath,
+        assetId: id,
+        provider: provider.id,
+        references: referencesUsed.length,
+        episodeId: episodeId ?? null
+      })
       return { assetId: id, path: rel, sha256: sha, references: referencesUsed.length, referencesUsed }
     }
   }

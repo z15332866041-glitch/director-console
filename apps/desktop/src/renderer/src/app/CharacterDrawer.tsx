@@ -114,7 +114,8 @@ export function CharacterDrawer({
       projectPath,
       name: row.name,
       variant: 'sheet',
-      references: [...pickedRefs, ...localRefs]
+      references: [...pickedRefs, ...localRefs],
+      ...(episodeId ? { episodeId } : {})
     })
     setViewBusy(null)
     if (r.ok) {
@@ -358,6 +359,7 @@ export function CharacterDrawer({
           {asset ? (
             <PhaseSection
               projectPath={projectPath}
+              {...(episodeId ? { episodeId } : {})}
               assetId={asset.id}
               kind="character"
               name={row.name}

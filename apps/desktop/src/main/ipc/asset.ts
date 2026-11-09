@@ -10,6 +10,8 @@ import type { AssetImageGenerationService } from '../services/assetImageGenerati
 import type { AssetPhaseService } from '../services/assetPhaseService'
 
 const project = z.object({ projectPath: z.string().min(1) })
+/** 生图只用于用量台账归属：不传（或传空）= 无集上下文，账目落到全项目口径 */
+const episodeId = z.string().min(1).optional()
 const imageKind = z.enum(['generated', 'character', 'scene', 'prop'])
 const imageReferences = z.array(z.string().min(1)).max(MAX_IMAGE_REFERENCES).optional()
 
@@ -104,7 +106,8 @@ export function registerAssetChannels(
       segmentNo: z.number().int().positive().optional(),
       references: imageReferences,
       kind: imageKind.optional(),
-      name: z.string().min(1).optional()
+      name: z.string().min(1).optional(),
+      episodeId
     }),
     (input) => images.generate({ ...input, provider: getProvider() })
   )
@@ -117,19 +120,21 @@ export function registerAssetChannels(
   const phaseInput = project.extend({
     kind: z.enum(['character', 'scene']),
     name: z.string().min(1),
-    references: imageReferences
+    references: imageReferences,
+    episodeId
   })
   register(IPC.asset.generatePhase, phaseInput.extend({ phaseId: z.string().min(1) }), (input) =>
     assetPhases.generatePhase({ ...input, provider: getProvider() })
   )
   // 批量一键生成：按阶段树串行（先根后子），失败不中断；进度通过 dc:event:progress 推给渲染层
-  register(IPC.asset.generatePhaseTree, phaseInput, ({ projectPath, kind, name, references }) => {
+  register(IPC.asset.generatePhaseTree, phaseInput, ({ projectPath, kind, name, references, episodeId }) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     return assetPhases.generateTree({
       projectPath,
       kind,
       name,
       ...(references ? { references } : {}),
+      ...(episodeId ? { episodeId } : {}),
       provider: getProvider(),
       onProgress: (progress) => {
         win?.webContents.send(IPC.event.progress, { scope: 'assetPhases', ...progress })
@@ -157,10 +162,11 @@ export function registerAssetChannels(
     (input) => assetPhases.savePhases(input)
   )
   // 一键生成缺失场景/物品图：串行、失败不中断；进度通过 dc:event:progress 推给渲染层
-  register(IPC.asset.generateMissing, project, ({ projectPath }) => {
+  register(IPC.asset.generateMissing, project.extend({ episodeId }), ({ projectPath, episodeId }) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     return assetImages.generateMissing({
       projectPath,
+      ...(episodeId ? { episodeId } : {}),
       provider: getProvider(),
       onProgress: (progress) => {
         win?.webContents.send(IPC.event.progress, { scope: 'assetImages', ...progress })

@@ -110,3 +110,48 @@ export function removeImportRow(rows: ImportRowDraft[], no: number): ImportRowDr
 export function patchImportRowTitle(rows: ImportRowDraft[], no: number, title: string): ImportRowDraft[] {
   return rows.map((row) => (row.no === no ? { ...row, title } : row))
 }
+
+/**
+ * 把选中的若干集合并成一集：
+ * - 集号取选中集里的第一个（选中行按预览顺序，不按勾选顺序）；
+ * - 标题沿用第一集标题（弹窗里仍可改）；
+ * - 正文按预览顺序用空行拼接，字数按拼接后的正文重算，不截断。
+ * 少于 2 集时原样返回（合并按钮在 UI 上也会禁用）。
+ */
+export function mergeImportRows(rows: ImportRowDraft[], nos: number[]): ImportRowDraft[] {
+  const selected = new Set(nos)
+  if (selected.size < 2) return rows
+  const targets = rows.filter((row) => selected.has(row.no))
+  if (targets.length < 2) return rows
+  const first = targets[0]!
+  const text = targets
+    .map((row) => row.text.trim())
+    .filter((part) => part.length > 0)
+    .join('\n\n')
+  if (!text) return rows
+  const merged: ImportRowDraft = { no: first.no, title: first.title, chars: text.length, text }
+  const out: ImportRowDraft[] = []
+  let inserted = false
+  for (const row of rows) {
+    if (!selected.has(row.no)) {
+      out.push(row)
+      continue
+    }
+    if (!inserted) {
+      out.push(merged)
+      inserted = true
+    }
+  }
+  return out
+}
+
+/** 同一批里重复的集号：正常合并不产生重复，用于防御异常输入（确认前拦住）。 */
+export function importRowConflicts(rows: ImportRowDraft[]): number[] {
+  const seen = new Set<number>()
+  const duplicates = new Set<number>()
+  for (const row of rows) {
+    if (seen.has(row.no)) duplicates.add(row.no)
+    seen.add(row.no)
+  }
+  return [...duplicates].sort((a, b) => a - b)
+}

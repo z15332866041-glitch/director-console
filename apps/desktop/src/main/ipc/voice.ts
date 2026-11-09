@@ -72,7 +72,9 @@ export function registerVoiceChannels(
         characterId: z.string().min(1),
         prompt: z.string().min(20).max(300),
         previewText: z.string().min(10).max(120),
-        count: z.number().int().min(1).max(3).default(3)
+        count: z.number().int().min(1).max(3).default(3),
+        /** 只用于用量台账归属；不传 = 无集上下文 */
+        episodeId: z.string().min(1).optional()
       }),
       (input) => design.design(input)
     )

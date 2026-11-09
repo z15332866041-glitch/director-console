@@ -374,3 +374,278 @@ describe('agentService 缺图与缺音色检查', () => {
     projects.close({ path: project.path })
   })
 })
+
+/** 多集夹具：ep1 是项目默认集，ep2/ep3 直接插库（带各自的 script_doc 与段）。 */
+function seedMultiEpisodeProject(
+  projects: ReturnType<typeof createProjectService>,
+  projectPath: string
+): { ep1: string; ep2: string; ep3: string } {
+  const db = projects.getDb(projectPath)!
+  const projectId = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+  const at = '2026-01-01T00:00:00.000Z'
+  const ep1 = (db.prepare('SELECT id FROM episode WHERE no = 1').get() as { id: string }).id
+  const setDoc = (episodeId: string, raw: string): void => {
+    const structured = JSON.stringify({ raw, scenes: [], stats: { chars: raw.length, scenes: 0 } })
+    const existing = db.prepare('SELECT id FROM script_doc WHERE episode_id = ?').get(episodeId) as
+      | { id: string }
+      | undefined
+    if (existing) db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(structured, existing.id)
+    else {
+      db.prepare(
+        'INSERT INTO script_doc (id, project_id, episode_id, src_path, kind, structured) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(`doc-${episodeId}`, projectId, episodeId, '', 'prose', structured)
+    }
+  }
+  const addEpisode = (no: number, title: string, raw: string): string => {
+    const id = `ep-${no}`
+    db.prepare(
+      'INSERT INTO episode (id, project_id, no, title, status, source_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, projectId, no, title, 'scripted', null, at, at)
+    setDoc(id, raw)
+    return id
+  }
+  setDoc(ep1, '第1集 开端\n第1场 便利店门口')
+  const ep2 = addEpisode(2, '第2集 对峙', '第2集 对峙\n第1场 街道')
+  const ep3 = addEpisode(3, '第3集 结局', '第3集 结局\n第1场 巷口')
+
+  const segment = db.prepare(
+    'INSERT INTO segment (id, project_id, episode_id, no, requested_sec, status, "cast") VALUES (?, ?, ?, ?, ?, ?, ?)'
+  )
+  segment.run('e1-s1', projectId, ep1, 1, 10, 'pending', JSON.stringify([]))
+  segment.run('e1-s2', projectId, ep1, 2, 15, 'pending', JSON.stringify([]))
+  segment.run('e2-s1', projectId, ep2, 1, 12, 'pending', JSON.stringify(['asset-2']))
+  segment.run('e2-s3', projectId, ep2, 3, 9, 'pending', JSON.stringify([]))
+  const shot = db.prepare(
+    'INSERT INTO shot (id, segment_id, no, dur_sec, visual, speaker) VALUES (?, ?, ?, ?, ?, ?)'
+  )
+  shot.run('e1-shot1', 'e1-s1', 1, 5, '小明入画', '小明')
+  shot.run('e1-shot2', 'e1-s1', 2, 5, '小明特写', '小明')
+  shot.run('e2-shot1', 'e2-s1', 1, 5, '老王入画', '老王')
+  db.prepare(
+    'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run('asset-2', projectId, 'character', '老王', '[]', JSON.stringify([]), '{}', 'missing')
+  return { ep1, ep2, ep3 }
+}
+
+describe('agentService 按当前集解析', () => {
+  function svcOf(projects: ReturnType<typeof createProjectService>, extra: Record<string, unknown> = {}) {
+    return createAgentService({
+      getDb: (p: string) => projects.getDb(p),
+      script: {} as never,
+      storyboard: {} as never,
+      prompt: {} as never,
+      ...extra
+    } as never)
+  }
+
+  it('list_segments 默认第 1 集；带集号只返回该集段', async () => {
+    const { projects, project } = setup()
+    const { ep2 } = seedMultiEpisodeProject(projects, project.path)
+    const svc = svcOf(projects)
+
+    const byDefault = await svc.execute({ projectPath: project.path, tool: 'list_segments', args: {} })
+    expect(byDefault.summary).toContain('段1')
+    expect(byDefault.summary).toContain('段2')
+    expect(byDefault.summary).not.toContain('段3')
+
+    const ep2Only = await svc.execute({
+      projectPath: project.path,
+      tool: 'list_segments',
+      args: {},
+      episodeId: ep2
+    })
+    expect(ep2Only.summary).toContain('段1')
+    expect(ep2Only.summary).toContain('段3')
+    expect(ep2Only.summary).not.toContain('段2')
+    projects.close({ path: project.path })
+  })
+
+  it('asset_gap / voice_gap / read_script 都按集隔离', async () => {
+    const { projects, project } = setup()
+    const { ep1, ep2 } = seedMultiEpisodeProject(projects, project.path)
+    const svc = svcOf(projects)
+
+    const gap1 = await svc.execute({ projectPath: project.path, tool: 'asset_gap', args: {}, episodeId: ep1 })
+    expect(gap1.summary).toContain('段1')
+    expect(gap1.summary).toContain('段2')
+    expect(gap1.summary).not.toContain('段3')
+
+    const gap2 = await svc.execute({ projectPath: project.path, tool: 'asset_gap', args: {}, episodeId: ep2 })
+    expect(gap2.summary).toContain('段1')
+    expect(gap2.summary).toContain('参考资产无图：老王')
+    expect(gap2.summary).toContain('段3')
+
+    const voice1 = await svc.execute({ projectPath: project.path, tool: 'voice_gap', args: {}, episodeId: ep1 })
+    expect(voice1.summary).toContain('小明（2 句）')
+    expect(voice1.summary).not.toContain('老王')
+    const voice2 = await svc.execute({ projectPath: project.path, tool: 'voice_gap', args: {}, episodeId: ep2 })
+    expect(voice2.summary).toContain('老王（1 句）')
+    expect(voice2.summary).not.toContain('小明')
+
+    const script1 = await svc.execute({ projectPath: project.path, tool: 'read_script', args: {}, episodeId: ep1 })
+    expect(script1.summary).toContain('便利店门口')
+    expect(script1.summary).not.toContain('街道')
+    const script2 = await svc.execute({ projectPath: project.path, tool: 'read_script', args: {}, episodeId: ep2 })
+    expect(script2.summary).toContain('街道')
+    expect(script2.summary).not.toContain('便利店门口')
+    projects.close({ path: project.path })
+  })
+
+  it('project_status 显示当前集并只统计本集段', async () => {
+    const { projects, project } = setup()
+    const { ep2 } = seedMultiEpisodeProject(projects, project.path)
+    const svc = svcOf(projects)
+
+    const def = await svc.execute({ projectPath: project.path, tool: 'project_status', args: {} })
+    expect(def.summary).toContain('当前集：第 01 集')
+    expect(def.summary).toContain('段数 2')
+    const scoped = await svc.execute({ projectPath: project.path, tool: 'project_status', args: {}, episodeId: ep2 })
+    expect(scoped.summary).toContain('当前集：第 02 集「第2集 对峙」')
+    expect(scoped.summary).toContain('段数 2')
+    projects.close({ path: project.path })
+  })
+
+  it('chat 把当前集写进系统提示与项目现状', async () => {
+    const { projects, project } = setup()
+    const { ep2 } = seedMultiEpisodeProject(projects, project.path)
+    const captured: { system: string; user: string } = { system: '', user: '' }
+    const llm = {
+      async complete(req: { system: string; messages: { role: string; content: string }[] }) {
+        captured.system = req.system
+        captured.user = req.messages[0]?.content ?? ''
+        return { ok: true, data: JSON.stringify({ reply: '当前第 2 集', proposal: null, plan: null }) } as never
+      }
+    } as never
+    const svc = svcOf(projects)
+    const r = await svc.chat({ projectPath: project.path, message: '当前第几集', llm, episodeId: ep2 })
+    expect(r.reply).toBe('当前第 2 集')
+    expect(captured.system).toContain('当前集：第 02 集「第2集 对峙」')
+    expect(captured.user).toContain('当前集：第 02 集')
+    expect(captured.user).toContain('段3')
+    expect(captured.user).not.toContain('段2')
+    projects.close({ path: project.path })
+  })
+
+  it('写工具（抽取/分镜/改写）收到当前集，不传为默认集', async () => {
+    const { projects, project } = setup()
+    const { ep1, ep2 } = seedMultiEpisodeProject(projects, project.path)
+    const seen: string[] = []
+    const svc = createAgentService({
+      getDb: (p) => projects.getDb(p),
+      script: {
+        async extract(input: { episodeId?: string }) {
+          seen.push(`extract:${input.episodeId ?? 'default'}`)
+          return { characters: [], dialogue: [] } as never
+        }
+      } as never,
+      storyboard: {
+        async generate(input: { episodeId?: string }) {
+          seen.push(`storyboard:${input.episodeId ?? 'default'}`)
+          return { segments: 1 } as never
+        }
+      } as never,
+      prompt: {
+        async rewrite(input: { episodeId?: string }) {
+          seen.push(`rewrite:${input.episodeId ?? 'default'}`)
+          return { no: 1, rev: 1 } as never
+        }
+      } as never
+    })
+    await svc.execute({ projectPath: project.path, tool: 'extract_script', args: {}, episodeId: ep2 })
+    await svc.execute({ projectPath: project.path, tool: 'generate_storyboard', args: {}, episodeId: ep2 })
+    await svc.execute({
+      projectPath: project.path,
+      tool: 'rewrite_prompt',
+      args: { no: 1, instruction: '更克制' },
+      episodeId: ep2
+    })
+    await svc.execute({ projectPath: project.path, tool: 'extract_script', args: {} })
+    expect(seen).toEqual([`extract:${ep2}`, `storyboard:${ep2}`, `rewrite:${ep2}`, `extract:${ep1}`])
+    projects.close({ path: project.path })
+  })
+
+  it('计划每一步都落在当前集', async () => {
+    const { projects, project } = setup()
+    const { ep2 } = seedMultiEpisodeProject(projects, project.path)
+    const seen: string[] = []
+    const svc = createAgentService({
+      getDb: (p) => projects.getDb(p),
+      script: {
+        async extract(input: { episodeId?: string }) {
+          seen.push(`extract:${input.episodeId ?? 'default'}`)
+          return { characters: [], dialogue: [] } as never
+        }
+      } as never,
+      storyboard: {
+        async generate(input: { episodeId?: string }) {
+          seen.push(`storyboard:${input.episodeId ?? 'default'}`)
+          return { segments: 1 } as never
+        }
+      } as never,
+      prompt: {} as never
+    })
+    const r = await svc.runPlan({
+      projectPath: project.path,
+      episodeId: ep2,
+      steps: [
+        { tool: 'extract_script', args: {}, reason: '抽取' },
+        { tool: 'generate_storyboard', args: {}, reason: '分镜' }
+      ]
+    })
+    expect(r.completed).toBe(true)
+    expect(seen).toEqual([`extract:${ep2}`, `storyboard:${ep2}`])
+    projects.close({ path: project.path })
+  })
+
+  it('generate_image / generate_video 把当前集透传给生成通道', async () => {
+    const { projects, project } = setup()
+    const { ep2 } = seedMultiEpisodeProject(projects, project.path)
+    const imageCalls: { episodeId?: string; segmentNo?: number }[] = []
+    const videoCalls: { episodeId?: string; segmentFrom: number; segmentTo: number }[] = []
+    const svc = createAgentService({
+      getDb: (p) => projects.getDb(p),
+      script: {} as never,
+      storyboard: {} as never,
+      prompt: {} as never,
+      image: {
+        async generate(input: { episodeId?: string; segmentNo?: number }) {
+          imageCalls.push({ episodeId: input.episodeId, segmentNo: input.segmentNo })
+          return { path: '资产/generated/x.png' }
+        }
+      },
+      videoRun: async (_p, args) => {
+        videoCalls.push(args)
+        return { processed: 1, failed: 0 }
+      }
+    })
+    svc.grantPaid({ projectPath: project.path, mode: 'times', times: 4 })
+    await svc.execute({
+      projectPath: project.path,
+      tool: 'generate_image',
+      args: { prompt: '一只猫', segmentNo: 1 },
+      episodeId: ep2
+    })
+    await svc.execute({
+      projectPath: project.path,
+      tool: 'generate_video',
+      args: { segmentFrom: 1, segmentTo: 1 },
+      episodeId: ep2
+    })
+    expect(imageCalls).toEqual([{ episodeId: ep2, segmentNo: 1 }])
+    expect(videoCalls).toEqual([{ episodeId: ep2, segmentFrom: 1, segmentTo: 1 }])
+    projects.close({ path: project.path })
+  })
+
+  it('显式传了不存在的集直接报错，不落回默认集', async () => {
+    const { projects, project } = setup()
+    seedMultiEpisodeProject(projects, project.path)
+    const svc = svcOf(projects)
+    await expect(
+      svc.execute({ projectPath: project.path, tool: 'list_segments', args: {}, episodeId: 'no-such-episode' })
+    ).rejects.toThrowError(/找不到该集/)
+    await expect(
+      svc.runPlan({ projectPath: project.path, steps: [{ tool: 'asset_gap', args: {}, reason: '查' }], episodeId: 'nope' })
+    ).rejects.toThrowError(/找不到该集/)
+    projects.close({ path: project.path })
+  })
+})

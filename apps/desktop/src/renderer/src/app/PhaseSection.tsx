@@ -27,6 +27,7 @@ interface PhaseFormState {
 /** 阶段树：缩进层级 + 小按钮；根阶段 → 子阶段可折叠，深度不限。 */
 export function PhaseSection({
   projectPath,
+  episodeId,
   assetId,
   kind,
   name,
@@ -36,6 +37,8 @@ export function PhaseSection({
   onChanged
 }: {
   projectPath: string
+  /** 只用于生图用量台账归属；不传 = 无集上下文 */
+  episodeId?: string
   assetId: string
   kind: 'character' | 'scene'
   name: string
@@ -153,7 +156,13 @@ export function PhaseSection({
     }
     setBusy(phase.id)
     setProgress(null)
-    const r = await window.dc.asset.generatePhase({ projectPath, kind, name, phaseId: phase.id })
+    const r = await window.dc.asset.generatePhase({
+      projectPath,
+      kind,
+      name,
+      phaseId: phase.id,
+      ...(episodeId ? { episodeId } : {})
+    })
     setBusy(null)
     if (r.ok) {
       toast.ok(`已生成「${phase.name}」`)
@@ -165,7 +174,12 @@ export function PhaseSection({
     if (generating || phases.length === 0) return
     setBusy('tree')
     setProgress(null)
-    const r = await window.dc.asset.generatePhaseTree({ projectPath, kind, name })
+    const r = await window.dc.asset.generatePhaseTree({
+      projectPath,
+      kind,
+      name,
+      ...(episodeId ? { episodeId } : {})
+    })
     setBusy(null)
     setProgress(null)
     if (!r.ok) {

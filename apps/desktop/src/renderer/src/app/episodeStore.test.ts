@@ -4,6 +4,8 @@ import {
   episodeNoLabel,
   episodeStorageKey,
   episodeSwitchLabel,
+  importRowConflicts,
+  mergeImportRows,
   moveEpisodeIds,
   nextEpisodeNo,
   patchImportRowTitle,
@@ -156,5 +158,63 @@ describe('episodeStore', () => {
     ]
     expect(patchImportRowTitle(rows, 2, '新的第二集')[1]?.title).toBe('新的第二集')
     expect(removeImportRow(rows, 1).map((r) => r.no)).toEqual([2])
+  })
+})
+
+describe('episodeStore 合并导入预览', () => {
+  const rows = [
+    { no: 1, title: '开端', chars: 6, text: '正文一' },
+    { no: 2, title: '对峙', chars: 6, text: '正文二' },
+    { no: 3, title: '结局', chars: 6, text: '正文三' }
+  ]
+
+  it('合并 2 集：集号取第一个，正文按顺序用空行拼接，字数重算', () => {
+    const merged = mergeImportRows(rows, [1, 2])
+    expect(merged).toHaveLength(2)
+    expect(merged.map((r) => r.no)).toEqual([1, 3])
+    expect(merged[0]?.title).toBe('开端')
+    expect(merged[0]?.text).toBe('正文一\n\n正文二')
+    expect(merged[0]?.chars).toBe('正文一\n\n正文二'.length)
+    // 未选中的集原样保留，原数组不被改动
+    expect(merged[1]).toEqual(rows[2])
+    expect(rows).toHaveLength(3)
+  })
+
+  it('合并非相邻集时保留中间未选中的集', () => {
+    const merged = mergeImportRows(rows, [1, 3])
+    expect(merged.map((r) => r.no)).toEqual([1, 2])
+    expect(merged[0]?.text).toBe('正文一\n\n正文三')
+    expect(merged[1]?.title).toBe('对峙')
+  })
+
+  it('选中顺序不影响结果：始终按预览顺序拼接', () => {
+    const merged = mergeImportRows(rows, [2, 1])
+    expect(merged[0]?.no).toBe(1)
+    expect(merged[0]?.text).toBe('正文一\n\n正文二')
+  })
+
+  it('少于 2 集不合并（按钮禁用时的兜底）', () => {
+    expect(mergeImportRows(rows, [1])).toBe(rows)
+    expect(mergeImportRows(rows, [])).toBe(rows)
+    expect(mergeImportRows(rows, [1, 9])).toBe(rows)
+  })
+
+  it('合并后重复集号能被检出（确认前拦截）', () => {
+    expect(importRowConflicts(rows)).toEqual([])
+    const bad = [rows[0]!, { ...rows[1]!, no: 1 }]
+    expect(importRowConflicts(bad)).toEqual([1])
+  })
+
+  it('合并后的正文超长不截断', () => {
+    const longText = '长'.repeat(120000)
+    const merged = mergeImportRows(
+      [
+        { no: 1, title: '一', chars: longText.length, text: longText },
+        { no: 2, title: '二', chars: longText.length, text: longText }
+      ],
+      [1, 2]
+    )
+    expect(merged[0]?.text.length).toBe(longText.length * 2 + 2)
+    expect(merged[0]?.chars).toBe(merged[0]?.text.length)
   })
 })

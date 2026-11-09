@@ -18,7 +18,14 @@ export function createExportService(deps: { getDb: (path: string) => DatabaseSyn
     deliverables({ projectPath }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const segs = db.prepare('SELECT * FROM segment ORDER BY no').all() as Record<string, unknown>[]
+      // 多集之后段号只在集内唯一：按「集 → 段」排序，清单里带上集号
+      const segs = db
+        .prepare(
+          `SELECT s.*, COALESCE(e.no, 1) AS episode_no
+           FROM segment s LEFT JOIN episode e ON e.id = s.episode_id
+           ORDER BY COALESCE(e.no, 1), s.no`
+        )
+        .all() as Record<string, unknown>[]
       if (segs.length === 0) throw appError('validate', 'VALIDATION', '还没有分镜，先到分镜页生成')
 
       const rows = db
@@ -31,7 +38,7 @@ export function createExportService(deps: { getDb: (path: string) => DatabaseSyn
       const files: string[] = []
 
       // 成片清单
-      const list: string[] = ['# 成片清单', '', '| 段 | 版本 | 文件 | 时长 | 审批 |', '|---|---|---|---|---|']
+      const list: string[] = ['# 成片清单', '', '| 集 | 段 | 版本 | 文件 | 时长 | 审批 |', '|---|---|---|---|---|---|']
       let totalShots = 0
       for (const seg of segs) {
         const gen = db
@@ -43,7 +50,7 @@ export function createExportService(deps: { getDb: (path: string) => DatabaseSyn
         const shots = db.prepare('SELECT COUNT(*) AS c FROM shot WHERE segment_id = ?').get(String(seg['id'])) as { c: number }
         totalShots += Number(shots.c)
         list.push(
-          `| ${seg['no']} | v${gen?.version ?? '—'} | ${gen?.file ?? '未生成'} | ${Number(seg['actual_sec']).toFixed(2)}s | ${
+          `| ${seg['episode_no']} | ${seg['no']} | v${gen?.version ?? '—'} | ${gen?.file ?? '未生成'} | ${Number(seg['actual_sec']).toFixed(2)}s | ${
             appr?.verdict ?? '待审'
           } |`
         )
@@ -63,7 +70,7 @@ export function createExportService(deps: { getDb: (path: string) => DatabaseSyn
       files.push(voiceFile)
 
       // 时间码表
-      const csv: string[] = ['段,镜,起始s,结束s,时长s,景别,机位,画面,台词,说话人']
+      const csv: string[] = ['集,段,镜,起始s,结束s,时长s,景别,机位,画面,台词,说话人']
       for (const seg of segs) {
         const shots = db.prepare('SELECT * FROM shot WHERE segment_id = ? ORDER BY no').all(String(seg['id'])) as Record<string, unknown>[]
         let cursor = 0
@@ -73,6 +80,7 @@ export function createExportService(deps: { getDb: (path: string) => DatabaseSyn
           const esc = (v: unknown): string => `"${String(v ?? '').replace(/"/g, '""')}"`
           csv.push(
             [
+              seg['episode_no'],
               seg['no'],
               s['no'],
               start.toFixed(2),

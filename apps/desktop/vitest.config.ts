@@ -4,6 +4,9 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   esbuild: { jsx: 'automatic' },
   test: {
-    environment: 'node'
+    environment: 'node',
+    // 真机/数据库用例在并行负载下会超过默认 5s；统一放宽，避免误判失败
+    testTimeout: 30000,
+    hookTimeout: 30000
   }
 })

@@ -10,7 +10,7 @@ export default tseslint.config(
   {
     files: ['scripts/**/*.{js,mjs,cjs}'],
     languageOptions: {
-      globals: { process: 'readonly', console: 'readonly', require: 'readonly', module: 'readonly', __dirname: 'readonly', setTimeout: 'readonly', fetch: 'readonly', WebSocket: 'readonly', URL: 'readonly' }
+      globals: { process: 'readonly', console: 'readonly', Buffer: 'readonly', require: 'readonly', module: 'readonly', __dirname: 'readonly', setTimeout: 'readonly', fetch: 'readonly', WebSocket: 'readonly', URL: 'readonly' }
     },
     rules: { 'no-console': 'off', 'no-empty': ['error', { allowEmptyCatch: true }] }
   },

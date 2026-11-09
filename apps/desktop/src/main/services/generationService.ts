@@ -4,11 +4,20 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { assertSegmentScene } from './assetService'
-import { resolveEpisode, resolveSegmentRef } from './episodeService'
+import { isDefaultEpisode, resolveEpisode, resolveSegmentRef } from './episodeService'
+import {
+  generationSegmentDir,
+  legacySegmentDir,
+  videoVersionFromName
+} from './generationPaths'
 
 export interface GenerationTask {
   id: string
   segmentNo: number
+  /** 任务归属的集；旧行/手工插入的行可能为空，写入时按默认集兜底 */
+  episodeId: string | null
+  /** 集号（落盘目录 第NN集 用）；取不到时空，执行器按默认集兜底 */
+  episodeNo: number | null
   version: number
   state: string
   provider: string
@@ -29,6 +38,9 @@ export interface GenerationCost {
 export type GenerationExecutor = (task: {
   id: string
   segmentNo: number
+  /** 归属集：落盘路径与用量记账都用它 */
+  episodeId: string | null
+  episodeNo: number | null
   version: number
   prompt: string
   references: string[]
@@ -77,6 +89,8 @@ export function createGenerationService(deps: {
     return {
       id: String(row['id']),
       segmentNo: Number(row['segment_no'] ?? 0),
+      episodeId: row['episode_ref'] === null || row['episode_ref'] === undefined ? null : String(row['episode_ref']),
+      episodeNo: row['episode_no'] === null || row['episode_no'] === undefined ? null : Number(row['episode_no']),
       version: Number(row['version']),
       state: String(row['state']),
       provider: String(row['provider']),
@@ -92,7 +106,12 @@ export function createGenerationService(deps: {
   function query(db: DatabaseSync, where = '', params: (string | number | null)[] = []): GenerationTask[] {
     const rows = db
       .prepare(
-        `SELECT g.*, s.no AS segment_no FROM generation g JOIN segment s ON s.id = g.segment_id ${where} ORDER BY g.rowid`
+        `SELECT g.*, s.no AS segment_no, e.no AS episode_no,
+                COALESCE(g.episode_id, s.episode_id) AS episode_ref
+         FROM generation g
+         JOIN segment s ON s.id = g.segment_id
+         LEFT JOIN episode e ON e.id = COALESCE(g.episode_id, s.episode_id)
+         ${where} ORDER BY g.rowid`
       )
       .all(...params) as Record<string, unknown>[]
     return rows.map(rowToTask)
@@ -186,19 +205,42 @@ export function createGenerationService(deps: {
     versions({ projectPath, episodeId, segmentNo }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const ref = resolveSegmentRef(db, segmentNo, episodeId)
       // 指定集时先确认该集确有这一段，避免跨集同号段查错集
-      if (episodeId && !resolveSegmentRef(db, segmentNo, episodeId)) {
-        throw appError('validate', 'NOT_FOUND', `第 ${segmentNo} 段不在该集`)
+      if (!ref) {
+        if (episodeId) throw appError('validate', 'NOT_FOUND', `第 ${segmentNo} 段不在该集`)
+        return []
       }
-      const dir = join(projectPath, '生成', `段${String(segmentNo).padStart(2, '0')}`)
-      if (!existsSync(dir)) return []
-      return readdirSync(dir)
-        .filter((f) => /^段\d+-V\d+\.(mp4|webm|mov)$/i.test(f))
-        .map((f) => {
-          const m = /-V(\d+)\./i.exec(f)
-          return { file: `生成/段${String(segmentNo).padStart(2, '0')}/${f}`, version: Number(m?.[1] ?? 0), bytes: statSync(join(dir, f)).size }
-        })
-        .sort((a, b) => a.version - b.version)
+      const episode = resolveEpisode(db, ref.episodeId)
+      const seen = new Set<string>()
+      const found: { file: string; version: number; bytes: number }[] = []
+      const add = (rel: string, version: number): void => {
+        const abs = join(projectPath, rel)
+        if (!existsSync(abs)) return
+        const key = process.platform === 'win32' ? abs.toLowerCase() : abs
+        if (seen.has(key)) return
+        seen.add(key)
+        found.push({ file: rel, version, bytes: statSync(abs).size })
+      }
+      const scanDir = (relDir: string): void => {
+        const dir = join(projectPath, relDir)
+        if (!existsSync(dir)) return
+        for (const f of readdirSync(dir)) {
+          const version = videoVersionFromName(f)
+          if (version === null) continue
+          add(`${relDir}/${f}`, version)
+        }
+      }
+      // 1) DB 记录的相对路径优先：旧项目指向 生成/段NN/...，新项目指向 生成/第NN集/段NN/...
+      const rows = db
+        .prepare("SELECT version, file FROM generation WHERE segment_id = ? AND file IS NOT NULL AND file <> '' ORDER BY version")
+        .all(ref.id) as { version: number; file: string }[]
+      for (const row of rows) add(row.file, Number(row.version))
+      // 2) 本集新目录：DB 行被清掉/文件是外部写入时仍能读回
+      scanDir(generationSegmentDir(ref.episodeNo, segmentNo))
+      // 3) 旧扁平目录兜底（只对默认集：v13 之前的多集项目只有默认集用过旧路径）
+      if (episode && isDefaultEpisode(db, episode)) scanDir(legacySegmentDir(segmentNo))
+      return found.sort((a, b) => a.version - b.version)
     },
 
     recover({ projectPath }) {
@@ -288,6 +330,8 @@ export function createGenerationService(deps: {
         return {
           id: task.id,
           segmentNo: task.segmentNo,
+          episodeId: task.episodeId,
+          episodeNo: task.episodeNo,
           version: task.version,
           prompt: String(req['prompt'] ?? ''),
           references: (req['references'] as string[] | undefined) ?? [],

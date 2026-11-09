@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { appError } from '@dc/contracts'
+import type { Episode } from '@dc/contracts'
+import { isDefaultEpisode, resolveEpisode } from './episodeService'
 import type { LlmLike, ScriptService } from './scriptService'
 import type { StoryboardService } from './storyboardService'
 import type { PromptService } from './promptService'
@@ -53,11 +55,25 @@ export interface AgentService {
     projectPath: string
     message: string
     llm: LlmLike
+    /** 当前集；不传 = 默认集（第 1 集），旧调用行为不变 */
+    episodeId?: string
   }): Promise<{ reply: string; proposal: AgentProposal | null; plan: AgentPlanStep[] | null }>
   paidAuth(input: { projectPath: string }): PaidAuth
   grantPaid(input: { projectPath: string; mode: Exclude<PaidAuthMode, 'none'>; times?: number }): PaidAuth
-  execute(input: { projectPath: string; tool: string; args: Record<string, unknown> }): Promise<{ summary: string }>
-  runPlan(input: { projectPath: string; steps: AgentPlanStep[]; runId?: string }): Promise<AgentPlanOutcome>
+  execute(input: {
+    projectPath: string
+    tool: string
+    args: Record<string, unknown>
+    /** 当前集；不传 = 默认集（第 1 集），旧调用行为不变 */
+    episodeId?: string
+  }): Promise<{ summary: string }>
+  runPlan(input: {
+    projectPath: string
+    steps: AgentPlanStep[]
+    runId?: string
+    /** 当前集；计划里每一步都落在这一集 */
+    episodeId?: string
+  }): Promise<AgentPlanOutcome>
   /** 请求停止正在执行的计划；执行前会检查该标志，停止后不再执行剩余步骤 */
   cancelPlan(input: { projectPath: string; runId?: string }): { cancelled: boolean }
   history(input: { projectPath: string }): AgentTurn[]
@@ -102,7 +118,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
     write: true,
     cost: true,
     desc: '调用生图接口生成一张图（付费/计费操作，必须已授权）',
-    args: { prompt: '画面描述（字符串）' }
+    args: { prompt: '画面描述（字符串）', segmentNo: '可选，取本集某段的参考图（数字）' }
   },
   {
     name: 'generate_video',
@@ -186,9 +202,19 @@ interface AssetGap {
   reason: string
 }
 
+/** 集内段过滤：不传集 = 全项目（旧行为）；`OR episode_id IS NULL` 只兜底 v11 之前的手工旧行 */
+function episodeSegFilter(episode: Episode | null): { sql: string; params: string[] } {
+  return episode
+    ? { sql: 'WHERE (s.episode_id = ? OR s.episode_id IS NULL)', params: [episode.id] }
+    : { sql: '', params: [] }
+}
+
 /** 缺图段：未绑定参考图，或绑定的资产没有图片 */
-function assetGaps(db: Db): AssetGap[] {
-  const segs = db.prepare('SELECT no, "cast" FROM segment ORDER BY no').all() as { no: number; cast: string | null }[]
+function assetGaps(db: Db, episode: Episode | null = null): AssetGap[] {
+  const filter = episodeSegFilter(episode)
+  const segs = db
+    .prepare(`SELECT s.no, s."cast" FROM segment s ${filter.sql} ORDER BY s.no`)
+    .all(...filter.params) as { no: number; cast: string | null }[]
   const gaps: AssetGap[] = []
   for (const seg of segs) {
     const cast = parseCast(seg.cast)
@@ -221,12 +247,15 @@ interface VoiceGap {
 }
 
 /** 缺音色样本：有台词但无可用样本（≥2s）的角色；NPC 按规则不分配，单列提示 */
-function voiceGaps(db: Db): VoiceGap {
+function voiceGaps(db: Db, episode: Episode | null = null): VoiceGap {
+  const filter = episodeSegFilter(episode)
   const speakers = db
     .prepare(
-      "SELECT speaker, COUNT(*) AS lines FROM shot WHERE speaker IS NOT NULL AND speaker <> '' AND speaker <> '未知' GROUP BY speaker"
+      `SELECT sh.speaker, COUNT(*) AS lines FROM shot sh JOIN segment s ON s.id = sh.segment_id
+       ${filter.sql ? `${filter.sql} AND` : 'WHERE'} sh.speaker IS NOT NULL AND sh.speaker <> '' AND sh.speaker <> '未知'
+       GROUP BY sh.speaker`
     )
-    .all() as { speaker: string; lines: number }[]
+    .all(...filter.params) as { speaker: string; lines: number }[]
   const usable = new Set(
     (
       db.prepare('SELECT character_id, sample_path, duration_s FROM voice_profile').all() as {
@@ -282,27 +311,62 @@ export function createAgentService(deps: {
   storyboard: StoryboardService
   prompt: PromptService
   llmFor?: () => LlmLike
-  image?: { generate(input: { projectPath: string; prompt: string; segmentNo?: number }): Promise<{ path: string }> }
-  videoRun?: (projectPath: string, args: { segmentFrom: number; segmentTo: number }) => Promise<{ processed: number; failed: number }>
+  image?: {
+    generate(input: {
+      projectPath: string
+      prompt: string
+      segmentNo?: number
+      /** 当前集：按集解析段参考图；不传 = 默认集 */
+      episodeId?: string
+    }): Promise<{ path: string }>
+  }
+  videoRun?: (
+    projectPath: string,
+    args: { segmentFrom: number; segmentTo: number; episodeId?: string }
+  ) => Promise<{ processed: number; failed: number }>
 }): AgentService {
-  function snapshot(projectPath: string): string {
+  function snapshot(projectPath: string, episodeId?: string): string {
     const db = dbOf(projectPath)
-    const seg = db.prepare('SELECT no, requested_sec, status FROM segment ORDER BY no').all() as {
-      no: number
-      requested_sec: number | null
-      status: string
-    }[]
-    const shots = Number((db.prepare('SELECT COUNT(*) AS c FROM shot').get() as { c: number }).c)
-    const prompts = Number((db.prepare('SELECT COUNT(DISTINCT segment_id) AS c FROM prompt_rev').get() as { c: number }).c)
-    const gens = Number((db.prepare("SELECT COUNT(*) AS c FROM generation WHERE state = 'done'").get() as { c: number }).c)
+    const episode = resolveEpisode(db, episodeId)
+    const filter = episodeSegFilter(episode)
+    const seg = db
+      .prepare(`SELECT s.no, s.requested_sec, s.status FROM segment s ${filter.sql} ORDER BY s.no`)
+      .all(...filter.params) as { no: number; requested_sec: number | null; status: string }[]
+    const shots = Number(
+      (
+        db
+          .prepare(`SELECT COUNT(*) AS c FROM shot sh JOIN segment s ON s.id = sh.segment_id ${filter.sql}`)
+          .get(...filter.params) as { c: number }
+      ).c
+    )
+    const prompts = Number(
+      (
+        db
+          .prepare(
+            `SELECT COUNT(DISTINCT pr.segment_id) AS c FROM prompt_rev pr JOIN segment s ON s.id = pr.segment_id ${filter.sql}`
+          )
+          .get(...filter.params) as { c: number }
+      ).c
+    )
+    const gens = Number(
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS c FROM generation g JOIN segment s ON s.id = g.segment_id
+             ${filter.sql ? `${filter.sql} AND` : 'WHERE'} g.state = 'done'`
+          )
+          .get(...filter.params) as { c: number }
+      ).c
+    )
     const assets = Number((db.prepare('SELECT COUNT(*) AS c FROM asset').get() as { c: number }).c)
-    const gaps = assetGaps(db)
+    const gaps = assetGaps(db, episode)
     const voices = Number((db.prepare('SELECT COUNT(*) AS c FROM voice_profile').get() as { c: number }).c)
-    const vg = voiceGaps(db)
+    const vg = voiceGaps(db, episode)
     const lines = [
+      episode ? `当前集：第 ${String(episode.no).padStart(2, '0')} 集「${episode.title}」` : '当前集：未指定',
       `段数 ${seg.length}，镜数 ${shots}，有提示词的段 ${prompts}，成片 ${gens}`,
-      `资产 ${assets} 张；缺图段：${gaps.length ? gaps.map((g) => `段${g.segmentNo}（${g.reason}）`).join('、') : '无'}`,
-      `音色 ${voices} 个；缺样本角色：${
+      `资产 ${assets} 张（项目级共享）；本集缺图段：${gaps.length ? gaps.map((g) => `段${g.segmentNo}（${g.reason}）`).join('、') : '无'}`,
+      `音色 ${voices} 个；本集缺样本角色：${
         vg.missing.length ? vg.missing.map((m) => `${m.character}（${m.lines} 句）`).join('、') : '无'
       }${vg.npcSkipped.length ? `；NPC 不分配：${vg.npcSkipped.join('、')}` : ''}`
     ]
@@ -318,15 +382,55 @@ export function createAgentService(deps: {
     return db
   }
 
-  function runReadOnly(projectPath: string, tool: string, args: Record<string, unknown>): string {
-    if (tool === 'project_status') return snapshot(projectPath)
+  /** 读本集剧本正文：优先该集的 script_doc；默认集仍可回退到旧的扁平 剧本/正文.md */
+  function readScriptText(
+    db: Db,
+    projectPath: string,
+    episode: Episode | null
+  ): { ok: true; text: string } | { ok: false; message: string } {
+    if (!episode) return { ok: false, message: '还没有导入剧本正文。' }
+    const row = db
+      .prepare(
+        'SELECT structured FROM script_doc WHERE (episode_id = ? OR episode_id IS NULL) AND structured IS NOT NULL ORDER BY rowid DESC LIMIT 1'
+      )
+      .get(episode.id) as { structured: string } | undefined
+    if (row) {
+      try {
+        const parsed = JSON.parse(String(row.structured)) as { raw?: unknown }
+        const text = typeof parsed.raw === 'string' ? parsed.raw.trim() : ''
+        if (text) return { ok: true, text }
+      } catch {
+        /* 坏数据回退到下面的默认集文件 */
+      }
+    }
+    if (!isDefaultEpisode(db, episode)) {
+      return { ok: false, message: `第 ${episode.no} 集还没有导入剧本。` }
+    }
+    const file = join(projectPath, '剧本', '正文.md')
+    if (!existsSync(file)) return { ok: false, message: '还没有导入剧本正文。' }
+    const text = readFileSync(file, 'utf-8').trim()
+    if (!text) return { ok: false, message: '剧本正文为空。' }
+    return { ok: true, text }
+  }
+
+  function runReadOnly(
+    projectPath: string,
+    tool: string,
+    args: Record<string, unknown>,
+    episodeId?: string
+  ): string {
+    if (tool === 'project_status') return snapshot(projectPath, episodeId)
     const db = dbOf(projectPath)
+    const episode = resolveEpisode(db, episodeId)
+    const filter = episodeSegFilter(episode)
     if (tool === 'list_segments') {
       const rows = db
         .prepare(
-          'SELECT s.no, s.requested_sec, s.status, s."cast", (SELECT COUNT(*) FROM shot WHERE segment_id = s.id) AS shots FROM segment s ORDER BY s.no'
+          `SELECT s.no, s.requested_sec, s.status, s."cast",
+                  (SELECT COUNT(*) FROM shot WHERE segment_id = s.id) AS shots
+           FROM segment s ${filter.sql} ORDER BY s.no`
         )
-        .all() as { no: number; requested_sec: number | null; status: string; cast: string | null; shots: number }[]
+        .all(...filter.params) as { no: number; requested_sec: number | null; status: string; cast: string | null; shots: number }[]
       if (!rows.length) return '还没有分段。'
       return rows
         .map(
@@ -336,22 +440,20 @@ export function createAgentService(deps: {
         .join('\n')
     }
     if (tool === 'read_script') {
-      const file = join(projectPath, '剧本', '正文.md')
-      if (!existsSync(file)) return '还没有导入剧本正文。'
-      const text = readFileSync(file, 'utf-8').trim()
-      if (!text) return '剧本正文为空。'
-      return `${text.slice(0, 2000)}${text.length > 2000 ? '\n……（已截断，仅显示前 2000 字）' : ''}`
+      const read = readScriptText(db, projectPath, episode)
+      if (!read.ok) return read.message
+      return `${read.text.slice(0, 2000)}${read.text.length > 2000 ? '\n……（已截断，仅显示前 2000 字）' : ''}`
     }
     if (tool === 'asset_gap') {
       const raw = args['segmentNo']
       const only = raw === undefined || raw === null || raw === '' ? null : Number(raw)
       if (only !== null && !Number.isFinite(only)) throw appError('validate', 'VALIDATION', '段号必须是数字')
-      const gaps = assetGaps(db).filter((g) => only === null || g.segmentNo === only)
+      const gaps = assetGaps(db, episode).filter((g) => only === null || g.segmentNo === only)
       if (!gaps.length) return only === null ? '缺图段：无' : `段${only} 不缺参考图。`
       return [`缺图段 ${gaps.length} 处：`, ...gaps.map((g) => `- 段${g.segmentNo}：${g.reason}`)].join('\n')
     }
     if (tool === 'voice_gap') {
-      const vg = voiceGaps(db)
+      const vg = voiceGaps(db, episode)
       const lines = [
         vg.missing.length
           ? `缺样本角色 ${vg.missing.length} 个：${vg.missing.map((m) => `${m.character}（${m.lines} 句）`).join('、')}`
@@ -412,11 +514,16 @@ export function createAgentService(deps: {
     projectPath: string
     tool: string
     args: Record<string, unknown>
+    episodeId?: string
   }): Promise<{ summary: string }> {
-    const { projectPath, tool, args } = input
+    const { projectPath, tool, args, episodeId } = input
     const spec = AGENT_TOOLS.find((t) => t.name === tool)
     if (!spec) throw appError('validate', 'VALIDATION', `未知工具：${tool}`)
-    if (!spec.write) return { summary: runReadOnly(projectPath, tool, args) }
+    // 先定集：显式集不存在直接报错，避免写操作落到默认集
+    const db = dbOf(projectPath)
+    const episode = resolveEpisode(db, episodeId)
+    const scopedEpisodeId = episode?.id
+    if (!spec.write) return { summary: runReadOnly(projectPath, tool, args, scopedEpisodeId) }
     if (spec.cost) {
       const a = authOf(projectPath)
       if (a.mode === 'none') {
@@ -424,25 +531,50 @@ export function createAgentService(deps: {
       }
     }
     if (tool === 'extract_script') {
-      const r = await deps.script.extract({ projectPath, llm: deps.llmFor ? deps.llmFor() : (null as never) })
+      const r = await deps.script.extract({
+        projectPath,
+        episodeId: scopedEpisodeId,
+        llm: deps.llmFor ? deps.llmFor() : (null as never)
+      })
       return { summary: `抽取完成：人物 ${r.characters.length}，台词 ${r.dialogue.length}` }
     }
     if (tool === 'generate_storyboard') {
-      const r = await deps.storyboard.generate({ projectPath, llm: deps.llmFor ? deps.llmFor() : (null as never), mode: 'all' })
+      const r = await deps.storyboard.generate({
+        projectPath,
+        episodeId: scopedEpisodeId,
+        llm: deps.llmFor ? deps.llmFor() : (null as never),
+        mode: 'all'
+      })
       return { summary: `分镜完成：${r.segments ?? 0} 段` }
     }
     if (tool === 'rewrite_prompt') {
       const no = Number(args['no'])
       const instruction = String(args['instruction'] ?? '')
       if (!no || !instruction) throw appError('validate', 'VALIDATION', '需要段号与改写要求')
-      const r = await deps.prompt.rewrite({ projectPath, no, instruction, llm: deps.llmFor ? deps.llmFor() : (null as never) })
+      const r = await deps.prompt.rewrite({
+        projectPath,
+        episodeId: scopedEpisodeId,
+        no,
+        instruction,
+        llm: deps.llmFor ? deps.llmFor() : (null as never)
+      })
       return { summary: `第 ${r.no} 段已改写为 rev${r.rev}` }
     }
     if (tool === 'generate_image') {
       const prompt = String(args['prompt'] ?? '').trim()
       if (!prompt) throw appError('validate', 'VALIDATION', '需要图片描述 prompt')
       if (!deps.image) throw appError('local', 'NOT_FOUND', '未配置生图通道')
-      const r = await deps.image.generate({ projectPath, prompt })
+      const rawSeg = args['segmentNo']
+      const segmentNo = rawSeg === undefined || rawSeg === null || rawSeg === '' ? undefined : Number(rawSeg)
+      if (segmentNo !== undefined && !Number.isFinite(segmentNo)) {
+        throw appError('validate', 'VALIDATION', '段号必须是数字')
+      }
+      const r = await deps.image.generate({
+        projectPath,
+        prompt,
+        ...(segmentNo !== undefined ? { segmentNo } : {}),
+        ...(scopedEpisodeId ? { episodeId: scopedEpisodeId } : {})
+      })
       consumeAuth(projectPath)
       return { summary: `已生成图片：${r.path}` }
     }
@@ -451,7 +583,11 @@ export function createAgentService(deps: {
       const to = Number(args['segmentTo'])
       if (!from || !to || to < from) throw appError('validate', 'VALIDATION', '需要段范围（segmentFrom/segmentTo）')
       if (!deps.videoRun) throw appError('local', 'NOT_FOUND', '未配置视频通道')
-      const r = await deps.videoRun(projectPath, { segmentFrom: from, segmentTo: to })
+      const r = await deps.videoRun(projectPath, {
+        segmentFrom: from,
+        segmentTo: to,
+        ...(scopedEpisodeId ? { episodeId: scopedEpisodeId } : {})
+      })
       consumeAuth(projectPath)
       return { summary: `视频批次完成：成功 ${r.processed}，失败 ${r.failed}` }
     }
@@ -489,7 +625,7 @@ export function createAgentService(deps: {
       return requestStop(projectPath, runId)
     },
 
-    async chat({ projectPath, message, llm }) {
+    async chat({ projectPath, message, llm, episodeId }) {
       if (!message.trim()) throw appError('validate', 'VALIDATION', '消息不能为空')
       // 停止指令不交给 LLM：直接置取消标志，正在执行的计划会在下一步骤前停下
       if (isStopCommand(message)) {
@@ -504,9 +640,15 @@ export function createAgentService(deps: {
       }
       if (!llm.complete) throw appError('run', 'PROVIDER_ERROR', '当前 LLM 不支持对话')
       const turns = loadTurns(projectPath)
-      const snap = snapshot(projectPath)
+      const db = dbOf(projectPath)
+      const episode = resolveEpisode(db, episodeId)
+      const snap = snapshot(projectPath, episodeId)
+      const episodeLine = episode
+        ? `当前集：第 ${String(episode.no).padStart(2, '0')} 集「${episode.title}」。所有工具（读写、缺图/缺音色检查、生图/生视频）都作用在这一集，用户说的段号都是本集段号。`
+        : '当前集：未指定（默认第 1 集）。'
       const system = [
         '你是导演台的执行助手。只回答与本项目生产有关的问题。',
+        episodeLine,
         '可用工具：',
         toolListText(),
         '规则：',
@@ -515,6 +657,7 @@ export function createAgentService(deps: {
         '3. 生图/视频属于付费工具（generate_image / generate_video），可以提议，但执行必须用户授权；不要假装已执行。',
         '4. 写操作只在用户确认后执行，不要在 reply 里假装已经执行。',
         '5. 需要判断缺图或缺音色时，先调只读工具 asset_gap / voice_gap 检查，再给出下一步建议。',
+        '6. 用户问「当前第几集」时，直接按上面「当前集」回答，不要猜。',
         '软件使用教程（用户问怎么用、在哪操作时按下面回答，不要编造功能）：',
         '- 项目：首页新建/打开；数据全部存本地。',
         '- 剧本：导入 txt/md 或载入内置测试剧本 → 结构化抽取（角色/场景/台词/道具提示词/年代国家）。',
@@ -563,9 +706,12 @@ export function createAgentService(deps: {
       return executeTool(input)
     },
 
-    async runPlan({ projectPath, steps, runId }) {
+    async runPlan({ projectPath, steps, runId, episodeId }) {
       if (!steps.length) throw appError('validate', 'VALIDATION', '计划为空')
       if (steps.length > 6) throw appError('validate', 'VALIDATION', '一个计划最多 6 步')
+      // 计划开始就锁定集：中途切集不影响已经在跑的计划
+      const planEpisode = resolveEpisode(dbOf(projectPath), episodeId)
+      const scopedEpisodeId = planEpisode?.id
       const id = runId?.trim() || randomUUID()
       const running = activeRuns.get(projectPath)
       if (running && running !== id) throw appError('validate', 'VALIDATION', '已有计划正在执行，请先停止当前计划')
@@ -596,7 +742,7 @@ export function createAgentService(deps: {
             break
           }
           try {
-            const r = await executeTool({ projectPath, tool: step.tool, args: step.args })
+            const r = await executeTool({ projectPath, tool: step.tool, args: step.args, episodeId: scopedEpisodeId })
             results.push({ ...stepResult, ok: true, state: 'done', summary: r.summary })
           } catch (e) {
             results.push({ ...stepResult, summary: errorText(e) })

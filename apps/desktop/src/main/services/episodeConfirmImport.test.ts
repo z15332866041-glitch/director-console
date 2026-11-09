@@ -157,3 +157,102 @@ describe('script.importEpisodesConfirm（确认落库 + 幂等）', () => {
     projects.close({ path: project.path })
   })
 })
+
+describe('script.importEpisodesConfirm（合并集）', () => {
+  /** 合并前两集：集号取第一个，标题沿用第一集，正文空行拼接 */
+  function mergedItems(preview: Awaited<ReturnType<typeof setup>>['preview']) {
+    const first = preview.episodes[0]!
+    const second = preview.episodes[1]!
+    const third = preview.episodes[2]!
+    return {
+      mergedText: `${first.text}\n\n${second.text}`,
+      items: [
+        { no: first.no, title: first.title, text: `${first.text}\n\n${second.text}` },
+        { no: third.no, title: third.title, text: third.text }
+      ]
+    }
+  }
+
+  it('合并 2 集→1 集：集数、正文顺序与字数都正确', async () => {
+    const { projects, project, script, preview } = await setup()
+    const { mergedText, items } = mergedItems(preview)
+    const result = script.importEpisodesConfirm({ projectPath: project.path, episodes: items })
+
+    expect(result.episodes).toHaveLength(2)
+    expect(result.episodes.map((e) => e.no)).toEqual([1, 3])
+    expect(result.episodes[0]!.chars).toBe(mergedText.length)
+
+    const episodes = episodeRows(projects, project.path)
+    expect(episodes.map((e) => e.no)).toEqual([1, 3])
+
+    const file = readFileSync(join(project.path, '剧本', '集', '第01集.md'), 'utf-8')
+    expect(file).toContain('便利店门口')
+    expect(file).toContain('街道')
+    // 顺序：第一集正文在前，第二集在后
+    expect(file.indexOf('便利店门口')).toBeLessThan(file.indexOf('街道'))
+    expect(file.length).toBe(mergedText.length)
+
+    // 第 2 集（原第 3 集）没有被合并进来
+    const thirdFile = readFileSync(join(project.path, '剧本', '集', '第03集.md'), 'utf-8')
+    expect(thirdFile).toContain('巷口')
+    expect(thirdFile).not.toContain('街道')
+    projects.close({ path: project.path })
+  })
+
+  it('合并后再确认同集号：更新而不是重复建集', async () => {
+    const { projects, project, script, preview } = await setup()
+    const { items } = mergedItems(preview)
+    const first = script.importEpisodesConfirm({ projectPath: project.path, episodes: items })
+    const second = script.importEpisodesConfirm({
+      projectPath: project.path,
+      episodes: items.map((item) => ({ ...item, title: `${item.title}（合并版）` }))
+    })
+
+    expect(second.episodes.map((e) => e.id)).toEqual(first.episodes.map((e) => e.id))
+    expect(second.episodes[0]?.title).toBe('第1集 开端（合并版）')
+    const episodes = episodeRows(projects, project.path)
+    expect(episodes).toHaveLength(2)
+
+    const db = projects.getDb(project.path)!
+    const docs = db.prepare('SELECT COUNT(*) AS c FROM script_doc WHERE structured IS NOT NULL').get() as {
+      c: number
+    }
+    expect(docs.c).toBe(2)
+    projects.close({ path: project.path })
+  })
+
+  it('合并后的集号与同批其它集冲突时报中文错误且不写库', async () => {
+    const { projects, project, script, preview } = await setup()
+    const { mergedText, items } = mergedItems(preview)
+    // 模拟合并结果集号没有收敛：第 1 集同时出现两次
+    const conflictItems = [...items, { no: 1, title: '重复的第一集', text: mergedText }]
+    expect(() => script.importEpisodesConfirm({ projectPath: project.path, episodes: conflictItems })).toThrow(
+      /集号重复：第 1 集；同一批里每集只能出现一次，合并后的集号不能与其它集冲突/
+    )
+    expect(episodeRows(projects, project.path)).toHaveLength(1)
+    projects.close({ path: project.path })
+  })
+
+  it('合并后的超长正文不截断', async () => {
+    const { projects, project, script } = await setup()
+    const longA = `第1集 长正文\n第1场 门口\n${'甲'.repeat(60000)}`
+    const longB = `第2集 长正文\n第1场 街道\n${'乙'.repeat(60000)}`
+    const mergedText = `${longA}\n\n${longB}`
+    const result = script.importEpisodesConfirm({
+      projectPath: project.path,
+      episodes: [{ no: 1, title: '合并长文', text: mergedText }]
+    })
+    expect(result.episodes[0]!.chars).toBe(mergedText.length)
+
+    const db = projects.getDb(project.path)!
+    const row = db
+      .prepare('SELECT structured FROM script_doc WHERE structured IS NOT NULL ORDER BY rowid DESC LIMIT 1')
+      .get() as { structured: string }
+    const parsed = JSON.parse(row.structured) as { raw: string; stats: { chars: number } }
+    expect(parsed.raw.length).toBe(mergedText.length)
+    expect(parsed.stats.chars).toBe(mergedText.length)
+    const file = readFileSync(join(project.path, '剧本', '集', '第01集.md'), 'utf-8')
+    expect(file.length).toBe(mergedText.length)
+    projects.close({ path: project.path })
+  })
+})

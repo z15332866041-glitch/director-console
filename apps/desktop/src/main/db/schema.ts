@@ -464,6 +464,18 @@ const REF_OVERRIDE_SQL = `
 ALTER TABLE segment ADD COLUMN ref_override TEXT;
 `
 
+/**
+ * 用量按集（v13）：
+ * - usage_log 增加 episode_id，记这条账是哪个集产生的；
+ * - 可空：迁移前的历史账目无法拆到集，一律 NULL = 「全项目」口径；全局设置/连通性测试也留空；
+ * - 不加外键：删集时把该集账目置 NULL 保留总额（见 episodeService.deleteEpisodeCascade），
+ *   既不丢历史流水，也不会让删集被外键挡住。
+ */
+const USAGE_EPISODE_SQL = `
+ALTER TABLE usage_log ADD COLUMN episode_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_usage_episode ON usage_log(episode_id, at);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
@@ -476,5 +488,6 @@ export const MIGRATIONS: Migration[] = [
   { version: 9, name: 'voice_design', sql: VOICE_DESIGN_SQL },
   { version: 10, name: 'episode', sql: EPISODE_SQL },
   { version: 11, name: 'segment_unique_per_episode', sql: SEGMENT_UNIQUE_SQL, rebuild: true },
-  { version: 12, name: 'segment_ref_override', sql: REF_OVERRIDE_SQL }
+  { version: 12, name: 'segment_ref_override', sql: REF_OVERRIDE_SQL },
+  { version: 13, name: 'usage_episode', sql: USAGE_EPISODE_SQL }
 ]

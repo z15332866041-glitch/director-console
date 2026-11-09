@@ -14,7 +14,7 @@ const feedbackSchema = project.extend({
   atSec: z.number().nonnegative().nullable().optional()
 })
 
-export function registerPromptChannels(svc: PromptService, getLlm: () => LlmLike): void {
+export function registerPromptChannels(svc: PromptService, getLlm: (episodeId?: string) => LlmLike): void {
   register(IPC.prompt.styles, z.undefined(), () => svc.listStyles())
   register(
     IPC.prompt.render,
@@ -40,7 +40,7 @@ export function registerPromptChannels(svc: PromptService, getLlm: () => LlmLike
   register(
     IPC.prompt.chatEdit,
     project.extend({ no: z.number().int().positive(), instruction: z.string().min(1) }),
-    (input) => svc.rewrite({ ...input, llm: getLlm() })
+    (input) => svc.rewrite({ ...input, llm: getLlm(input.episodeId) })
   )
 
   register(
@@ -56,7 +56,9 @@ export function registerPromptChannels(svc: PromptService, getLlm: () => LlmLike
     project.extend({ no: z.number().int().positive(), genre: SegmentGenreSchema }),
     (input) => svc.setGenre(input)
   )
-  register(IPC.prompt.aiRerunPreview, feedbackSchema, (input) => svc.aiRerunPreview({ ...input, llm: getLlm() }))
+  register(IPC.prompt.aiRerunPreview, feedbackSchema, (input) =>
+    svc.aiRerunPreview({ ...input, llm: getLlm(input.episodeId) })
+  )
   register(
     IPC.prompt.commitRerun,
     feedbackSchema.extend({
