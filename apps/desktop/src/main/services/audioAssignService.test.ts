@@ -127,13 +127,13 @@ describe('audioAssignService 旁白', () => {
     projects.close({ path: project.path })
   })
 
-  it('旁白和主角都没有 10s 样本 → 本段不分配', () => {
+  it('旁白和主角都没有 ≥8s 样本 → 本段不分配', () => {
     const { projects, project, db, assign } = setup()
     db.prepare("DELETE FROM voice_profile WHERE character_id = '小明'").run()
     db.prepare("UPDATE shot SET speaker = '旁白' WHERE id = 'h1'").run()
     const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
     expect(r.clips).toHaveLength(0)
-    expect(r.note).toContain('都没有 ≥10s')
+    expect(r.note).toContain('都没有 ≥8s')
     projects.close({ path: project.path })
   })
 

@@ -29,7 +29,7 @@ describe('allocateAudioRefs', () => {
       [s('a', 5), s('b', 5), s('c', 5), s('d', 5)]
     )
     expect(r.clips).toHaveLength(0)
-    expect(r.note).toContain('没有可用的 10s')
+    expect(r.note).toContain('没有可用的 ≥8s')
   })
 
   it('three or more speakers keep the lead only', () => {
@@ -186,13 +186,13 @@ describe('旁白', () => {
     expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
   })
 
-  it('旁白和主角都没有 10s → 不分配', () => {
+  it('旁白和主角都没有 ≥8s → 不分配', () => {
     const r = allocateAudioRefs(['旁白'], [n('旁白', 5), n('小明', 5, true)], {
       narrator: { useLead: false },
       importance: { 小明: 'lead' }
     })
     expect(r.clips).toHaveLength(0)
-    expect(r.note).toContain('都没有 ≥10s')
+    expect(r.note).toContain('都没有 ≥8s')
   })
 
   it('勾了使用主角音色但主角没有 10s → 不拿旁白样本顶替', () => {
@@ -294,5 +294,27 @@ describe('台词三分类：心声 / 旁白 / 开口对白', () => {
     })
     expect(r.clips).toHaveLength(0)
     expect(r.note).toContain('NPC')
+  })
+})
+
+describe('8s 有效口径', () => {
+  it('8s 样本能分配，且 clip 用真实时长而不是写死 10', () => {
+    const r = allocateAudioRefs(
+      ['小明'],
+      [{ character: '小明', path: 'a.wav', durationSec: 8, isLead: true }],
+      { importance: { 小明: 'lead' } }
+    )
+    expect(r.clips).toHaveLength(1)
+    expect(r.clips[0]?.durationSec).toBe(8)
+    expect(r.totalSec).toBe(8)
+  })
+
+  it('7.9s 不足 8s → 不分配', () => {
+    const r = allocateAudioRefs(
+      ['小明'],
+      [{ character: '小明', path: 'a.wav', durationSec: 7.9, isLead: true }],
+      { importance: { 小明: 'lead' } }
+    )
+    expect(r.clips).toHaveLength(0)
   })
 })

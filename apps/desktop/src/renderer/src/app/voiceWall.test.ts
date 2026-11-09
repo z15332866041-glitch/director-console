@@ -53,11 +53,14 @@ describe('buildVoiceCards', () => {
     expect(cards[0]?.name).toBe('张敏')
   })
 
-  it('10s 徽标口径：10s 有效 / 5s 无效 / 无样本未绑', () => {
+  it('徽标口径：10s / 8s 有效 / 5s 无效 / 无样本未绑', () => {
     const zhao = cards.find((c) => c.name === '赵建飞')
     const zhang = cards.find((c) => c.name === '张敏')
+    const wang = cards.find((c) => c.name === '王芳')
     const liu = cards.find((c) => c.name === '周涛')
     expect(zhao?.badge).toEqual({ text: '10s 音色', tone: 'ok' })
+    expect(wang?.badge).toEqual({ text: '8s 音色', tone: 'ok' })
+    expect(wang?.valid).toBe(true)
     expect(zhang?.badge).toEqual({ text: '5s 无效', tone: 'bad' })
     expect(zhang?.valid).toBe(false)
     expect(liu?.badge).toEqual({ text: '未绑音色', tone: 'none' })
@@ -97,8 +100,8 @@ describe('importanceOf', () => {
 
 describe('filterVoiceCards / voiceSummary', () => {
   it('筛选有效 / 无效 / 未绑 / NPC', () => {
-    expect(filterVoiceCards(cards, 'ok', '').map((c) => c.name)).toEqual(['赵建飞', '路人甲'])
-    expect(filterVoiceCards(cards, 'invalid', '').map((c) => c.name)).toEqual(['张敏', '王芳'])
+    expect(filterVoiceCards(cards, 'ok', '').map((c) => c.name)).toEqual(['赵建飞', '王芳', '路人甲'])
+    expect(filterVoiceCards(cards, 'invalid', '').map((c) => c.name)).toEqual(['张敏'])
     expect(filterVoiceCards(cards, 'none', '').map((c) => c.name)).toEqual(['周涛', '保安'])
     expect(filterVoiceCards(cards, 'npc', '').map((c) => c.name)).toHaveLength(2)
   })
@@ -110,7 +113,7 @@ describe('filterVoiceCards / voiceSummary', () => {
 
   it('汇总口径与卡片一致', () => {
     const s = voiceSummary(cards)
-    expect(s).toEqual({ total: 6, ok: 2, invalid: 2, none: 2, npc: 2 })
+    expect(s).toEqual({ total: 6, ok: 3, invalid: 1, none: 2, npc: 2 })
   })
 })
 

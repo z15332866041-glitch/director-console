@@ -95,11 +95,11 @@ export interface VoiceLike {
   samples: { durationSec: number }[]
 }
 
-/** 缺音色的角色：非 NPC 且没有任何 ≥10s 的样本（10s 或没有）。 */
+/** 缺音色的角色：非 NPC 且没有任何 ≥8s 的样本（8s 或没有）。 */
 export function missingVoiceNames(characters: VoiceLike[]): string[] {
   return characters
     .filter((c) => c.importance !== 'npc')
-    .filter((c) => !c.samples.some((s) => Number(s.durationSec) >= 10))
+    .filter((c) => !c.samples.some((s) => Number(s.durationSec) >= 8))
     .map((c) => c.name)
 }
 

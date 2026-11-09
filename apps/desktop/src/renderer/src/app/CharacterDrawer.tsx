@@ -6,7 +6,7 @@ import { mediaUrl } from '../ui/media'
 import { baseName } from '../ui/format'
 import { Drawer } from '../ui/wallUi'
 import { IMPORTANCE_LABEL, IMPORTANCE_OPTIONS } from '../ui/roleRules'
-import { VOICE_TARGET_SEC, sampleValid } from './characterWall'
+import { VOICE_MIN_SEC, VOICE_RECOMMEND_SEC, VOICE_TARGET_SEC, sampleValid } from './characterWall'
 import type { CharacterLike } from './characterWall'
 import type { AssetLike } from './assetsWall'
 import { PhaseSection } from './PhaseSection'
@@ -198,7 +198,7 @@ export function CharacterDrawer({
     }
     const sec = Number(voiceDuration)
     if (!sampleValid(sec)) {
-      toast.warn(`音色统一 ${VOICE_TARGET_SEC}s：${sec || 0}s 不足 ${VOICE_TARGET_SEC}s，视为无效`)
+      toast.warn(`音色不足 ${VOICE_MIN_SEC}s：${sec || 0}s 视为无效（建议 ${VOICE_RECOMMEND_SEC}s）`)
       return
     }
     setBusy(true)
@@ -244,10 +244,10 @@ export function CharacterDrawer({
   /** 音色面板：角色与旁白共用，旁白只多一个「删除」措辞 */
   const voiceSection = (): React.JSX.Element => (
     <div>
-      <div className="section-title">音色样本（统一 {VOICE_TARGET_SEC}s）</div>
+      <div className="section-title">音色样本（建议 {VOICE_RECOMMEND_SEC}s，≥{VOICE_MIN_SEC}s 有效）</div>
       {row.samples.length === 0 ? (
         row.isNarrator ? null : (
-          <p className="inline-note">还没有音色样本。点底部「上传音色」，{VOICE_TARGET_SEC}s 才有效。</p>
+          <p className="inline-note">还没有音色样本。点底部「上传音色」，≥{VOICE_MIN_SEC}s 才有效。</p>
         )
       ) : (
         <div className="samples">
@@ -291,7 +291,7 @@ export function CharacterDrawer({
             {row.isNarrator ? (row.samples.length ? '替换' : '上传') : '绑定'}
           </Button>
           {!sampleValid(Number(voiceDuration)) ? (
-            <span className="inline-error">不足 {VOICE_TARGET_SEC}s 无效</span>
+            <span className="inline-error">不足 {VOICE_MIN_SEC}s 无效</span>
           ) : null}
         </div>
       ) : null}

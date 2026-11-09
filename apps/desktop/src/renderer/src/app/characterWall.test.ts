@@ -92,16 +92,20 @@ describe('voiceBadge / sampleValid', () => {
     expect(voiceBadge([{ durationSec: 5 }, { durationSec: 10 }])).toEqual({ text: '10s 音色', tone: 'ok' })
   })
 
-  it('< 10s → 标红无效，不能当正常徽标', () => {
+  it('≥ 8s 有效：8s / 9.6s 绿，< 8s 标红', () => {
+    expect(voiceBadge([{ durationSec: 8 }])).toEqual({ text: '8s 音色', tone: 'ok' })
+    expect(voiceBadge([{ durationSec: 9.6 }])).toEqual({ text: '9.6s 音色', tone: 'ok' })
     expect(voiceBadge([{ durationSec: 5 }])).toEqual({ text: '5s 无效', tone: 'bad' })
-    expect(voiceBadge([{ durationSec: 3 }, { durationSec: 8 }])).toEqual({ text: '8s 无效', tone: 'bad' })
+    expect(voiceBadge([{ durationSec: 3 }, { durationSec: 7.9 }])).toEqual({ text: '7.9s 无效', tone: 'bad' })
   })
 
-  it('统一 10s 口径：不足 10s 视为无效', () => {
+  it('阈值 8s：≥8 有效，<8 与空值无效', () => {
+    expect(sampleValid(8)).toBe(true)
+    expect(sampleValid(9.9)).toBe(true)
     expect(sampleValid(10)).toBe(true)
     expect(sampleValid(12)).toBe(true)
+    expect(sampleValid(7.9)).toBe(false)
     expect(sampleValid(5)).toBe(false)
-    expect(sampleValid(9.9)).toBe(false)
     expect(sampleValid(null)).toBe(false)
   })
 })

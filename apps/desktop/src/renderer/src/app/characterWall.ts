@@ -59,7 +59,7 @@ export function characterSummary(list: CharacterLike[]): { total: number; lead: 
   }
 }
 
-/** 音色徽标：口径是「10s 或没有」。
+/** 音色徽标：口径是「≥8s 有效，不足就不给」；10s 为推荐值。
  * - 没有样本 → 未绑音色（灰）
  * - 最长样本 ≥ 10s → 10s 音色（绿）
  * - 只有 < 10s 的样本 → 「Ns 无效」（红）
@@ -69,19 +69,27 @@ export interface VoiceBadge {
   tone: 'ok' | 'none' | 'bad'
 }
 
+/** 徽标里的秒数：整数不带小数，非整数保留一位（9.6s / 8s）。 */
+function secText(seconds: number): string {
+  return Number.isInteger(seconds) ? String(seconds) : seconds.toFixed(1)
+}
+
 export function voiceBadge(samples: { durationSec: number }[]): VoiceBadge {
   if (samples.length === 0) return { text: '未绑音色', tone: 'none' }
   const longest = Math.max(...samples.map((s) => Number(s.durationSec) || 0))
-  if (longest >= VOICE_TARGET_SEC) return { text: `${Math.round(longest)}s 音色`, tone: 'ok' }
+  if (longest >= VOICE_MIN_SEC) return { text: `${secText(longest)}s 音色`, tone: 'ok' }
   if (longest <= 0) return { text: '未绑音色', tone: 'none' }
-  return { text: `${Math.round(longest)}s 无效`, tone: 'bad' }
+  return { text: `${secText(Math.round(longest * 10) / 10)}s 无效`, tone: 'bad' }
 }
 
-/** 统一 10s 口径：小于 10s 的样本在 UI 上标红并视为无效。 */
-export const VOICE_TARGET_SEC = 10
+/** 有效门槛：≥8s 算有音色（建议 10s，但 8s 也接受）。 */
+export const VOICE_MIN_SEC = 8
+/** 推荐上传时长：仍是 10s，但 ≥8s 就有效 */
+export const VOICE_RECOMMEND_SEC = 10
+export const VOICE_TARGET_SEC = VOICE_RECOMMEND_SEC
 
 export function sampleValid(durationSec: number | null | undefined): boolean {
-  return typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec >= VOICE_TARGET_SEC && durationSec <= 15
+  return typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec >= VOICE_MIN_SEC && durationSec <= 15
 }
 
 /** 出场占比条：按段数相对本页最高值取百分比，至少 6% 让条可见。 */

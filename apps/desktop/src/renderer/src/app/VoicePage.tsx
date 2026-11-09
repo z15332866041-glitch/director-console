@@ -179,9 +179,9 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
     setBusy(false)
     if (r.ok) {
       toast.ok(
-        duration >= 10
+        duration >= 8
           ? `已绑定 ${replaceFor} ${duration}s 样本`
-          : `已绑定 ${replaceFor} ${duration}s 样本（不足 10s，视为无效）`
+          : `已绑定 ${replaceFor} ${duration}s 样本（不足 8s，视为无效）`
       )
       setReplaceFor(null)
       setSourcePath('')
@@ -559,7 +559,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
               <input type="checkbox" checked={isLead} onChange={(e) => setIsLead(e.target.checked)} /> 主角
             </label>
           </div>
-          {duration < 10 ? <p className="issue-warn">不足 10s 的样本无效，不参与分配。</p> : null}
+          {duration < 8 ? <p className="issue-warn">不足 8s 的样本无效，不参与分配。</p> : null}
         </div>
       </Drawer>
 
@@ -777,7 +777,7 @@ function VoiceCardTile({
           </Button>
         )}
         <span className="inline-note">
-          {card.npc ? '11s 也无效（NPC）' : card.samples.length === 0 ? '按角色卡生成' : '10s 或没有'}
+          {card.npc ? '11s 也无效（NPC）' : card.samples.length === 0 ? '按角色卡生成' : '≥8s 有效'}
         </span>
       </div>
     </div>

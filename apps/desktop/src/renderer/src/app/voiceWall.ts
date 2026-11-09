@@ -1,5 +1,5 @@
 /** 音色页音频卡的纯逻辑：角色合并、10s 口径、波形模拟。无 DOM。 */
-import { VOICE_TARGET_SEC, voiceBadge } from './characterWall'
+import { VOICE_MIN_SEC, voiceBadge } from './characterWall'
 import type { VoiceBadge } from './characterWall'
 import type { Importance } from '../ui/roleRules'
 
@@ -15,7 +15,7 @@ export interface VoiceCard {
   importance: Importance
   samples: VoiceSampleLike[]
   longest: number
-  /** 有 ≥10s 且 ≤15s 的有效样本 */
+  /** 有 ≥8s 且 ≤15s 的有效样本 */
   valid: boolean
   badge: VoiceBadge
   npc: boolean
@@ -41,7 +41,7 @@ export function buildVoiceCards(input: {
     if (!name || seen.has(name)) continue
     seen.add(name)
     const samples = [...(input.samples[name] ?? [])].sort(
-      (a, b) => Number(b.durationSec >= VOICE_TARGET_SEC) - Number(a.durationSec >= VOICE_TARGET_SEC) || b.durationSec - a.durationSec
+      (a, b) => Number(b.durationSec >= VOICE_MIN_SEC) - Number(a.durationSec >= VOICE_MIN_SEC) || b.durationSec - a.durationSec
     )
     const longest = samples.reduce((m, s) => Math.max(m, Number(s.durationSec) || 0), 0)
     const importance = importanceOf(name, input.importance, samples)
@@ -50,7 +50,7 @@ export function buildVoiceCards(input: {
       importance,
       samples,
       longest,
-      valid: longest >= VOICE_TARGET_SEC && longest <= 15,
+      valid: longest >= VOICE_MIN_SEC && longest <= 15,
       badge: voiceBadge(samples.map((s) => ({ durationSec: s.durationSec }))),
       npc: importance === 'npc'
     })
