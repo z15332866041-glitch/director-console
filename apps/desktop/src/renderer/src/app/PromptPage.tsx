@@ -94,6 +94,9 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const [charOrder, setCharOrder] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState(false)
   const [query, setQuery] = useState('')
+  /** 生成范围：全部 / 当前页 / 指定段；默认不自动生成，必须手动点 */
+  const [renderScope, setRenderScope] = useState<'all' | 'page' | 'segment'>('segment')
+  const [scopeNo, setScopeNo] = useState('')
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(6)
   const [selectedRev, setSelectedRev] = useState<Record<number, number>>({})
@@ -314,13 +317,59 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     }
   }, [projectPath, visible, diffs, episodeId])
 
+  /** 按选择的参数与范围生成提示词；不会在抽取/进页面时自动跑。 */
   const render = async (): Promise<void> => {
     if (!project) return
+    if (renderScope === 'segment') {
+      const no = Number(scopeNo)
+      if (!Number.isInteger(no) || no <= 0) {
+        toast.warn('先填要生成的段号')
+        return
+      }
+      setBusy(true)
+      const r = await window.dc.prompt.render({ projectPath: project.path, ...epScope, styleId, no })
+      setBusy(false)
+      if (r.ok) {
+        toast.ok(`已生成第 ${no} 段`)
+        toastWarnings(r.data.warnings)
+        void load()
+      } else toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    if (renderScope === 'page') {
+      const nos = visible.map((s) => s.no)
+      if (nos.length === 0) return
+      setBusy(true)
+      let done = 0
+      const warnings: string[] = []
+      for (const no of nos) {
+        const r = await window.dc.prompt.render({ projectPath: project.path, ...epScope, styleId, no })
+        if (r.ok) {
+          done++
+          warnings.push(...r.data.warnings)
+        } else {
+          toast.error(`第 ${no} 段失败：${r.error.message}`)
+          break
+        }
+      }
+      setBusy(false)
+      if (done > 0) {
+        toast.ok(`已生成本页 ${done} 段`)
+        if (warnings.length) toastWarnings([...new Set(warnings)])
+        void load()
+      }
+      return
+    }
+    const ok = await confirmDialog(
+      '生成全部段提示词',
+      `将按当前档位、模板重写 ${segments.length} 段，覆盖手改（旧版本保留）。确定继续？`
+    )
+    if (!ok) return
     setBusy(true)
     const r = await window.dc.prompt.render({ projectPath: project.path, ...epScope, styleId })
     setBusy(false)
     if (r.ok) {
-      toast.ok(`已渲染 ${r.data.segments.length} 段（会覆盖手改，旧版本保留在 rev 历史）`)
+      toast.ok(`已生成 ${r.data.segments.length} 段（旧版本保留在 rev 历史）`)
       toastWarnings(r.data.warnings)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
@@ -621,8 +670,23 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
               </option>
             ))}
           </Select>
+          <Select value={renderScope} onChange={(e) => setRenderScope(e.target.value as typeof renderScope)} aria-label="生成范围">
+            <option value="segment">指定段</option>
+            <option value="page">当前页</option>
+            <option value="all">全部段</option>
+          </Select>
+          {renderScope === 'segment' ? (
+            <input
+              className="input"
+              style={{ width: 72 }}
+              placeholder="段号"
+              value={scopeNo}
+              onChange={(e) => setScopeNo(e.target.value.replace(/\D/g, ''))}
+              aria-label="段号"
+            />
+          ) : null}
           <Button type="button" onClick={() => void render()} disabled={busy}>
-            {busy ? '处理中…' : '重新渲染全部段'}
+            {busy ? '生成中…' : renderScope === 'all' ? '生成全部' : renderScope === 'page' ? '生成本页' : '生成这一段'}
           </Button>
           <Button type="button" variant="ghost" onClick={() => void consistency()} disabled={busy}>
             一致性检查
@@ -646,7 +710,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
           共 {segments.length} 段 · 手改 {segments.filter((s) => s.edited).length} 段 · 当前页 {visible.length} 段
         </span>
         <span className="muted" style={{ marginLeft: 'auto' }}>
-          重渲染会覆盖手改，旧版本保留在 rev 历史；单段重跑请用卡片内「重渲染本段」（会先收集反馈）
+          生成范围可选指定段/当前页/全部；覆盖手改时旧版本保留在 rev 历史
         </span>
       </div>
 
@@ -863,7 +927,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                       ) : (
                         <p className="vis-empty" style={{ padding: '12px' }}>
                           {unreviewed
-                            ? '还没有提示词 — 点右上角「重新渲染全部段」生成第一版。'
+                            ? '还没有提示词 — 先在上面选好档位/模板与范围，再点「生成」。'
                             : '该版本正文不在本地缓存；点「对比上一版」可看最近两版差异。'}
                         </p>
                       )}

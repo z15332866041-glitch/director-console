@@ -53,6 +53,10 @@ describe('scriptService', () => {
     expect(out.characters[0]?.name).toBe('小明')
     const got = script.get({ projectPath: project.path }) as { structured: { extraction?: { dialogue: unknown[] } } }
     expect(got.structured.extraction?.dialogue).toHaveLength(1)
+    // 抽取只写结构化数据，不自动生成提示词（提示词由用户在提示词页选参数后手动生成）
+    const db = svc.getDb(project.path)!
+    const revs = db.prepare('SELECT COUNT(*) AS c FROM prompt_rev').get() as { c: number }
+    expect(revs.c).toBe(0)
     svc.close({ path: project.path })
   })
 
