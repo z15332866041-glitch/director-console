@@ -299,7 +299,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       `片段-${sha.slice(0, 8)}`,
       JSON.stringify([]),
       JSON.stringify([{ path: rel, sha256: sha, bytes: bytes.length }]),
-      JSON.stringify({ taskId: created.data, profileId, duration: durationMeta }),
+      JSON.stringify({ taskId: created.data, profileId, duration: durationMeta, aspect: aspectMeta }),
       'ready'
     )
     deps.onUsage?.({
