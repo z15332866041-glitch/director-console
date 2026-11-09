@@ -33,7 +33,7 @@ interface SlotRow {
   nodeId: string
   classType: string
   fieldName: string
-  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'other'
+  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'aspect' | 'other'
   unit?: 'frames' | 'seconds'
   currentValue?: string
 }
@@ -149,6 +149,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     const imageSlots = slots.filter((s) => s.mediaType === 'image')
     const audioSlots = slots.filter((s) => s.mediaType === 'audio')
     const durationSlots = slots.filter((s) => s.mediaType === 'duration')
+    const aspectSlots = slots.filter((s) => s.mediaType === 'aspect')
     if (textSlots.length === 0) return { ok: false, code: 'VALIDATION', message: '档案没有文本槽位' }
     const audioRefs = task.audioRefs ?? []
     if (audioRefs.length > 0 && audioSlots.length === 0) {
@@ -227,6 +228,20 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
         frames: goal.frames,
         durationSlots: durationSlots.length
       })
+    }
+
+    // 画幅槽：项目比例（16:9 / 9:16 / 21:9 / 3:4）注入工作流；没有槽位就沿用工作流自带比例
+    let aspectMeta: Record<string, unknown>
+    const projectAspect = (db.prepare('SELECT aspect FROM project LIMIT 1').get() as { aspect: string | null } | undefined)?.aspect ?? '16:9'
+    if (aspectSlots.length === 0) {
+      aspectMeta = { slots: 0, source: 'workflow_default', reason: 'NO_ASPECT_SLOT', projectAspect }
+      log('warn', '工作流未暴露画幅槽，沿用工作流自带比例', { profileId, projectAspect })
+    } else {
+      for (const slot of aspectSlots) {
+        nodeInfoList.push({ nodeId: slot.nodeId, fieldName: slot.fieldName, fieldValue: projectAspect })
+      }
+      aspectMeta = { slots: aspectSlots.length, source: 'project', projectAspect }
+      log('info', '按项目比例注入画幅', { projectAspect, aspectSlots: aspectSlots.length })
     }
 
     if (isCancelled()) return cancelledResult

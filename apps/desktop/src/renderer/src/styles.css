@@ -520,9 +520,9 @@ textarea.prompt-editor:focus {
   border: 0;
   background: none;
   padding: 0;
-  color: var(--muted);
+  color: var(--text);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
 }
 

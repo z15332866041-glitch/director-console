@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Project, RecentProject } from '@dc/contracts'
-import { Input, Button } from '../ui/primitives'
+import { Input, Button, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
 
@@ -8,6 +8,7 @@ export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): R
   const [recent, setRecent] = useState<RecentProject[]>([])
   const [name, setName] = useState('')
   const [path, setPath] = useState('')
+  const [aspect, setAspect] = useState('16:9')
   const [busy, setBusy] = useState(false)
 
   const load = async (): Promise<void> => {
@@ -25,7 +26,7 @@ export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): R
       return
     }
     setBusy(true)
-    const r = await window.dc.project.create({ name: name.trim(), path: path.trim() })
+    const r = await window.dc.project.create({ name: name.trim(), path: path.trim(), aspect })
     setBusy(false)
     if (r.ok) {
       onOpened(r.data.project)
@@ -64,6 +65,14 @@ export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): R
         <Button type="button" onClick={() => void pick()} disabled={busy}>
           选择目录
         </Button>
+        <Select value={aspect} onChange={(e) => setAspect(e.target.value)} aria-label="生成比例">
+          <option value="16:9">16:9 横屏</option>
+          <option value="9:16">9:16 竖屏</option>
+          <option value="21:9">21:9 宽银幕</option>
+          <option value="3:4">3:4 竖版</option>
+          <option value="4:3">4:3 横版</option>
+          <option value="1:1">1:1 方形</option>
+        </Select>
         <Button type="button" onClick={() => void create()} disabled={busy}>
           新建项目
         </Button>

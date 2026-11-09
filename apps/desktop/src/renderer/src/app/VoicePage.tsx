@@ -117,6 +117,8 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
   const [designDurations, setDesignDurations] = useState<Record<string, number>>({})
   const [designUnreadable, setDesignUnreadable] = useState<Record<string, true>>({})
   const designAudio = useRef<Map<string, HTMLAudioElement>>(new Map())
+  /** 当前正在试听的候选；同一时间只允许一条在播 */
+  const [playingDesignId, setPlayingDesignId] = useState<string | null>(null)
   const designToken = useRef(0)
 
   const load = async (): Promise<void> => {
@@ -309,6 +311,8 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
       }
     })
     el.addEventListener('error', () => setDesignUnreadable((prev) => ({ ...prev, [candidate.id]: true })))
+    el.addEventListener('ended', () => setPlayingDesignId((cur) => (cur === candidate.id ? null : cur)))
+    el.addEventListener('pause', () => setPlayingDesignId((cur) => (cur === candidate.id ? null : cur)))
     designAudio.current.set(candidate.id, el)
     el.load()
   }
@@ -420,11 +424,32 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
     if (failures.length > 0) toast.error(`有 ${failures.length} 条失败：${failures[0]!}`)
   }
 
+  /** 试听/暂停：点另一条会先暂停上一条，永远只有一条在播 */
   const playDesign = (candidate: DesignCandidateRow): void => {
     const el = designAudio.current.get(candidate.id)
     if (!el) return
-    if (el.paused) void el.play().catch(() => toast.warn('试听音频读不到（可能已被清理）'))
-    else el.pause()
+    if (!el.paused) {
+      el.pause()
+      setPlayingDesignId(null)
+      return
+    }
+    designAudio.current.forEach((other, id) => {
+      if (id !== candidate.id && !other.paused) other.pause()
+    })
+    setPlayingDesignId(candidate.id)
+    void el.play().catch(() => {
+      setPlayingDesignId(null)
+      toast.warn('试听音频读不到（可能已被清理）')
+    })
+  }
+
+  /** 停止并回到开头，不用等放完 */
+  const stopDesign = (candidate: DesignCandidateRow): void => {
+    const el = designAudio.current.get(candidate.id)
+    if (!el) return
+    el.pause()
+    el.currentTime = 0
+    setPlayingDesignId(null)
   }
 
   const adoptDesign = async (candidate: DesignCandidateRow): Promise<void> => {
@@ -745,7 +770,15 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
                   <Waveform bars={waveHeights(`design-${candidate.id}`)} ariaLabel={`候选 ${index + 1} 波形（占位）`} />
                   <div className="design-cand-actions">
                     <Button type="button" variant="ghost" onClick={() => playDesign(candidate)} disabled={designBusy}>
-                      试听
+                      {playingDesignId === candidate.id ? '暂停' : '试听'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => stopDesign(candidate)}
+                      disabled={designBusy || playingDesignId !== candidate.id}
+                    >
+                      停止
                     </Button>
                     <Button
                       type="button"

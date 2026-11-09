@@ -436,7 +436,7 @@ export function AssetsPage({
           <button type="button" className="story-setting-line" onClick={openSettingEditor}>
             设定：{settingLine}
           </button>
-          <StyleBadge style={storyStyle.style} onOpen={() => setStyleOpen(true)} compact />
+          <StyleBadge style={storyStyle.style} onOpen={() => setStyleOpen(true)} />
           {settingOpen ? (
             <div className="story-setting-pop">
               <div className="story-setting-fields">

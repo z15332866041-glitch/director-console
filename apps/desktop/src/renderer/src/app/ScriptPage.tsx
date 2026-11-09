@@ -3,7 +3,7 @@ import type { Project, ScriptExtraction, ScriptStructured, StoryStyle } from '@d
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
-import { StyleDialog } from './StyleDialog'
+import { StyleBadge, StyleDialog } from './StyleDialog'
 import { Stat } from '../ui/visual'
 import {
   characterColor,
@@ -304,11 +304,8 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
             {encoding ? ` · 上次编码 ${encoding}` : ''}
             {draft?.docType ? ` · 文档类型 ${draft.docType}` : ''}
           </p>
-          <p className="inline-note">
-            全剧风格：{style?.name ?? '未选择'}
-            <button type="button" className="link" style={{ marginLeft: 8 }} onClick={() => setStyleOpen(true)}>
-              {style ? '更换' : '选择风格'}
-            </button>
+          <p className="script-style-row">
+            <StyleBadge style={style} onOpen={() => setStyleOpen(true)} />
           </p>
         </div>
         <div className="vis-actions">

@@ -7,6 +7,7 @@ import type { DonutPart } from '../ui/charts'
 import { formatAmount } from '../ui/charts'
 import { useEpisode } from './EpisodeContext'
 import { episodeNoLabel } from './episodeStore'
+import { groupUsageRows } from './usageGroup'
 
 interface Entry {
   id: string
@@ -63,6 +64,8 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
   useEffect(() => {
     void load()
   }, [projectPath, episodeId, kind])
+
+  const displayRows = useMemo(() => groupUsageRows(entries), [entries])
 
   const totals = summary?.totals ?? []
   const byProvider = summary?.byProvider ?? []
@@ -184,7 +187,9 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
               </tr>
             </thead>
             <tbody>
-              {entries.map((e) => (
+              {displayRows.map((row) => {
+                const e = row.entry
+                return (
                 <tr key={e.id}>
                   <td className="muted">{e.at.slice(0, 19).replace('T', ' ')}</td>
                   {showEpisodeCol ? (
@@ -199,7 +204,7 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
                     {e.kind === 'image'
                       ? '1 张'
                       : e.kind === 'voice'
-                        ? `${Number((e.meta as { count?: number } | null)?.count ?? 1)} 条`
+                        ? `${row.count} 条${row.mergedRows > 1 ? `（${row.mergedRows} 次合并）` : ''}`
                         : e.kind === 'video'
                           ? e.meta?.durationSec
                             ? `${Number(e.meta.durationSec).toFixed(1)}s`
@@ -207,10 +212,11 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
                           : `${e.promptTokens} / ${e.completionTokens}`}
                   </td>
                   <td>
-                    {e.costAmount} {e.costUnit ?? ''}
+                    {row.cost} {e.costUnit ?? ''}
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>

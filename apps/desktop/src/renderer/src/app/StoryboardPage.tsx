@@ -3,7 +3,7 @@ import { PENDING_SCENE } from '@dc/contracts'
 import type { Project, ShotDraft } from '@dc/contracts'
 import { Button, Input } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
-import { confirmDialog, toast } from '../ui/feedback'
+import { Modal, confirmDialog, toast } from '../ui/feedback'
 import { VirtualList } from '../ui/Table'
 import { Drawer, Pager } from '../ui/wallUi'
 import { pageSlice } from '../ui/wall'
@@ -55,6 +55,12 @@ interface Result {
 
 const PAGE_SIZES = [8, 12, 20]
 
+/** 把项目比例（9:16 / 16:9）转成 CSS aspect-ratio */
+function frameAspect(aspect: string | null | undefined): string {
+  const m = /^(\d+)\s*[:：]\s*(\d+)$/.exec((aspect ?? '').trim())
+  return m ? `${m[1]} / ${m[2]}` : '16 / 9'
+}
+
 const STATUS_TAG: Record<string, string> = {
   ok: 'tag-ok',
   wait: 'tag-warn',
@@ -78,6 +84,7 @@ function shotPatch(p: Partial<ShotDraft>): Partial<ShotLike> {
 
 export function StoryboardPage({ project }: { project: Project | null }): React.JSX.Element {
   const [segments, setSegments] = useState<SegmentLike[]>([])
+  const [preview, setPreview] = useState<{ url: string; alt: string } | null>(null)
   const [rows, setRows] = useState<Row[]>([])
   const [draft, setDraft] = useState<ShotDraft[]>([])
   const [genFiles, setGenFiles] = useState<Record<number, string>>({})
@@ -450,7 +457,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
                       </span>
                     ))}
                   </div>
-                  <div className="vis-track">
+                  <div className="vis-track" style={{ '--frame-aspect': frameAspect(project?.aspect) } as React.CSSProperties}>
                     {blocks.length === 0 ? (
                       <div className="vis-track-empty">本段还没有镜头 — 用「＋ 镜头」或先生成一批</div>
                     ) : (
@@ -473,6 +480,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
                               src={ref?.path ?? null}
                               alt={label}
                               placeholder={shotSizeLabel(b.size)}
+                              onExpand={(url, alt) => setPreview({ url, alt })}
                             />
                             <span className="vis-shot-meta">
                               <span className="s">{shotSizeLabel(b.size)}</span>
@@ -619,6 +627,9 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
           </>
         ) : null}
       </Drawer>
+      <Modal open={preview !== null} title={preview?.alt ?? ''} wide onClose={() => setPreview(null)}>
+        {preview ? <img className="shot-preview" src={preview.url} alt={preview.alt} /> : null}
+      </Modal>
     </section>
   )
 }

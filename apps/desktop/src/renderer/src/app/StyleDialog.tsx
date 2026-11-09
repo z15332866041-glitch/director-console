@@ -51,18 +51,16 @@ export function useStoryStyle(projectPath: string): {
 /** 一行风格状态 + 更换入口；点击打开选择器。 */
 export function StyleBadge({
   style,
-  onOpen,
-  compact
+  onOpen
 }: {
   style: StoryStyle | null
   onOpen: () => void
-  compact?: boolean
 }): React.JSX.Element {
   return (
     <span className="style-badge">
-      <span className="style-badge-label">{compact ? '风格' : '全剧风格'}</span>
+      <span className="style-badge-label">全剧风格</span>
       <span className={style ? 'style-badge-value' : 'style-badge-value empty'}>{style?.name ?? '未选择'}</span>
-      <button type="button" className="link" onClick={onOpen}>
+      <button type="button" className="btn btn-ghost style-badge-btn" onClick={onOpen}>
         {style ? '更换' : '选择'}
       </button>
     </span>

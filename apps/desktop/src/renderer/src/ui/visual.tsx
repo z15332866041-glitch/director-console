@@ -27,12 +27,15 @@ export function Frame({
   file,
   src,
   alt,
-  placeholder
+  placeholder,
+  onExpand
 }: {
   file?: string | null
   src?: string | null
   alt?: string
   placeholder: string
+  /** 点缩略图放大预览；不传则不可点 */
+  onExpand?: (url: string, alt: string) => void
 }): React.JSX.Element {
   const { src: shot, ref } = useFirstFrame(file ?? null)
   const [broken, setBroken] = useState(false)
@@ -41,12 +44,21 @@ export function Frame({
   return (
     <div className="vis-thumb" ref={ref}>
       {url && !broken ? (
-        <img
-          src={url}
-          alt={alt ?? placeholder}
-          loading="lazy"
-          onError={() => setBroken(true)}
-        />
+        onExpand ? (
+          <button
+            type="button"
+            className="vis-thumb-open"
+            title="点击放大"
+            onClick={(e) => {
+              e.stopPropagation()
+              onExpand(url, alt ?? placeholder)
+            }}
+          >
+            <img src={url} alt={alt ?? placeholder} loading="lazy" onError={() => setBroken(true)} />
+          </button>
+        ) : (
+          <img src={url} alt={alt ?? placeholder} loading="lazy" onError={() => setBroken(true)} />
+        )
       ) : (
         <span className="ph" title={placeholder}>
           {placeholder}

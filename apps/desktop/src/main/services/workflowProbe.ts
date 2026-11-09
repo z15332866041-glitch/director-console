@@ -2,7 +2,7 @@ export interface WorkflowSlot {
   nodeId: string
   classType: string
   fieldName: string
-  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'other'
+  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'aspect' | 'other'
   currentValue?: string
   /** duration 槽的单位：frames = 帧数（length/frames/num_frames/video_length），seconds = 秒（duration/seconds）。 */
   unit?: 'frames' | 'seconds'
@@ -18,6 +18,8 @@ const DURATION_FIELD = /^(length|frames|num_frames|video_length|duration|seconds
 
 /** 这些节点上的同名字段不是生成时长（文本/图片/音频加载或文本编码），不参与探测。 */
 const NON_TIMING_NODE = /cliptextencode|textencode|prompt|loadimage|imageinput|load_image|loadaudio|audioinput|load_audio/i
+
+const ASPECT_FIELD = /(^|_)(aspect|ratio)$|比例|画幅/i
 
 function durationUnitOf(fieldName: string): 'frames' | 'seconds' | null {
   if (!DURATION_FIELD.test(fieldName)) return null
@@ -71,6 +73,17 @@ function probeUiFormat(nodes: UiNode[]): WorkflowSlot[] {
       else if (/loadimage/i.test(classType) && name === 'image') mediaType = 'image'
       else if (type === 'STRING' && (name === 'prompt' || name === 'text')) mediaType = 'text'
       if (mediaType === 'other' && widgetSlot >= 0 && (input.link ?? null) === null) {
+        const rawAspect = values[widgetSlot]
+        if (ASPECT_FIELD.test(name) && typeof rawAspect === 'string' && /^\d+\s*[:：]\s*\d+$/.test(rawAspect.trim())) {
+          slots.push({
+            nodeId: String(node.id ?? ''),
+            classType,
+            fieldName: name,
+            mediaType: 'aspect',
+            currentValue: rawAspect.trim()
+          })
+          continue
+        }
         const unit = durationUnitOf(name)
         const raw = values[widgetSlot]
         if (unit && typeof raw === 'number' && Number.isFinite(raw) && !NON_TIMING_NODE.test(classType)) {
