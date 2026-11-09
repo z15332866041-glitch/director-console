@@ -1,12 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { createRunningHubExecutor } from './runninghubExecutor'
 import { createEpisodeService } from './episodeService'
+import { createExportService } from './exportService'
 import { createGenerationService } from './generationService'
 import { createProjectService } from './projectService'
+import { createReportService } from './reportService'
 import { createUsageService } from './usageService'
 import { createWorkflowService } from './workflowService'
 
@@ -160,6 +162,25 @@ describe('episode output + usage e2e (real project + real db file)', () => {
     expect(new Set(episodeUsage.map((u) => u.usageCost)).size).toBe(3)
     const allUsage = usage.summary({ projectPath: project.path })
     expect(allUsage.totals[0]?.count).toBe(6)
+
+    // 报告文件清单 + 导出成片清单都用 DB 里的新路径（按集）
+    const report = createReportService({ getDb: (p) => projects.getDb(p) })
+    const reportFile = report.generate({ projectPath: project.path, episodeId: ordered[0]!.id })
+    const reportMd = readFileSync(reportFile.mdFile, 'utf-8')
+    expect(reportMd).toContain('## 成片文件')
+    expect(reportMd).toContain('生成/第01集/段01/段01-V1.mp4')
+    expect(reportMd).toContain('生成/第01集/段02/段02-V1.mp4')
+    expect(reportMd).not.toContain('生成/第02集/段01/段01-V1.mp4')
+    expect(reportMd).toContain('## 本集用量')
+    // 集报告只算本集用量（第 1 集 2 条）
+    expect(reportMd).toContain('| video | 2 |')
+
+    const exportSvc = createExportService({ getDb: (p) => projects.getDb(p) })
+    exportSvc.deliverables({ projectPath: project.path })
+    const deliverableList = readFileSync(join(project.path, '交付', '成片清单.md'), 'utf-8')
+    expect(deliverableList).toContain('生成/第01集/段01/段01-V1.mp4')
+    expect(deliverableList).toContain('生成/第03集/段03/段03-V1.mp4')
+    expect(deliverableList).toContain('| 集 | 段 | 版本 |')
 
     const evidence = {
       projectPath: project.path,

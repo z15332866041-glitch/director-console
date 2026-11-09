@@ -132,6 +132,28 @@ if (Number(usageAll.cost) !== usagePerEpisode.reduce((sum, r) => sum + Number(r.
   failures.push('全项目金额 ≠ 各集合计（不传集应等于全项目口径）')
 }
 
+// 4) 报告 / 导出：成片文件清单用 DB 记录的新路径，集报告只列本集
+const reportFile = join(projectPath, '报告', '第01集-生产报告.md')
+const reportOk = existsSync(reportFile)
+if (!reportOk) failures.push('缺少集报告：报告/第01集-生产报告.md')
+const reportMd = reportOk ? readFileSync(reportFile, 'utf-8') : ''
+if (reportOk) {
+  if (!reportMd.includes('## 成片文件')) failures.push('集报告缺少「成片文件」清单')
+  if (!reportMd.includes('生成/第01集/段01/段01-V1.mp4')) failures.push('集报告没有列出本集成片路径')
+  if (!reportMd.includes('## 本集用量')) failures.push('集报告没有「本集用量」小节')
+  if (reportMd.includes('生成/第02集/')) failures.push('集报告串入了别集文件')
+}
+const deliverableFile = join(projectPath, '交付', '成片清单.md')
+const deliverableOk = existsSync(deliverableFile)
+if (!deliverableOk) failures.push('缺少导出成片清单：交付/成片清单.md')
+if (deliverableOk) {
+  const deliverable = readFileSync(deliverableFile, 'utf-8')
+  if (!deliverable.includes('| 集 | 段 | 版本 |')) failures.push('成片清单缺少「集」列')
+  for (const file of episodes.flatMap((ep) => ep.files)) {
+    if (!deliverable.includes(file)) failures.push(`成片清单缺少路径：${file}`)
+  }
+}
+
 const evidence = {
   at: new Date().toISOString(),
   projectPath,
@@ -152,6 +174,13 @@ const evidence = {
     perEpisode: usagePerEpisode,
     all: usageAll
   },
+  report: {
+    file: reportFile,
+    ok: reportOk,
+    hasGeneratedSection: reportMd.includes('## 成片文件'),
+    hasPerEpisodeUsage: reportMd.includes('## 本集用量')
+  },
+  deliverable: { file: deliverableFile, ok: deliverableOk },
   failures
 }
 mkdirSync(join(root, '_tmp'), { recursive: true })
