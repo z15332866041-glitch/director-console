@@ -93,6 +93,22 @@ export function rememberRev(projectPath: string, no: number, rev: number, text: 
   }
 }
 
+/** 删除某版后清掉本地缓存，避免已删版本还能被选中/对比。 */
+export function forgetRev(projectPath: string, no: number, rev: number): void {
+  const store = load()
+  const seg = store[projectPath]?.[String(no)]
+  if (!seg) return
+  delete seg[String(rev)]
+  if (Object.keys(seg).length === 0) delete store[projectPath]![String(no)]
+  const st = storage()
+  if (!st) return
+  try {
+    st.setItem(KEY, JSON.stringify(store))
+  } catch {
+    /* 写不进去也不影响本次页面 */
+  }
+}
+
 export function recallRev(projectPath: string, no: number, rev: number): string | null {
   const seg = load()[projectPath]?.[String(no)]
   const hit = seg?.[String(rev)]

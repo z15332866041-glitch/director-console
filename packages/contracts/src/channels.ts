@@ -41,6 +41,7 @@ export const IPC = {
     consistency: 'dc:prompt:consistency',
     exportDraft: 'dc:prompt:exportDraft',
     save: 'dc:prompt:save',
+    deleteRev: 'dc:prompt:deleteRev',
     diff: 'dc:prompt:diff',
     chatEdit: 'dc:prompt:chatEdit',
     setLevel: 'dc:prompt:setLevel',

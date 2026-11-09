@@ -721,7 +721,10 @@ export interface DcApi {
   prompt: {
     styles(): Promise<DcResultOrError<{ id: string; displayName: string; version: string; model?: string }[]>>
     render(input: { projectPath: string; episodeId?: string; styleId: string; no?: number }): Promise<
-      DcResultOrError<{ files: string[]; segments: { no: number; text: string }[] }>
+      DcResultOrError<{ files: string[]; segments: { no: number; text: string }[]; warnings: string[] }>
+    >
+    deleteRev(input: { projectPath: string; episodeId?: string; no: number; rev: number }): Promise<
+      DcResultOrError<{ no: number; rev: number; text: string; revs: number[] }>
     >
     list(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<
@@ -735,6 +738,7 @@ export interface DcApi {
           effectiveLevel: 'simple' | 'emotion' | 'detailed'
           projectLevel: 'simple' | 'emotion' | 'detailed'
           genre: 'drama' | 'action'
+          revs: number[]
         }[]
       >
     >

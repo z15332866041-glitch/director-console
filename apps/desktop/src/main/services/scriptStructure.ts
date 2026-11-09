@@ -4,6 +4,7 @@ import type { LlmRequest } from '@dc/contracts'
 import type { ScriptDialogueKind, ScriptExtraction, ScriptStructured } from '@dc/contracts'
 import { capScriptPhases, isNarratorSpeaker } from '@dc/core'
 import { ethnicityConstraint, hasEthnicityConstraint, resolveStorySetting } from './storySetting'
+import { sceneNameOfTitle } from './sceneInference'
 
 const MAX_CHARS = 14000
 
@@ -31,6 +32,8 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
    判断口诀：开口说出来的 → dialogue；对观众讲的介绍叙述 → vo；只在心里想的 → inner。主角、配角都可以有心声。
 4. 台词 text 保留原句，不要改写、不要合并多句。心声只保留心里想的内容，不要加「他心想：」「（心声）」这类引导语；旁白不要加「旁白：」前缀。
 5. 场景名尽量用剧本里的叫法；无法确定说话人写“未知”。
+   5.1 scenes 只列不同地点，按剧本首次出现顺序编号（第 1 个场景 = 1）；同一地点多次出现只留一条。
+   5.2 dialogue.sceneIndex 必须填这句台词所在场景在 scenes 数组中的序号（从 1 开始，不能填 0）。
 6. 先判断故事设定，再写角色外形。从剧本的年代线索、道具、称谓、场景、物价、台词推断：
    - setting.era：年代，如 "1990年代"、"当代"、"民国"、"清末"；
    - setting.country：国家，如 "中国"；
@@ -92,6 +95,62 @@ export function buildExtractionRequest(structured: ScriptStructured): LlmRequest
       }
     ]
   }
+}
+
+/**
+ * 保证抽取结果里的场景有名字：LLM 漏抽 scenes 时，用已经解析出的剧本场标题兜底。
+ * 只补空结果，不改已有场景，避免覆盖模型判断。
+ */
+export function ensureExtractionScenes(structured: ScriptStructured, extraction: ScriptExtraction): ScriptExtraction {
+  if (extraction.scenes.some((scene) => scene.name.trim())) return extraction
+  const names: string[] = []
+  for (const scene of structured.scenes) {
+    const name = sceneNameOfTitle(scene.title)
+    if (name && !names.includes(name)) names.push(name)
+  }
+  if (names.length === 0) return extraction
+  return { ...extraction, scenes: names.map((name) => ({ name })) }
+}
+
+/**
+ * 把「台词 → 场景」的归属写正：优先按整场剧本正文匹配，匹配不到才用 LLM 给的 sceneIndex（0 起按 1 起修正）。
+ * 这样后续分镜/建段拿到的 sceneIndex 始终是 scenes 数组的 1 起序号，不再依赖临时推断。
+ */
+export function normalizeSceneAssignments(
+  structured: ScriptStructured,
+  extraction: ScriptExtraction
+): { extraction: ScriptExtraction; fixed: number } {
+  const names = extraction.scenes.map((scene) => scene.name.trim())
+  if (names.length === 0) return { extraction, fixed: 0 }
+  const indexOfName = (name: string): number => {
+    const key = name.trim()
+    if (!key) return -1
+    const exact = names.findIndex((item) => item === key)
+    if (exact >= 0) return exact
+    return names.findIndex((item) => item.includes(key) || key.includes(item))
+  }
+  let fixed = 0
+  const dialogue = extraction.dialogue.map((line) => {
+    let at = -1
+    const needle = line.text.trim()
+    if (needle) {
+      for (const scene of structured.scenes) {
+        if (!scene.text.includes(needle)) continue
+        at = indexOfName(sceneNameOfTitle(scene.title))
+        if (at >= 0) break
+      }
+    }
+    if (at < 0) {
+      const raw = Number(line.sceneIndex)
+      if (Number.isInteger(raw) && raw >= 1 && raw <= names.length) at = raw - 1
+      else if (raw === 0) at = 0
+    }
+    if (at < 0) return line
+    if (line.sceneIndex === at + 1) return line
+    fixed++
+    return { ...line, sceneIndex: at + 1 }
+  })
+  return fixed > 0 ? { extraction: { ...extraction, dialogue }, fixed } : { extraction, fixed: 0 }
 }
 
 /** LLM 漏抽台词时的程序兜底：识别「名字：台词」行，并区分旁白 / 心声 / 对白 */

@@ -12,9 +12,11 @@ import type { EpisodeSection } from './scriptParser'
 import { currentProjectId, ensureEpisode, resolveEpisode, updateEpisode } from './episodeService'
 import {
   buildExtractionRequest,
+  ensureExtractionScenes,
   fillMissingScenePrompts,
   normalizeExtractionAppearance,
   normalizeExtractionScenes,
+  normalizeSceneAssignments,
   parseDialogueFallback,
   parseExtraction
 } from './scriptStructure'
@@ -371,11 +373,20 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       const request = buildExtractionRequest(structured)
       const result = await llm.completeJson(request, parseExtraction)
       if (!result.ok) throw result.error
-      const extraction = fillMissingScenePrompts(normalizeExtractionScenes(result.data))
+      // 场景归属在抽取阶段就写正：scenes 名字补全 + 台词 sceneIndex 归一到 1 起数组序号
+      const assigned = normalizeSceneAssignments(
+        structured,
+        ensureExtractionScenes(structured, normalizeExtractionScenes(result.data))
+      )
+      let extraction = fillMissingScenePrompts(assigned.extraction)
+      if (assigned.fixed > 0) {
+        extraction.suggestions = [...extraction.suggestions, `已按场次正文校正 ${assigned.fixed} 条台词的场景归属`]
+      }
       if (extraction.dialogue.length === 0) {
         const fallback = parseDialogueFallback(structured)
         if (fallback.length > 0) {
           extraction.dialogue = fallback as typeof extraction.dialogue
+          extraction = normalizeSceneAssignments(structured, extraction).extraction
           extraction.suggestions = [
             ...extraction.suggestions,
             `LLM 未返回台词，已用程序兜底抽取 ${fallback.length} 条，请核对说话人与断句`
@@ -404,10 +415,11 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       const episode = resolveEpisode(db, episodeId)
       const row = episode ? latestScriptRow(db, episode.id) : undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '该集还没有导入剧本')
-      const parsed = fillMissingScenePrompts(
-        normalizeExtractionScenes(normalizeExtractionAppearance(ScriptExtractionSchema.parse(extraction)))
-      )
       const structured = ScriptStructuredSchema.parse(JSON.parse(String(row['structured'])))
+      const base = normalizeExtractionScenes(normalizeExtractionAppearance(ScriptExtractionSchema.parse(extraction)))
+      const parsed = fillMissingScenePrompts(
+        normalizeSceneAssignments(structured, ensureExtractionScenes(structured, base)).extraction
+      )
       const merged: ScriptStructured = { ...structured, extraction: parsed }
       db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), String(row['id']))
       writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')

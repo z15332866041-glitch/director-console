@@ -107,19 +107,20 @@ describe('assetService manual ref override', () => {
     close()
   })
 
-  it('手动列表完全覆盖自动结果，并按保存顺序生效', () => {
+  it('手动图追加在自动结果之后：场景 → 角色 → 手动补充，按保存顺序去重', () => {
     const { db, dir, assets, close } = setup()
     seedAuto(db, dir)
-    // 顺序故意与自动相反：道具 → 场景 → 角色
+    // 保存顺序故意与自动相反：道具 → 场景 → 角色；场景/角色与自动重复，只保留自动那条
     assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [PROP, SCENE, CHAR] })
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
     expect(manifest.refs.map((item) => item.path)).toEqual([
-      '资产/prop/搪瓷缸.png',
       '资产/scene/客厅.png',
-      '资产/character/赵建飞.png'
+      '资产/character/赵建飞.png',
+      '资产/prop/搪瓷缸.png'
     ])
     expect(manifest.refs.map((item) => item.order)).toEqual([1, 2, 3])
-    expect(manifest.refs.every((item) => item.source === '手动' && item.manual)).toBe(true)
+    expect(manifest.refs.map((item) => item.source)).toEqual(['场景:客厅', '角色:赵建飞', '手动'])
+    expect(manifest.refs.map((item) => item.manual)).toEqual([false, false, true])
     expect(manifest.refOverride).toHaveLength(3)
     expect(manifest.blocking).toBeUndefined()
     close()
@@ -149,16 +150,16 @@ describe('assetService manual ref override', () => {
     close()
   })
 
-  it('全部失效时 blocking，提示重新选图', () => {
+  it('手动项全部失效时只 warning，自动结果仍然保留', () => {
     const { db, dir, assets, close } = setup()
     seedAuto(db, dir)
     db.prepare("UPDATE segment SET ref_override = ? WHERE id = 'seg-1'").run(
       JSON.stringify([{ assetId: 'asset-gone', name: '已删', path: '资产/character/gone.png' }])
     )
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
-    expect(manifest.refs).toHaveLength(0)
-    expect(manifest.blocking?.code).toBe('OVERRIDE_INVALID')
-    expect(manifest.blocking?.message).toContain('全部失效')
+    expect(manifest.refs.map((item) => item.name)).toEqual(['客厅', '赵建飞'])
+    expect(manifest.blocking).toBeUndefined()
+    expect(manifest.warnings.some((warning) => warning.includes('手动参考图失效'))).toBe(true)
     close()
   })
 
@@ -220,20 +221,19 @@ describe('assetService manual ref override', () => {
     close()
   })
 
-  it('手动列表缺场景：门禁拒绝，且不混入自动场景图', () => {
+  it('手动只补角色/道具时，自动场景仍排第一，门禁照常放行', () => {
     const { db, dir, assets, close } = setup()
     seedAuto(db, dir)
     assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [CHAR, PROP] })
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
     expect(manifest.refs.map((item) => item.path)).toEqual([
+      '资产/scene/客厅.png',
       '资产/character/赵建飞.png',
       '资产/prop/搪瓷缸.png'
     ])
-    expect(manifest.blocking?.code).toBe('MISSING_SCENE')
-    // 自动本来能补「客厅」，但覆盖语义只提示用户手动补
-    expect(manifest.blocking?.message).toContain('客厅')
-    expect(manifest.blocking?.message).toContain('不混入自动图')
-    expect(() => assertSegmentScene(db, dir, 1)).toThrowError(/手动参考图缺场景图/)
+    expect(manifest.blocking).toBeUndefined()
+    expect(manifest.refs[0]?.name).toBe('客厅')
+    expect(() => assertSegmentScene(db, dir, 1)).not.toThrow()
     close()
   })
 
@@ -314,9 +314,9 @@ describe('生成链路使用手动覆盖', () => {
     assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [PROP, SCENE, CHAR] })
     const again = gen.rerun({ projectPath: dir, id: first.id })
     expect(requestRefs(db, again.id)).toEqual([
-      '资产/prop/搪瓷缸.png',
       '资产/scene/客厅.png',
-      '资产/character/赵建飞.png'
+      '资产/character/赵建飞.png',
+      '资产/prop/搪瓷缸.png'
     ])
 
     assets.clearRefOverride({ projectPath: dir, segmentNo: 1 })
@@ -325,12 +325,13 @@ describe('生成链路使用手动覆盖', () => {
     close()
   })
 
-  it('单段入队在手动列表缺场景时被门禁拒绝', () => {
+  it('单段入队保留自动场景，手动补充不会挤掉场景图', () => {
     const { db, dir, assets, close } = setup()
     seedAuto(db, dir)
     const { gen } = wiring(db, assets)
     assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [CHAR] })
-    expect(() => gen.enqueue({ projectPath: dir, segmentNo: 1, prompt: 'p' })).toThrowError(/手动参考图缺场景图/)
+    const task = gen.enqueue({ projectPath: dir, segmentNo: 1, prompt: 'p' })
+    expect(requestRefs(db, task.id)).toEqual(['资产/scene/客厅.png', '资产/character/赵建飞.png'])
     close()
   })
 
@@ -339,7 +340,7 @@ describe('生成链路使用手动覆盖', () => {
     seedAuto(db, dir)
     const { referencesFor, gen } = wiring(db, assets)
     const batch = createBatchService({ getDb: () => db, generation: gen, references: referencesFor })
-    assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [SCENE, CHAR, PROP] })
+    assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [PROP, CHAR] })
     const created = batch.create({ projectPath: dir, segmentFrom: 1, segmentTo: 1 })
     expect(created.taskIds).toHaveLength(1)
     expect(requestRefs(db, created.taskIds[0]!)).toEqual([

@@ -25,7 +25,7 @@ const ASSETS: AssetLike[] = [
 ]
 
 describe('RefOverrideDialog', () => {
-  it('资产按 人物/场景/道具 分组，阶段名可展开，已选列表按顺序显示', () => {
+  it('顶部已选 chip 按顺序显示、可拖动移除；左侧分类 + 右侧紧凑缩略图', () => {
     const html = renderToStaticMarkup(
       <RefOverrideDialog
         open
@@ -42,26 +42,30 @@ describe('RefOverrideDialog', () => {
       />
     )
     expect(html).toContain('第 3 段 · 手动参考图')
-    expect(html).toContain('已选 2/9')
-    expect(html).toContain('人物')
-    expect(html).toContain('场景')
-    expect(html).toContain('道具')
-    expect(html).toContain('常态')
-    expect(html).toContain('受伤')
-    // 资产名可展开/收起阶段（默认展开）
-    expect(html).toContain('aria-expanded="true"')
-    expect(html).toContain('data-ref-asset-toggle="赵建飞"')
-    expect(html).toContain('赵建飞')
-    expect(html).toContain('客厅')
-    expect(html).toContain('搪瓷缸')
-    // 已选顺序：1 客厅 → 2 赵建飞
+    expect(html).toContain('modal-wide')
+    expect(html).toContain('已选补充 2/9')
+    expect(html).toContain('自动结果始终保留')
+    // 顶部 chip 顺序：1 客厅 → 2 赵建飞；可拖动、可 × 移除
     expect(html.indexOf('data-ref-row="资产/scene/客厅.png"')).toBeLessThan(
       html.indexOf('data-ref-row="资产/character/B.png"')
     )
-    expect(html).toContain('保存（2 张）')
+    expect(html).toContain('draggable="true"')
+    expect(html).toContain('移除 客厅')
+    // 左侧 人物 / 场景 / 道具 竖排分类；默认人物分类展示阶段缩略图
+    expect(html).toContain('data-ref-cat="character"')
+    expect(html).toContain('data-ref-cat="scene"')
+    expect(html).toContain('data-ref-cat="prop"')
+    expect(html).toContain('role="tab"')
+    expect(html).toContain('data-ref-group="character"')
+    expect(html).toContain('常态')
+    expect(html).toContain('受伤')
+    expect(html).toContain('data-ref-tile="资产/character/A.png"')
+    // 缩略图下名称一行
+    expect(html).toContain('ref-tile-name')
+    expect(html).toContain('保存补充（2 张）')
   })
 
-  it('空选择时保存不可用，并给出空状态', () => {
+  it('空选择时保存不可用，并给出补充图空状态', () => {
     const html = renderToStaticMarkup(
       <RefOverrideDialog
         open
@@ -74,8 +78,9 @@ describe('RefOverrideDialog', () => {
         onSave={() => undefined}
       />
     )
-    expect(html).toContain('已选 0/9')
-    expect(html).toContain('保存（0 张）')
+    expect(html).toContain('已选补充 0/9')
+    expect(html).toContain('还没有补充图')
+    expect(html).toContain('保存补充（0 张）')
     expect(html).toContain('disabled')
   })
 

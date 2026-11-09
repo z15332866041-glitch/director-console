@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -7,6 +7,7 @@ import { createScriptService } from './scriptService'
 import { createStoryboardService } from './storyboardService'
 import { createPromptService } from './promptService'
 import { appError } from '@dc/contracts'
+import type { LlmRequest, Result } from '@dc/contracts'
 
 const templatesDir = join(process.cwd(), '..', '..', 'templates', 'styles')
 
@@ -367,6 +368,102 @@ describe('promptService', () => {
     await expect(
       svc.aiRerunPreview({ projectPath: project.path, no: 1, issue: '情绪不对', llm })
     ).rejects.toThrowError(/台词/)
+    projects.close({ path: project.path })
+  })
+
+  it('档位真实重写动作：三档正文不同，detailed 含动作工序；simple 不调用 LLM', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    const visuals = {
+      emotion: '小明眼神一紧，鼻翼微张，喉头顿了顿，右手拇指蹭了一下门框',
+      detailed: '小明先屈膝沉肩，再把重心前移到左脚，右手先抬到胸前再推门，后脚跟半步跟住'
+    }
+    const llm = {
+      completeJson: async <T,>(req: LlmRequest, parse: (v: unknown) => T): Promise<Result<T>> => {
+        const text = JSON.stringify(req)
+        const visual = text.includes('细致') || text.includes('detailed') ? visuals.detailed : visuals.emotion
+        return { ok: true, data: parse({ shots: [{ no: 1, visual }] }) }
+      }
+    }
+
+    const simple = await svc.renderWithLlm({ projectPath: project.path, styleId: 'minimax-h3' }, () => {
+      throw new Error('simple 档不应调用 LLM')
+    })
+    expect(simple.segments[0]!.text).toContain('小明起身')
+    expect(simple.warnings).toEqual([])
+
+    svc.setLevel({ projectPath: project.path, level: 'emotion' })
+    const emotion = await svc.renderWithLlm({ projectPath: project.path, styleId: 'minimax-h3' }, () => llm)
+    expect(emotion.segments[0]!.text).toContain(visuals.emotion)
+    expect(emotion.segments[0]!.text).not.toContain('小明起身')
+
+    svc.setLevel({ projectPath: project.path, level: 'detailed' })
+    const detailed = await svc.renderWithLlm({ projectPath: project.path, styleId: 'minimax-h3' }, () => llm)
+    expect(detailed.segments[0]!.text).toContain(visuals.detailed)
+    expect(detailed.segments[0]!.text).toContain('先')
+    expect(detailed.segments[0]!.text).toContain('再')
+    expect(detailed.segments[0]!.text).not.toBe(emotion.segments[0]!.text)
+    expect(simple.segments[0]!.text).not.toBe(detailed.segments[0]!.text)
+
+    // 重写只进 prompt_rev，不覆盖 shot 表
+    const db = projects.getDb(project.path)!
+    const shot = db.prepare('SELECT visual FROM shot ORDER BY no LIMIT 1').get() as { visual: string }
+    expect(shot.visual).toBe('小明起身')
+    const latest = db
+      .prepare('SELECT text, created_by FROM prompt_rev ORDER BY rowid DESC LIMIT 1')
+      .get() as { text: string; created_by: string }
+    expect(latest.text).toContain(visuals.detailed)
+    expect(latest.created_by).toBe('template')
+    projects.close({ path: project.path })
+  })
+
+  it('档位重写 LLM 失败时回退原文并 warning，不中断渲染', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.setLevel({ projectPath: project.path, level: 'detailed' })
+    const failing = {
+      completeJson: async <T,>(_req: LlmRequest, _parse: (v: unknown) => T): Promise<Result<T>> => ({
+        ok: false,
+        error: appError('run', 'PROVIDER_ERROR', 'mock 失败')
+      })
+    }
+    const r = await svc.renderWithLlm({ projectPath: project.path, styleId: 'minimax-h3' }, () => failing)
+    expect(r.segments[0]!.text).toContain('小明起身')
+    expect(r.warnings.join('\n')).toContain('动作重写失败')
+    expect(r.warnings.join('\n')).toContain('mock 失败')
+    const db = projects.getDb(project.path)!
+    expect((db.prepare('SELECT visual FROM shot LIMIT 1').get() as { visual: string }).visual).toBe('小明起身')
+    projects.close({ path: project.path })
+  })
+
+  it('删除历史版本：保留当前版与其余版本，返回剩余 revs，本地版本 md 一起清理', async () => {
+    const { projects, project } = await setup()
+    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    svc.save({ projectPath: project.path, no: 1, text: '第二版正文' })
+    svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    expect(svc.list({ projectPath: project.path })[0]!.revs).toEqual([1, 2, 3])
+
+    const versionDir = join(project.path, '提示词', '版本')
+    mkdirSync(versionDir, { recursive: true })
+    const versionFile = join(versionDir, '段-001.v2.md')
+    writeFileSync(versionFile, '第二版正文', 'utf-8')
+
+    const removed = svc.deleteRev({ projectPath: project.path, no: 1, rev: 2 })
+    expect(removed.revs).toEqual([1, 3])
+    expect(removed.rev).toBe(3)
+    expect(svc.list({ projectPath: project.path })[0]!.revs).toEqual([1, 3])
+    expect(existsSync(versionFile)).toBe(false)
+    const latest = readFileSync(join(project.path, '提示词', '段-001.md'), 'utf-8')
+    expect(latest).toBe(removed.text)
+
+    // 不能删当前版本
+    expect(() => svc.deleteRev({ projectPath: project.path, no: 1, rev: 3 })).toThrowError(/当前版本/)
+    // 不存在的历史版本
+    expect(() => svc.deleteRev({ projectPath: project.path, no: 1, rev: 2 })).toThrowError(/找不到 V2/)
+    // 不能删到 0 版
+    svc.deleteRev({ projectPath: project.path, no: 1, rev: 1 })
+    expect(() => svc.deleteRev({ projectPath: project.path, no: 1, rev: 3 })).toThrowError(/不能删到 0 版/)
     projects.close({ path: project.path })
   })
 })

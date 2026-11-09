@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { modalKeyAction, nextFocusIndex } from './modalKeys'
 
 export type ToastTone = 'info' | 'ok' | 'warn' | 'error'
 
@@ -63,15 +64,22 @@ export function Modal({
   title,
   children,
   footer,
-  onClose
+  onClose,
+  wide
 }: {
   open: boolean
   title: string
   children?: ReactNode
   footer?: ReactNode
   onClose: () => void
+  /** 宽版弹窗：内容多（如风格选择器）时用 */
+  wide?: boolean
 }): React.JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
+  // 父级每次渲染都会传新的 onClose / footer 回调；用 ref 保存最新值，
+  // 让 keydown effect 只在「打开/关闭」时挂载一次，输入时不再重跑、不抢焦点。
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   useEffect(() => {
     if (!open) return
     const prev = document.activeElement as HTMLElement | null
@@ -81,20 +89,32 @@ export function Modal({
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
         ) ?? []
       ).filter((el) => !el.hasAttribute('disabled'))
-    focusables()[0]?.focus()
+    // 优先把焦点给多行输入（重跑弹窗的「希望改成」），其次单行输入/下拉，最后按钮
+    const firstField =
+      ref.current?.querySelector<HTMLElement>('textarea:not([disabled])') ??
+      ref.current?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled])')
+    ;(firstField ?? focusables()[0])?.focus()
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-      if (e.key !== 'Tab') return
       const list = focusables()
-      if (list.length === 0) return
-      const first = list[0]!
-      const last = list[list.length - 1]!
-      if (e.shiftKey && document.activeElement === first) {
+      const active = list.indexOf(document.activeElement as HTMLElement)
+      const action = modalKeyAction({
+        key: e.key,
+        shiftKey: e.shiftKey,
+        isComposing: e.isComposing,
+        atFirst: active === 0,
+        atLast: active === list.length - 1,
+        focusableCount: list.length
+      })
+      if (action === 'close') {
         e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && document.activeElement === last) {
+        e.stopPropagation()
+        onCloseRef.current()
+        return
+      }
+      if (action === 'trap-next' || action === 'trap-prev') {
         e.preventDefault()
-        first.focus()
+        const target = nextFocusIndex(active, list.length, action === 'trap-prev')
+        if (target >= 0) list[target]?.focus()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -102,12 +122,12 @@ export function Modal({
       window.removeEventListener('keydown', onKey)
       prev?.focus()
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
   return (
     <div className="overlay" onClick={onClose} role="presentation">
-      <div ref={ref} className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+      <div ref={ref} className={wide ? 'modal modal-wide' : 'modal'} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <strong>{title}</strong>
           <button type="button" className="btn btn-ghost" onClick={onClose}>

@@ -79,6 +79,12 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
   const [filter, setFilter] = useState<VoiceFilter>('all')
   const [query, setQuery] = useState('')
   const [replaceFor, setReplaceFor] = useState<string | null>(null)
+  const [replaceAi, setReplaceAi] = useState<{ busy: boolean; prompt: string; preview: string; note: string }>({
+    busy: false,
+    prompt: '',
+    preview: '',
+    note: ''
+  })
   const [sourcePath, setSourcePath] = useState('')
   const [duration, setDuration] = useState(10)
   const [isLead, setIsLead] = useState(false)
@@ -189,6 +195,51 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  /** 替换已有音色：AI 生成 1 条候选，确认后直接采用替换。 */
+  const generateReplaceOne = async (): Promise<void> => {
+    if (!projectPath || !replaceFor || replaceAi.busy) return
+    setReplaceAi((prev) => ({ ...prev, busy: true, note: '正在生成 1 条候选…' }))
+    const proposed = await window.dc.voice.designPropose({ projectPath, characterId: replaceFor })
+    if (!proposed.ok) {
+      setReplaceAi((prev) => ({ ...prev, busy: false, note: designErrorText(proposed.error) }))
+      return
+    }
+    const prompt = replaceAi.prompt.trim() || proposed.data.prompt
+    const preview = replaceAi.preview.trim() || proposed.data.previewText
+    setReplaceAi((prev) => ({ ...prev, prompt, preview, note: '正在生成 1 条候选…' }))
+    const made = await window.dc.voice.design({
+      projectPath,
+      characterId: replaceFor,
+      prompt,
+      previewText: preview,
+      count: 1
+    })
+    if (!made.ok || made.data.length === 0) {
+      setReplaceAi((prev) => ({
+        ...prev,
+        busy: false,
+        note: made.ok ? '接口没有返回候选音频，稍后重试' : designErrorText(made.error)
+      }))
+      return
+    }
+    const candidate = made.data[0]!
+    // 时长由渲染层实测（拖入的候选音频读元数据），读不到就按建议 10s 提交，adopt 会再校验
+    const measured = await measureAudioSeconds(candidate.trialPath)
+    const durationSec = measured ?? 10
+    const adopted = await window.dc.voice.designAdopt({ projectPath, candidateId: candidate.id, durationSec })
+    setReplaceAi((prev) => ({ ...prev, busy: false, note: '' }))
+    if (adopted.ok) {
+      toast.ok(`已用 AI 生成的音色替换 ${replaceFor}`)
+      setReplaceFor(null)
+      void load()
+    } else {
+      setReplaceAi((prev) => ({
+        ...prev,
+        note: `生成的候选可用，但采用失败：${designErrorText(adopted.error)}。到角色卡「生成参考音」里采用`
+      }))
+    }
+  }
+
   const remove = async (id: string): Promise<void> => {
     if (!projectPath) return
     const r = await window.dc.voice.remove({ projectPath, id })
@@ -230,6 +281,21 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
   const designLimit = previewLimit(designPreview)
   const progressInfo = designProgress(designSlots)
   const designFailed = failedSlotIndices(designSlots).length
+
+  /** 一次性量候选音频时长（替换流程用）；读不到返回 null。 */
+  const measureAudioSeconds = (trialPath: string | null | undefined): Promise<number | null> =>
+    new Promise((resolve) => {
+      if (!trialPath) return resolve(null)
+      const el = new Audio(mediaUrl(trialPath))
+      el.preload = 'metadata'
+      const done = (value: number | null): void => resolve(value)
+      el.addEventListener('loadedmetadata', () => {
+        const measured = Number(el.duration)
+        done(Number.isFinite(measured) && measured > 0 ? Math.round(measured * 10) / 10 : null)
+      })
+      el.addEventListener('error', () => done(null))
+      el.load()
+    })
 
   /** 用 new Audio 的 loadedmetadata 量真实时长；顺便留作试听实例。 */
   const measureDesignCandidate = (candidate: DesignCandidateRow): void => {
@@ -560,6 +626,16 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
             </label>
           </div>
           {duration < 8 ? <p className="issue-warn">不足 8s 的样本无效，不参与分配。</p> : null}
+        </div>
+        <div className="replace-ai">
+          <div className="section-title">AI 生成音色</div>
+          <div className="replace-ai-row">
+            <Button type="button" onClick={() => void generateReplaceOne()} disabled={replaceAi.busy}>
+              {replaceAi.busy ? '生成中…' : '生成 1 条并替换'}
+            </Button>
+            {replaceAi.note ? <span className="muted small">{replaceAi.note}</span> : null}
+          </div>
+          {replaceAi.prompt ? <p className="replace-ai-prompt">{replaceAi.prompt}</p> : null}
         </div>
       </Drawer>
 

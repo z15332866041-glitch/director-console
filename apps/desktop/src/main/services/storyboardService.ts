@@ -31,6 +31,8 @@ export interface StoryboardShotRow {
   /** 台词分类：dialogue 开口对白 / vo 旁白 / inner 心声 / action 动作 */
   lineKind: string | null
   sound: string | null
+  /** 该镜所属剧本场次（1 起）；旧数据没有该列时为 null */
+  sceneIndex: number | null
 }
 
 export interface StoryboardView {
@@ -200,7 +202,8 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
               line: (s['line'] as string | null) ?? null,
               speaker: (s['speaker'] as string | null) ?? null,
               lineKind: (s['line_kind'] as string | null) ?? null,
-              sound: (s['sound'] as string | null) ?? null
+              sound: (s['sound'] as string | null) ?? null,
+              sceneIndex: s['scene_index'] === null || s['scene_index'] === undefined ? null : Number(s['scene_index'])
             }))
           }
         })
@@ -355,7 +358,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             const d = byId.get(s.id)
             if (!d) throw new Error(`内部错误：找不到镜头 ${s.id}`)
             db.prepare(
-              'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound, scene_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             ).run(
               randomUUID(),
               segId,
@@ -367,7 +370,8 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
               d.line ?? null,
               d.speaker ?? null,
               d.kind ?? null,
-              d.sound ?? null
+              d.sound ?? null,
+              d.sceneIndex ?? null
             )
           })
         }
@@ -467,7 +471,7 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             const draft = byId.get(s.id)
             if (!draft) throw new Error(`内部错误：找不到镜头 ${s.id}`)
             db.prepare(
-              'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound, scene_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             ).run(
               randomUUID(),
               segId,
@@ -479,7 +483,8 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
               draft.line ?? null,
               draft.speaker ?? null,
               draft.kind ?? null,
-              draft.sound ?? null
+              draft.sound ?? null,
+              draft.sceneIndex ?? null
             )
             segShots.push(draft)
           })

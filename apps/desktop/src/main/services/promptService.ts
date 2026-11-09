@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
@@ -17,6 +17,7 @@ import { commitAll } from './workspaceService'
 import { readNarrator } from './narrator'
 import { episodeFileTag, resolveEpisode, resolveSegmentRef } from './episodeService'
 import type { LlmLike } from './scriptService'
+import { buildVisualRewriteRequest, parseVisualRewrite } from './visualRewrite'
 
 export interface StyleInfo {
   id: string
@@ -38,6 +39,24 @@ export interface PromptSegment {
   /** 项目默认档位（列表里每项都带，方便页面顶部选择） */
   projectLevel: PromptLevel
   genre: SegmentGenre
+  /** 该段现存的所有 rev（可能因删除出现空号）；旧调用方不传时按 1..rev 兜底 */
+  revs: number[]
+}
+
+export interface RenderResult {
+  files: string[]
+  segments: { no: number; text: string }[]
+  /** 档位动作重写的降级信息（LLM 失败/缺镜时回退原文）；UI 可给 warning 提示 */
+  warnings: string[]
+}
+
+export interface DeleteRevResult {
+  no: number
+  /** 删除后该段最新的 rev */
+  rev: number
+  text: string
+  /** 剩余版本号（升序） */
+  revs: number[]
 }
 
 export interface RerunPreview {
@@ -102,10 +121,13 @@ export interface PromptService {
     instruction: string
     llm: LlmLike
   }): Promise<PromptSegment>
-  render(input: { projectPath: string; episodeId?: string; styleId: string; no?: number }): {
-    files: string[]
-    segments: { no: number; text: string }[]
-  }
+  render(input: { projectPath: string; episodeId?: string; styleId: string; no?: number }): RenderResult
+  /** IPC 渲染链路：按档位用 LLM 重写 shot.visual 后再落 prompt_rev；失败回退原文并 warning。 */
+  renderWithLlm(
+    input: { projectPath: string; episodeId?: string; styleId: string; no?: number },
+    llmFactory?: () => LlmLike
+  ): Promise<RenderResult>
+  deleteRev(input: { projectPath: string; episodeId?: string; no: number; rev: number }): DeleteRevResult
   setLevel(input: { projectPath: string; episodeId?: string; level: PromptLevel | null; no?: number }): {
     no: number | null
     level: PromptLevel | null
@@ -335,6 +357,9 @@ export function createPromptService(deps: {
     const row = db
       .prepare('SELECT text, rev, style_id, created_by FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
       .get(ctx.id) as { text: string; rev: number; style_id: string; created_by: string } | undefined
+    const revs = (
+      db.prepare('SELECT rev FROM prompt_rev WHERE segment_id = ? ORDER BY rev').all(ctx.id) as { rev: number }[]
+    ).map((item) => Number(item.rev))
     return {
       no,
       text: row?.text ?? '',
@@ -344,7 +369,190 @@ export function createPromptService(deps: {
       promptLevel: ctx.promptLevel,
       effectiveLevel: ctx.effectiveLevel,
       projectLevel: ctx.projectLevel,
-      genre: ctx.genre
+      genre: ctx.genre,
+      revs
+    }
+  }
+
+  interface RenderContext {
+    db: DatabaseSync
+    projectPath: string
+    episodeNo: number
+    fileTag: string | null
+    styleId: string
+    styleVersion: string
+    body: string
+    aspect: string
+    projectLevel: PromptLevel
+    narratorAliases: string[]
+    segs: Record<string, unknown>[]
+  }
+
+  /** 渲染前统一取上下文：模板、项目画幅、本集段列表、旁白别名。 */
+  function renderContextOf(input: {
+    projectPath: string
+    episodeId?: string
+    styleId: string
+    no?: number
+  }): RenderContext {
+    const db = deps.getDb(input.projectPath)
+    if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+    const project = db.prepare('SELECT aspect, fps, prompt_level FROM project LIMIT 1').get() as
+      | { aspect: string | null; fps: number | null; prompt_level: string | null }
+      | undefined
+    if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
+    const projectLevel = promptLevelOrDefault(project.prompt_level)
+    // 只渲染本集：多集段号会重复，不按集过滤会把整部剧的段都渲染一遍
+    const episode = resolveEpisode(db, input.episodeId)
+    if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
+    const fileTag = episodeFileTag(db, episode)
+
+    const dir = styleDir(input.styleId)
+    const body = readFileSync(join(dir, 'template.md'), 'utf-8')
+    const segs = (
+      input.no === undefined
+        ? db.prepare('SELECT * FROM segment WHERE (episode_id = ? OR episode_id IS NULL) ORDER BY no').all(episode.id)
+        : db
+            .prepare('SELECT * FROM segment WHERE (episode_id = ? OR episode_id IS NULL) AND no = ?')
+            .all(episode.id, input.no)
+    ) as Record<string, unknown>[]
+    if (segs.length === 0) {
+      throw appError(
+        'validate',
+        'VALIDATION',
+        input.no === undefined ? '还没有分镜，先到分镜页生成' : `找不到第 ${input.no} 段`
+      )
+    }
+    const narratorAliases = readNarrator(db)?.aliases ?? []
+    const styleVersion = String(JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf-8'))['version'] ?? '?')
+    return {
+      db,
+      projectPath: input.projectPath,
+      episodeNo: episode.no,
+      fileTag,
+      styleId: input.styleId,
+      styleVersion,
+      body,
+      aspect: project.aspect ?? '9:16',
+      projectLevel,
+      narratorAliases,
+      segs
+    }
+  }
+
+  function shotRowsOf(db: DatabaseSync, segmentId: string): ShotRow[] {
+    return db.prepare('SELECT * FROM shot WHERE segment_id = ? ORDER BY no').all(segmentId) as unknown as ShotRow[]
+  }
+
+  function shotListText(shots: ShotRow[]): string {
+    let cursor = 0
+    return shots
+      .map((shot, index) => {
+        const start = cursor
+        cursor += Number(shot.dur_sec)
+        return `${index + 1}. ${start.toFixed(1)}–${cursor.toFixed(1)}s｜${shot.size ?? '中景'}｜${shot.visual}｜${shot.camera ?? '固定'}`
+      })
+      .join('\n')
+  }
+
+  function dialogueText(shots: ShotRow[], narratorAliases: string[]): string {
+    return (
+      shots
+        .filter((shot) => shot.line)
+        .map((shot) => {
+          // 台词按类标注：对白开口、旁白/心声画外且画面人物不开口，避免模型给旁白配口型
+          const kind = resolveLineKind({ speaker: shot.speaker, text: shot.line, kind: shot.line_kind }, narratorAliases)
+          return `镜${shot.no} ${shot.speaker ?? '未知'}：${shot.line}${lineAnnotation(kind)}`
+        })
+        .join('\n') || '（本段无台词）'
+    )
+  }
+
+  /** 把一段的镜头列表渲染成提示词、落盘并写一条 prompt_rev。 */
+  function writeSegmentRender(ctx: RenderContext, seg: Record<string, unknown>, shots: ShotRow[]): { file: string; no: number; text: string } {
+    const rendered = renderPrompt(ctx.body, {
+      aspect: ctx.aspect,
+      refImages: '（本段未绑定参考图；按上传顺序编号）',
+      durationSec: String(seg['requested_sec']),
+      contentSec: Number(seg['content_sec']).toFixed(2),
+      leadInSec: String(seg['lead_in_sec'] ?? 0.5),
+      tailOutSec: String(seg['tail_out_sec'] ?? 0.5),
+      shotList: shotListText(shots),
+      dialogueLines: dialogueText(shots, ctx.narratorAliases),
+      styleNotes: ''
+    })
+    if (rendered.missing.length) {
+      throw appError('validate', 'VALIDATION', `模板缺少变量：${rendered.missing.join(', ')}`)
+    }
+
+    // 档位与文戏/武戏规则注入正文：simple/emotion/detailed + action 追加武戏段
+    const level = promptLevelOrDefault(seg['prompt_level'] ?? ctx.projectLevel)
+    const genre = genreOrDefault(seg['genre'])
+    const text = `${rendered.text.trimEnd()}\n\n${buildPerformanceGuide({ level, genre })}\n`
+    const segNo = Number(seg['no'])
+    const file = promptFile(ctx.projectPath, ctx.fileTag, segNo)
+    writeFileSync(file, text, 'utf-8')
+    insertRev(ctx.db, String(seg['id']), text, ctx.styleId, ctx.styleVersion, 'template')
+    return { file, no: segNo, text }
+  }
+
+  /**
+   * 按档位重写该段所有 shot.visual：一次 LLM 调用；只返回新 visual，不动 shot 表。
+   * simple 原样返回；LLM 不可用/失败/缺镜时回退原文并给出 warning。
+   */
+  async function rewriteShotsForLevel(
+    level: PromptLevel,
+    genre: SegmentGenre,
+    shots: ShotRow[],
+    llmFactory?: () => LlmLike
+  ): Promise<{ shots: ShotRow[]; warning: string | null }> {
+    if (level === 'simple' || shots.length === 0) return { shots, warning: null }
+    const label = PROMPT_LEVEL_LABELS[level]
+    if (!llmFactory) return { shots, warning: `档位「${label}」动作重写未接入 LLM，已保留原文` }
+    let llm: LlmLike
+    try {
+      llm = llmFactory()
+    } catch (e) {
+      return { shots, warning: `档位「${label}」动作重写不可用（${e instanceof Error ? e.message : String(e)}），已保留原文` }
+    }
+    try {
+      const result = await llm.completeJson(
+        buildVisualRewriteRequest({
+          level,
+          genre,
+          shots: shots.map((shot) => ({
+            no: shot.no,
+            size: shot.size,
+            camera: shot.camera,
+            visual: shot.visual,
+            line: shot.line,
+            speaker: shot.speaker
+          }))
+        }),
+        parseVisualRewrite
+      )
+      if (!result.ok) {
+        return { shots, warning: `档位「${label}」动作重写失败（${result.error.message}），已保留原文` }
+      }
+      const byNo = new Map(result.data.map((item) => [item.no, item.visual]))
+      let missing = 0
+      const next = shots.map((shot) => {
+        const visual = byNo.get(shot.no)
+        if (visual === undefined) {
+          missing++
+          return shot
+        }
+        return { ...shot, visual }
+      })
+      return {
+        shots: next,
+        warning:
+          missing > 0
+            ? `档位「${label}」只重写了 ${shots.length - missing}/${shots.length} 镜，其余保留原文`
+            : null
+      }
+    } catch (e) {
+      return { shots, warning: `档位「${label}」动作重写失败（${e instanceof Error ? e.message : String(e)}），已保留原文` }
     }
   }
 
@@ -631,87 +839,74 @@ export function createPromptService(deps: {
       return rows.map((row) => feedbackView(row))
     },
 
-    render({ projectPath, episodeId, styleId, no }) {
-      const db = deps.getDb(projectPath)
-      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const project = db.prepare('SELECT aspect, fps, prompt_level FROM project LIMIT 1').get() as
-        | { aspect: string | null; fps: number | null; prompt_level: string | null }
-        | undefined
-      if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
-      const projectLevel = promptLevelOrDefault(project.prompt_level)
-      // 只渲染本集：多集段号会重复，不按集过滤会把整部剧的段都渲染一遍
-      const episode = resolveEpisode(db, episodeId)
-      if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
-      const fileTag = episodeFileTag(db, episode)
-
-      const dir = styleDir(styleId)
-      const body = readFileSync(join(dir, 'template.md'), 'utf-8')
-      const segs = (
-        no === undefined
-          ? db.prepare('SELECT * FROM segment WHERE (episode_id = ? OR episode_id IS NULL) ORDER BY no').all(episode.id)
-          : db
-              .prepare('SELECT * FROM segment WHERE (episode_id = ? OR episode_id IS NULL) AND no = ?')
-              .all(episode.id, no)
-      ) as Record<string, unknown>[]
-      if (segs.length === 0) {
-        throw appError('validate', 'VALIDATION', no === undefined ? '还没有分镜，先到分镜页生成' : `找不到第 ${no} 段`)
-      }
-      const narratorAliases = readNarrator(db)?.aliases ?? []
-      const styleVersion = String(JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf-8'))['version'] ?? '?')
-
+    render(input) {
+      const ctx = renderContextOf(input)
       const files: string[] = []
       const segments: { no: number; text: string }[] = []
-
-      for (const seg of segs) {
-        const shots = db.prepare('SELECT * FROM shot WHERE segment_id = ? ORDER BY no').all(String(seg['id'])) as unknown as ShotRow[]
-        let cursor = 0
-        const shotList = shots
-          .map((s, i) => {
-            const start = cursor
-            cursor += Number(s.dur_sec)
-            return `${i + 1}. ${start.toFixed(1)}–${cursor.toFixed(1)}s｜${s.size ?? '中景'}｜${s.visual}｜${s.camera ?? '固定'}`
-          })
-          .join('\n')
-        const dialogueLines =
-          shots
-            .filter((s) => s.line)
-            .map((s) => {
-              // 台词按类标注：对白开口、旁白/心声画外且画面人物不开口，避免模型给旁白配口型
-              const kind = resolveLineKind({ speaker: s.speaker, text: s.line, kind: s.line_kind }, narratorAliases)
-              return `镜${s.no} ${s.speaker ?? '未知'}：${s.line}${lineAnnotation(kind)}`
-            })
-            .join('\n') || '（本段无台词）'
-
-        const rendered = renderPrompt(body, {
-          aspect: project.aspect ?? '9:16',
-          refImages: '（本段未绑定参考图；按上传顺序编号）',
-          durationSec: String(seg['requested_sec']),
-          contentSec: Number(seg['content_sec']).toFixed(2),
-          leadInSec: String(seg['lead_in_sec'] ?? 0.5),
-          tailOutSec: String(seg['tail_out_sec'] ?? 0.5),
-          shotList,
-          dialogueLines,
-          styleNotes: ''
-        })
-        if (rendered.missing.length) {
-          throw appError('validate', 'VALIDATION', `模板缺少变量：${rendered.missing.join(', ')}`)
-        }
-
-        // 档位与文戏/武戏规则注入正文：simple/emotion/detailed + action 追加武戏段
-        const level = promptLevelOrDefault(seg['prompt_level'] ?? projectLevel)
-        const genre = genreOrDefault(seg['genre'])
-        const text = `${rendered.text.trimEnd()}\n\n${buildPerformanceGuide({ level, genre })}\n`
-
-        const segNo = Number(seg['no'])
-        const file = promptFile(projectPath, fileTag, segNo)
-        writeFileSync(file, text, 'utf-8')
-        insertRev(db, String(seg['id']), text, styleId, styleVersion, 'template')
-        files.push(file)
-        segments.push({ no: segNo, text })
+      for (const seg of ctx.segs) {
+        const shots = shotRowsOf(ctx.db, String(seg['id']))
+        const written = writeSegmentRender(ctx, seg, shots)
+        files.push(written.file)
+        segments.push({ no: written.no, text: written.text })
       }
+      commitAll(ctx.projectPath, `[④提示词] 渲染: ${ctx.styleId}，第 ${ctx.episodeNo} 集 ${segments.length} 段`)
+      return { files, segments, warnings: [] }
+    },
 
-      commitAll(projectPath, `[④提示词] 渲染: ${styleId}，第 ${episode.no} 集 ${segments.length} 段`)
-      return { files, segments }
+    async renderWithLlm(input, llmFactory) {
+      const ctx = renderContextOf(input)
+      const files: string[] = []
+      const segments: { no: number; text: string }[] = []
+      const warnings: string[] = []
+      for (const seg of ctx.segs) {
+        let shots = shotRowsOf(ctx.db, String(seg['id']))
+        const segNo = Number(seg['no'])
+        const level = promptLevelOrDefault(seg['prompt_level'] ?? ctx.projectLevel)
+        const genre = genreOrDefault(seg['genre'])
+        const rewritten = await rewriteShotsForLevel(level, genre, shots, llmFactory)
+        if (rewritten.warning) warnings.push(`第 ${segNo} 段：${rewritten.warning}`)
+        shots = rewritten.shots
+        const written = writeSegmentRender(ctx, seg, shots)
+        files.push(written.file)
+        segments.push({ no: written.no, text: written.text })
+      }
+      commitAll(ctx.projectPath, `[④提示词] 渲染: ${ctx.styleId}，第 ${ctx.episodeNo} 集 ${segments.length} 段`)
+      return { files, segments, warnings }
+    },
+
+    deleteRev({ projectPath, episodeId, no, rev }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const ctx = segmentContext(db, no, episodeId)
+      const rows = db
+        .prepare('SELECT rev FROM prompt_rev WHERE segment_id = ? ORDER BY rev')
+        .all(ctx.id) as { rev: number }[]
+      if (rows.length === 0) throw appError('validate', 'VALIDATION', '该段还没有提示词版本')
+      const revs = rows.map((row) => Number(row.rev))
+      if (!revs.includes(rev)) throw appError('validate', 'NOT_FOUND', `找不到 V${rev}`)
+      if (revs.length <= 1) throw appError('validate', 'VALIDATION', '至少保留一版提示词，不能删到 0 版')
+      const latest = revs[revs.length - 1]!
+      if (rev === latest) throw appError('validate', 'VALIDATION', '不能删除当前版本；请先切到其他版本再删')
+      db.prepare('DELETE FROM prompt_rev WHERE segment_id = ? AND rev = ?').run(ctx.id, rev)
+      const remaining = revs.filter((item) => item !== rev)
+      const latestRow = db
+        .prepare('SELECT text, rev FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+        .get(ctx.id) as { text: string; rev: number } | undefined
+      if (!latestRow) throw appError('local', 'DB_CORRUPTED', '删除版本后读不到剩余提示词')
+      // 本地版本 md 跟着删：当前段文件重写为剩余最新正文，历史版本文件若存在一并清掉
+      writeFileSync(promptFile(projectPath, ctx.fileTag, no), latestRow.text, 'utf-8')
+      const pad = String(no).padStart(3, '0')
+      const dir = promptDir(projectPath, ctx.fileTag)
+      for (const candidate of [
+        join(dir, '版本', `段-${pad}.v${rev}.md`),
+        join(dir, '版本', `段-${pad}.rev${rev}.md`),
+        join(dir, `段-${pad}.v${rev}.md`),
+        join(dir, `段-${pad}.rev${rev}.md`)
+      ]) {
+        if (existsSync(candidate)) rmSync(candidate, { force: true })
+      }
+      commitAll(projectPath, `[④提示词] 删除版本: 第 ${ctx.episodeNo} 集第 ${no} 段 V${rev}（余 ${remaining.length} 版）`)
+      return { no, rev: Number(latestRow.rev), text: latestRow.text, revs: remaining }
     }
   }
 }

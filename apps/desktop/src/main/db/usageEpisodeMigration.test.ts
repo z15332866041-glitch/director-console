@@ -47,8 +47,8 @@ describe('migration v13 (usage_log.episode_id)', () => {
 
     const db = openDatabase(dbPath)
     const version = db.prepare('PRAGMA user_version').get() as { user_version: number }
-    expect(version.user_version).toBe(13)
-    expect(MIGRATIONS[MIGRATIONS.length - 1]!.version).toBe(13)
+    expect(version.user_version).toBeGreaterThanOrEqual(13)
+    expect(version.user_version).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
 
     const columns = (db.prepare('PRAGMA table_info(usage_log)').all() as { name: string; notnull: number }[]).map(
       (r) => r.name
@@ -87,7 +87,9 @@ describe('migration v13 (usage_log.episode_id)', () => {
     const once = openDatabase(dbPath)
     once.close()
     const twice = openDatabase(dbPath)
-    expect((twice.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(13)
+    expect((twice.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
+      MIGRATIONS[MIGRATIONS.length - 1]!.version
+    )
     const count = twice.prepare("SELECT COUNT(*) AS c FROM pragma_table_info('usage_log') WHERE name = 'episode_id'").get() as {
       c: number
     }

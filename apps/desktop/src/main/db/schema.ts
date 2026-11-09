@@ -1,7 +1,11 @@
+import { backfillSegmentScenes } from '../services/sceneInference'
+
 export interface Migration {
   version: number
   name: string
   sql: string
+  /** SQL 之外的数据回填（同一事务内执行）；必须幂等。 */
+  run?: (db: import('node:sqlite').DatabaseSync) => void
   /**
    * 需要重建表的迁移（改唯一键/列约束）：SQLite 不能直接改约束，只能建新表→拷数据→
    * 删旧表→改名。这类迁移执行前必须先关外键（DROP 父表时子表行会撞外键），
@@ -476,6 +480,17 @@ ALTER TABLE usage_log ADD COLUMN episode_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_usage_episode ON usage_log(episode_id, at);
 `
 
+/**
+ * 场景推断（v14）：
+ * - shot 增加 scene_index：分镜保存时把每镜所属场次落库，旧项目没有该列则为 NULL；
+ * - segment.scene 为空但有可推断场景的行一次性回填（分镜 scene_index → 段文本命中场景资产名 → 台词对场景）；
+ *   回填用与运行时 resolveSegmentScene 相同的 inferSegmentScene，避免 UI 与实际解析两套规则；
+ * - 推断不出来的行保持 NULL，由门禁继续按「缺场景」拦截。
+ */
+const SCENE_INFERENCE_SQL = `
+ALTER TABLE shot ADD COLUMN scene_index INTEGER;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
@@ -489,5 +504,13 @@ export const MIGRATIONS: Migration[] = [
   { version: 10, name: 'episode', sql: EPISODE_SQL },
   { version: 11, name: 'segment_unique_per_episode', sql: SEGMENT_UNIQUE_SQL, rebuild: true },
   { version: 12, name: 'segment_ref_override', sql: REF_OVERRIDE_SQL },
-  { version: 13, name: 'usage_episode', sql: USAGE_EPISODE_SQL }
+  { version: 13, name: 'usage_episode', sql: USAGE_EPISODE_SQL },
+  {
+    version: 14,
+    name: 'scene_inference',
+    sql: SCENE_INFERENCE_SQL,
+    run: (db) => {
+      backfillSegmentScenes(db)
+    }
+  }
 ]

@@ -46,6 +46,7 @@ function migrate(db: DatabaseSync, dbPath: string, existed: boolean): void {
     db.exec('BEGIN')
     try {
       db.exec(m.sql)
+      m.run?.(db)
       if (m.rebuild) assertionAfterRebuild(db, m)
       db.exec(`PRAGMA user_version = ${m.version}`)
       db.exec('COMMIT')

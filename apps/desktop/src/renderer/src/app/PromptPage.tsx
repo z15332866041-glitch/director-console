@@ -4,18 +4,18 @@ import { PROMPT_LEVELS, PROMPT_LEVEL_LABELS, SEGMENT_GENRE_LABELS } from '@dc/co
 import type { PromptLevel, SegmentGenre } from '@dc/contracts'
 import { Button, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
-import { toast } from '../ui/feedback'
+import { confirmDialog, toast } from '../ui/feedback'
 import { Pager } from '../ui/wallUi'
 import { pageSlice } from '../ui/wall'
 import { RefGrid, trackStyle } from '../ui/visual'
 import { invalidateSegmentRef, useSegmentRefs } from '../ui/segmentRefs'
-import { hasSceneRef, modeText } from './refOverride'
+import { modeText } from './refOverride'
 import type { RefOverrideItem } from './refOverride'
 import { RefOverrideDialog } from './RefOverrideDialog'
 import type { AssetLike } from './assetsWall'
 import { lineDiff, previousRev, diffStats } from './promptDiff'
 import type { DiffRow } from './promptDiff'
-import { knownRevs, recallRev, rememberRev } from './promptRevs'
+import { forgetRev, knownRevs, recallRev, rememberRev } from './promptRevs'
 import { colorVar, rulerTicks, segmentSeconds, speakerTone, trackLayout } from './visualTimeline'
 import type { SegmentLike, TrackBlock } from './visualTimeline'
 import { RerunFeedbackDialog, shotRefsOf } from './RerunFeedbackDialog'
@@ -39,6 +39,7 @@ interface Segment {
   effectiveLevel: PromptLevel
   projectLevel: PromptLevel
   genre: SegmentGenre
+  revs?: number[]
 }
 
 interface VoiceClip {
@@ -79,6 +80,10 @@ async function copyText(text: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+function toastWarnings(warnings: string[] | undefined, limit = 3): void {
+  for (const warning of (warnings ?? []).slice(0, limit)) toast.warn(warning)
 }
 
 export function PromptPage({ project }: { project: Project | null }): React.JSX.Element {
@@ -235,10 +240,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     invalidateSegmentRef(projectPath, episodeId, savedProfileId, no)
     setRefRevision((value) => value + 1)
     setRefDialogNo(null)
-    toast.ok(`第 ${no} 段已用手动参考图 ${r.data.refs.length} 张`)
-    if (!hasSceneRef(r.data.refs as unknown as RefOverrideItem[], assetLib)) {
-      toast.warn('手动参考图里没有场景图，生成会被拒绝')
-    }
+    toast.ok(`第 ${no} 段已追加 ${r.data.refs.length} 张手动参考图（自动结果保留）`)
   }
 
   /** 恢复自动：清空覆盖，回到 场景 → 角色 → 道具。 */
@@ -319,6 +321,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     setBusy(false)
     if (r.ok) {
       toast.ok(`已渲染 ${r.data.segments.length} 段（会覆盖手改，旧版本保留在 rev 历史）`)
+      toastWarnings(r.data.warnings)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -340,6 +343,32 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       toast.ok(`第 ${seg.no} 段已保存 rev${r.data.rev}`)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  /** 删除某一个历史版本：不能删当前版、不能删到 0 版；删完本地版本 md 一并清理。 */
+  const removeRev = async (seg: Segment, rev: number): Promise<void> => {
+    const ok = await confirmDialog(
+      `删除第 ${seg.no} 段 V${rev}？`,
+      `将删除 V${rev} 的正文与本地版本文件，且不可恢复；当前版本 V${seg.rev} 不能删除。`
+    )
+    if (!ok) return
+    setBusy(true)
+    const r = await window.dc.prompt.deleteRev({ projectPath, ...epScope, no: seg.no, rev })
+    setBusy(false)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    forgetRev(projectPath, seg.no, rev)
+    setSelectedRev((prev) => ({ ...prev, [seg.no]: r.data.rev }))
+    setEditing((prev) => ({ ...prev, [seg.no]: false }))
+    setDiffs((prev) => {
+      const next = { ...prev }
+      delete next[seg.no]
+      return next
+    })
+    toast.ok(`第 ${seg.no} 段已删除 V${rev}，剩余 ${r.data.revs.length} 版`)
+    void load()
   }
 
   const exportDraft = async (): Promise<void> => {
@@ -406,6 +435,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     if (r.ok) {
       setSelectedRev({})
       toast.ok(`项目默认档位改为「${PROMPT_LEVEL_LABELS[level]}」，已按新档位重渲染 ${r.data.segments.length} 段`)
+      toastWarnings(r.data.warnings)
       void load()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
@@ -433,6 +463,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     toast.ok(
       `第 ${seg.no} 段档位：${level ? PROMPT_LEVEL_LABELS[level] : `跟随项目默认（${PROMPT_LEVEL_LABELS[saved.data.projectLevel]}）`}`
     )
+    toastWarnings(r.data.warnings)
     void load()
   }
 
@@ -457,6 +488,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       return next
     })
     toast.ok(`第 ${seg.no} 段已改为${SEGMENT_GENRE_LABELS[genre]}并重渲染`)
+    toastWarnings(r.data.warnings)
     void load()
   }
 
@@ -520,16 +552,18 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
   const versionsOf = (seg: Segment): { rev: number; known: boolean }[] => {
     if (seg.rev < 1) return []
+    const all = seg.revs?.length
+      ? [...seg.revs].sort((a, b) => a - b)
+      : Array.from({ length: seg.rev }, (_, index) => index + 1)
     const known = new Set(knownRevs(projectPath, seg.no))
     known.add(seg.rev)
-    const out: { rev: number; known: boolean }[] = []
-    for (let r = 1; r <= seg.rev; r++) out.push({ rev: r, known: known.has(r) })
-    return out.slice(-9)
+    return all.slice(-9).map((rev) => ({ rev, known: known.has(rev) || rev === seg.rev }))
   }
 
   const selectedOf = (seg: Segment): number => {
     const cur = selectedRev[seg.no] ?? seg.rev
-    return cur >= 1 && cur <= seg.rev ? cur : seg.rev
+    if (cur < 1) return seg.rev
+    return versionsOf(seg).some((version) => version.rev === cur) ? cur : seg.rev
   }
 
   const textOf = (seg: Segment, rev: number): string | null =>
@@ -711,11 +745,24 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                               return
                             }
                             setSelectedRev((prev) => ({ ...prev, [s.no]: v.rev }))
+                            if (v.rev !== s.rev) setEditing((prev) => ({ ...prev, [s.no]: false }))
                           }}
                         >
                           V{v.rev}
                         </button>
                       ))}
+                      {rev !== s.rev && vers.length > 1 ? (
+                        <Button
+                          type="button"
+                          variant="danger"
+                          data-prompt-delete-rev={rev}
+                          disabled={busy}
+                          title={`删除第 ${s.no} 段 V${rev}`}
+                          onClick={() => void removeRev(s, rev)}
+                        >
+                          删除 V{rev}
+                        </Button>
+                      ) : null}
                     </span>
                     <Button
                       type="button"
@@ -733,7 +780,10 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                       type="button"
                       variant="ghost"
                       disabled={!diffOf(s)}
-                      onClick={() => setDiffOn((prev) => ({ ...prev, [s.no]: !prev[s.no] }))}
+                      onClick={() => {
+                        setDiffOn((prev) => ({ ...prev, [s.no]: !prev[s.no] }))
+                        setEditing((prev) => ({ ...prev, [s.no]: false }))
+                      }}
                     >
                       {cmp ? '收起对比' : '对比上一版'}
                     </Button>
@@ -800,9 +850,13 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                       ) : editing[s.no] && isCurrent ? (
                         <textarea
                           className="prompt-editor"
+                          data-prompt-editor={s.no}
+                          aria-label={`第 ${s.no} 段正文`}
                           value={s.text}
                           onChange={(e) => patch(s.no, e.target.value)}
-                          rows={10}
+                          rows={14}
+                          autoFocus
+                          spellCheck={false}
                         />
                       ) : curText ? (
                         <pre>{curText}</pre>
@@ -849,7 +903,17 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                   <div className="vis-foot">
                     {isCurrent ? (
                       <>
-                        <Button type="button" variant="ghost" onClick={() => setEditing((prev) => ({ ...prev, [s.no]: !prev[s.no] }))}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          data-prompt-edit-toggle={s.no}
+                          onClick={() => {
+                            const next = !editing[s.no]
+                            setEditing((prev) => ({ ...prev, [s.no]: next }))
+                            // 「对比上一版」优先于编辑；进入编辑必须先收起 diff，否则原地看不到 textarea
+                            if (next) setDiffOn((prev) => ({ ...prev, [s.no]: false }))
+                          }}
+                        >
                           {editing[s.no] ? '完成编辑' : '编辑正文'}
                         </Button>
                         <Button type="button" onClick={() => void save(s)} disabled={busy || !s.text.trim()}>

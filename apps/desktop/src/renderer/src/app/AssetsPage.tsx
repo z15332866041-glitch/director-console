@@ -4,6 +4,7 @@ import type { Project, StorySetting } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { Chips, Pager } from '../ui/wallUi'
+import { StyleBadge, StyleDialog, useStoryStyle } from './StyleDialog'
 import { mediaUrl } from '../ui/media'
 import { baseName, formatBytes } from '../ui/format'
 import { pageSlice } from '../ui/wall'
@@ -59,6 +60,7 @@ export function AssetsPage({
   /** 旧地址 / 深链带的筛选：[[#/assets?filter=character]] → 人物 */
   initialFilter?: AssetFilter
 }): React.JSX.Element {
+  const storyStyle = useStoryStyle(project?.path ?? '')
   const projectPath = project?.path ?? ''
   const scope = useEpisode()
   const episodeId = scope.currentEpisodeId ?? undefined
@@ -109,6 +111,7 @@ export function AssetsPage({
   /** 项目级故事设定：生图提示词的一部分，人物/场景阶段图共用 */
   const [storySetting, setStorySetting] = useState<StorySetting | null>(null)
   const [settingOpen, setSettingOpen] = useState(false)
+  const [styleOpen, setStyleOpen] = useState(false)
   const [settingDraft, setSettingDraft] = useState<StorySetting>({})
   const [settingSaving, setSettingSaving] = useState(false)
   /** 一键生成 NPC 人设图：只挑 importance=npc 且还没图的角色 */
@@ -433,6 +436,7 @@ export function AssetsPage({
           <button type="button" className="story-setting-line" onClick={openSettingEditor}>
             设定：{settingLine}
           </button>
+          <StyleBadge style={storyStyle.style} onOpen={() => setStyleOpen(true)} compact />
           {settingOpen ? (
             <div className="story-setting-pop">
               <div className="story-setting-fields">
@@ -839,6 +843,17 @@ export function AssetsPage({
           onChanged={load}
         />
       ) : null}
+
+      <StyleDialog
+        open={styleOpen}
+        style={storyStyle.style}
+        onClose={() => setStyleOpen(false)}
+        onSave={async (next) => {
+          const ok = await storyStyle.save(next)
+          if (ok) toast.ok(`全剧风格：${next.name}`)
+          return ok
+        }}
+      />
     </>
   )
 }

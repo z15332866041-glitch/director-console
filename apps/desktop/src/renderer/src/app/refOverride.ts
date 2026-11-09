@@ -123,9 +123,19 @@ export function moveRef(list: RefOverrideItem[], key: string, delta: -1 | 1): Re
   return next
 }
 
-/** 当前模式文案：自动 / 手动（N 张）。 */
+/** 当前模式文案：自动 / 自动 + 手动补充（N 张）。 */
 export function modeText(list: RefOverrideItem[]): string {
-  return list.length > 0 ? `手动（${list.length} 张）` : '自动'
+  return list.length > 0 ? `自动 + 手动补充 ${list.length} 张` : '自动'
+}
+
+/** 拖动排序：把第 from 项移到第 to 项（越界/同位返回原数组）。 */
+export function reorderRef(list: RefOverrideItem[], from: number, to: number): RefOverrideItem[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return list
+  const next = [...list]
+  const [item] = next.splice(from, 1)
+  if (!item) return list
+  next.splice(to, 0, item)
+  return next
 }
 
 /** 手动列表里是否已有场景资产图（生成门禁要求）。 */

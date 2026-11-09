@@ -5,6 +5,8 @@ import {
   fillMissingScenePrompts,
   normalizeExtractionAppearance,
   normalizeExtractionScenes,
+  ensureExtractionScenes,
+  normalizeSceneAssignments,
   parseDialogueFallback,
   parseExtraction
 } from './scriptStructure'
@@ -222,5 +224,44 @@ describe('normalizeExtractionScenes', () => {
     expect(store.prompt).toBe('白天，卷帘门，雨棚')
     expect(store.timeOfDay).toEqual(['day', 'night'])
     expect(extraction.scenes.some((item) => item.name === '街道')).toBe(true)
+  })
+})
+
+describe('抽取阶段的场景归属', () => {
+  const script: ScriptStructured = {
+    raw: '第1场 便利店门口\n保安：别等了。\n第2场 街道\n赵建飞：五年了。\n第3场 出租屋客厅\n张敏：说清楚。',
+    scenes: [
+      { index: 1, title: '第1场 便利店门口 · 夜 · 外', text: '保安：别等了。' },
+      { index: 2, title: '第2场 街道 · 夜 · 外', text: '赵建飞：五年了。' },
+      { index: 3, title: '第3场 出租屋客厅 · 夜 · 内', text: '张敏：说清楚。' }
+    ],
+    stats: { chars: 20, scenes: 3 }
+  }
+
+  function extraction(sceneIndexes: number[], scenes: string[]) {
+    return parseExtraction({
+      docType: 'prose',
+      characters: [],
+      scenes: scenes.map((name) => ({ name })),
+      dialogue: ['别等了。', '五年了。', '说清楚。'].map((text, index) => ({
+        id: `d${index + 1}`,
+        sceneIndex: sceneIndexes[index],
+        speaker: index === 0 ? '保安' : '赵建飞',
+        text,
+        kind: 'dialogue'
+      })),
+      suggestions: []
+    })
+  }
+
+  it('按整场正文把台词 sceneIndex 归一到 1 起数组序号（纠正 LLM 的 0 起编号）', () => {
+    const result = normalizeSceneAssignments(script, extraction([0, 1, 2], ['便利店门口', '街道', '出租屋客厅']))
+    expect(result.extraction.dialogue.map((line) => line.sceneIndex)).toEqual([1, 2, 3])
+    expect(result.fixed).toBe(3)
+  })
+
+  it('LLM 漏抽场景时用剧本场标题补名字，保证每个场景都有 name', () => {
+    const filled = ensureExtractionScenes(script, extraction([1, 2, 3], []))
+    expect(filled.scenes.map((scene) => scene.name)).toEqual(['便利店门口', '街道', '出租屋客厅'])
   })
 })

@@ -6,6 +6,7 @@ export const STORYBOARD_SYSTEM = `你是短剧分镜师。只输出 JSON：
 {"shots":[{"sceneIndex":number,"size":string,"camera":string,"visual":string,"line":string?,"speaker":string?,"kind":"dialogue"|"vo"|"inner"|"action"?,"sound":string?,"durSec":number}],"notes":string[]}
 规则：
 - 按剧本顺序拆镜，一镜只做一件事；景别/机位用中文大白话，不要写场景光线（交给参考图）。
+- sceneIndex 从 1 开始，对应输入 scenes 数组里的场景序号（第一个场景 = 1）；每个镜头都必须填当前所在场景，跨场景时按顺序切换，不得留空或用剧本场次号。
 - 对白逐句保留说话人，并照抄抽取结果里的 kind：
   · dialogue 对白＝画面角色开口说话（口型要对上）；
   · vo 旁白＝局外人介绍叙述，画面里所有人物都不开口，speaker 写「旁白」；
@@ -25,7 +26,7 @@ export function buildStoryboardRequest(extraction: ScriptExtraction, hint?: stri
         content: `请根据以下结构化剧本出分镜。${hint ? `约束：${hint}` : ''}\n${JSON.stringify({
           docType: extraction.docType,
           characters: extraction.characters,
-          scenes: extraction.scenes,
+          scenes: extraction.scenes.map((scene, index) => ({ sceneIndex: index + 1, name: scene.name, timeOfDay: scene.timeOfDay })),
           dialogue: extraction.dialogue
         })}`
       }

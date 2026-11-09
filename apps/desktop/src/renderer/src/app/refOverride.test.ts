@@ -7,6 +7,7 @@ import {
   isSelected,
   modeText,
   moveRef,
+  reorderRef,
   refItemOf,
   removeRef,
   toggleRef
@@ -103,9 +104,18 @@ describe('手动参考图纯逻辑', () => {
     expect(removeRef(list, '资产/character/A.png').map((item) => item.path)).toEqual(['资产/scene/客厅.png'])
   })
 
-  it('模式文案：自动 / 手动（N 张）', () => {
+  it('模式文案：自动 / 自动 + 手动补充（N 张）', () => {
     expect(modeText([])).toBe('自动')
-    expect(modeText([SCENE_ITEM, CHAR_ITEM, PROP_ITEM])).toBe('手动（3 张）')
+    expect(modeText([SCENE_ITEM, CHAR_ITEM, PROP_ITEM])).toBe('自动 + 手动补充 3 张')
+  })
+
+  it('拖动排序：reorderRef 把指定项移到目标位置，越界保持原样', () => {
+    const list = [SCENE_ITEM, CHAR_ITEM, PROP_ITEM]
+    expect(reorderRef(list, 0, 2).map((item) => item.name)).toEqual(['赵建飞', '搪瓷缸', '客厅'])
+    expect(reorderRef(list, 2, 0).map((item) => item.name)).toEqual(['搪瓷缸', '客厅', '赵建飞'])
+    expect(reorderRef(list, 1, 1)).toBe(list)
+    expect(reorderRef(list, -1, 0)).toBe(list)
+    expect(reorderRef(list, 0, 9)).toBe(list)
   })
 
   it('场景门禁判断：手动列表里有没有场景资产图', () => {

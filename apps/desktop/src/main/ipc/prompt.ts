@@ -22,13 +22,18 @@ export function registerPromptChannels(svc: PromptService, getLlm: (episodeId?: 
       styleId: z.string().min(1),
       no: z.number().int().positive().optional()
     }),
-    (input) => svc.render(input)
+    (input) => svc.renderWithLlm(input, () => getLlm(input.episodeId))
   )
   register(IPC.prompt.list, project, (input) => svc.list(input))
   register(
     IPC.prompt.save,
     project.extend({ no: z.number().int().positive(), text: z.string().min(1) }),
     (input) => svc.save(input)
+  )
+  register(
+    IPC.prompt.deleteRev,
+    project.extend({ no: z.number().int().positive(), rev: z.number().int().positive() }),
+    (input) => svc.deleteRev(input)
   )
   register(IPC.prompt.consistency, project, (input) => svc.consistency(input))
   register(IPC.prompt.exportDraft, project, (input) => svc.exportDraft(input))

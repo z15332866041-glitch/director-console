@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { NARRATOR_ALIASES, NARRATOR_NAME } from '@dc/core'
+import { NARRATOR_ALIASES, NARRATOR_NAME, isNarratorSpeaker } from '@dc/core'
 
 export interface NarratorRow {
   id: string
@@ -49,7 +49,11 @@ export function ensureNarrator(db: DatabaseSync): NarratorRow | null {
   if (!project) return null
 
   const flagged = readNarrator(db)
-  if (flagged) return flagged
+  if (flagged) {
+    // 抽取可能另建了「旁白（画外）」这类角色：并入旁白别称后删掉重复条目
+    absorbNarratorLikeCharacters(db, project.id, flagged)
+    return flagged
+  }
 
   const existing = db
     .prepare('SELECT id FROM character WHERE project_id = ? AND name = ?')
@@ -63,6 +67,28 @@ export function ensureNarrator(db: DatabaseSync): NarratorRow | null {
     'INSERT INTO character (id, project_id, name, aliases, importance, is_narrator) VALUES (?, ?, ?, ?, ?, 1)'
   ).run(randomUUID(), project.id, NARRATOR_NAME, JSON.stringify(NARRATOR_ALIASES), 'support')
   return readNarrator(db)
+}
+
+const NARRATOR_PATTERN = /旁白|叙述|画外音/
+
+/** 把「旁白（画外）」「叙述者」这类重复角色并入旁白：补别名、迁音色、删空条目。 */
+function absorbNarratorLikeCharacters(db: DatabaseSync, projectId: string, narrator: NarratorRow): void {
+  const rows = db
+    .prepare('SELECT id, name, aliases FROM character WHERE project_id = ? AND is_narrator = 0')
+    .all(projectId) as { id: string; name: string; aliases: string | null }[]
+  const duplicates = rows.filter(
+    (row) => row.name !== NARRATOR_NAME && (NARRATOR_PATTERN.test(row.name) || isNarratorSpeaker(row.name, narrator.aliases))
+  )
+  if (duplicates.length === 0) return
+  const aliases = new Set(narrator.aliases)
+  for (const dup of duplicates) {
+    aliases.add(dup.name)
+    for (const alias of parseAliases(dup.aliases)) aliases.add(alias)
+    // 音色样本迁到旁白名下，避免丢样本
+    db.prepare('UPDATE voice_profile SET character_id = ? WHERE character_id = ?').run(narrator.name, dup.name)
+    db.prepare('DELETE FROM character WHERE id = ?').run(dup.id)
+  }
+  db.prepare('UPDATE character SET aliases = ? WHERE id = ?').run(JSON.stringify([...aliases]), narrator.id)
 }
 
 /** 设置「旁白使用主角音色」；旁白不存在时先补一条。 */

@@ -1,21 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Button } from '../ui/primitives'
 import { Modal, toast } from '../ui/feedback'
 import { mediaUrl } from '../ui/media'
 import type { AssetLike } from './assetsWall'
 import {
+  OVERRIDE_KIND_LABEL,
   buildPickerGroups,
   isSelected,
-  moveRef,
   refItemOf,
   removeRef,
+  reorderRef,
   toggleRef
 } from './refOverride'
-import type { PickerAsset, RefOverrideItem } from './refOverride'
+import type { OverrideKind, RefOverrideItem } from './refOverride'
 
 /**
- * 段级「手动参考图」弹窗：从资产库（人物/场景/道具，含阶段）选图，可多选、上下调整顺序、移除。
- * 保存后该段完全使用手动列表；清空请用段卡上的「恢复自动」。
+ * 段级「手动参考图」弹窗：自动解析结果永远保留，这里选的是「补充图」。
+ * 布局：顶部横向已选 chip（拖动排序、× 移除）→ 左侧 人物/场景/道具 竖排分类 → 右侧紧凑缩略图网格。
  */
 export function RefOverrideDialog({
   open,
@@ -37,14 +38,18 @@ export function RefOverrideDialog({
   onSave: (refs: RefOverrideItem[]) => void
 }): React.JSX.Element {
   const [list, setList] = useState<RefOverrideItem[]>(value)
-  // 资产名可点：展开/收起该资产的阶段图（默认展开）
-  const [closed, setClosed] = useState<Record<string, boolean>>({})
+  const [cat, setCat] = useState<OverrideKind>('character')
+  const [dragFrom, setDragFrom] = useState<number | null>(null)
 
   useEffect(() => {
-    if (open) setList(value)
+    if (open) {
+      setList(value)
+      setDragFrom(null)
+    }
   }, [open, value])
 
-  const groups = buildPickerGroups(assets)
+  const groups = useMemo(() => buildPickerGroups(assets), [assets])
+  const active = groups.find((group) => group.kind === cat) ?? groups[0] ?? null
 
   const pick = (asset: AssetLike, path: string): void => {
     const image = (asset.images ?? []).find((entry) => entry.path === path)
@@ -57,64 +62,20 @@ export function RefOverrideDialog({
     setList(result.list)
   }
 
-  const tile = (asset: AssetLike, path: string, label: string): React.JSX.Element => {
-    const selected = isSelected(list, { path })
-    return (
-      <button
-        key={path}
-        type="button"
-        className={selected ? 'ref-tile on' : 'ref-tile'}
-        aria-pressed={selected}
-        data-ref-tile={path}
-        title={`${asset.name}${label ? ` · ${label}` : ''}`}
-        onClick={() => pick(asset, path)}
-      >
-        <img src={mediaUrl(path)} alt={asset.name} loading="lazy" />
-        {label ? <span className="ref-tile-label">{label}</span> : null}
-      </button>
-    )
-  }
-
-  const assetBlock = (entry: PickerAsset): React.JSX.Element => {
-    const collapsed = Boolean(closed[entry.asset.id])
-    return (
-      <div key={entry.asset.id} className="ref-asset" data-ref-asset={entry.asset.name}>
-        <button
-          type="button"
-          className="ref-asset-name"
-          aria-expanded={!collapsed}
-          data-ref-asset-toggle={entry.asset.name}
-          onClick={() => setClosed((prev) => ({ ...prev, [entry.asset.id]: !collapsed }))}
-        >
-          {entry.asset.name}
-        </button>
-        {collapsed ? null : (
-          <>
-            {entry.phases.map((group) => (
-              <div key={group.phase.id} className="ref-phase" style={{ paddingLeft: group.depth * 10 }}>
-                <span className="ref-phase-name">{group.phase.name}</span>
-                <div className="ref-tiles">
-                  {group.images.map((image) => tile(entry.asset, image.path, group.phase.name))}
-                </div>
-              </div>
-            ))}
-            {entry.loose.length > 0 ? (
-              <div className="ref-phase">
-                {entry.phases.length > 0 ? <span className="ref-phase-name">设定图</span> : null}
-                <div className="ref-tiles">
-                  {entry.loose.map((image) => tile(entry.asset, image.path, ''))}
-                </div>
-              </div>
-            ) : null}
-          </>
-        )}
-      </div>
-    )
-  }
+  const tiles = active
+    ? active.assets.flatMap((entry) => {
+        const rows = entry.phases.flatMap((phase) =>
+          phase.images.map((image) => ({ path: image.path, phase: phase.phase.name }))
+        )
+        for (const image of entry.loose) rows.push({ path: image.path, phase: '' })
+        return rows.map((row) => ({ asset: entry.asset, ...row }))
+      })
+    : []
 
   return (
     <Modal
       open={open}
+      wide
       title={`第 ${segmentNo} 段 · 手动参考图`}
       onClose={onCancel}
       footer={
@@ -129,7 +90,7 @@ export function RefOverrideDialog({
             data-ref-save
             onClick={() => onSave(list)}
           >
-            {busy ? '保存中…' : `保存（${list.length} 张）`}
+            {busy ? '保存中…' : `保存补充（${list.length} 张）`}
           </Button>
         </>
       }
@@ -137,62 +98,105 @@ export function RefOverrideDialog({
       <div className="ref-picker" data-ref-override-dialog={segmentNo}>
         <div className="ref-selected">
           <div className="ref-selected-head">
-            <span>已选 {list.length}/{Math.max(1, maxImages)}</span>
+            <span>已选补充 {list.length}/{Math.max(1, maxImages)}</span>
+            <span className="muted small">自动结果始终保留；这里只追加，拖动 chip 可排序</span>
           </div>
           {list.length === 0 ? (
-            <p className="ref-empty">从下方资产库选图</p>
+            <p className="ref-empty">还没有补充图：从右侧资产库点选，自动参考图不受影响</p>
           ) : (
-            <ol className="ref-selected-list">
+            <div className="ref-chips" role="list">
               {list.map((item, index) => (
-                <li key={item.path} className="ref-selected-row" data-ref-row={item.path}>
-                  <span className="ref-order">{index + 1}</span>
+                <div
+                  key={item.path}
+                  className={dragFrom === index ? 'ref-chip dragging' : 'ref-chip'}
+                  role="listitem"
+                  draggable={!busy}
+                  data-ref-row={item.path}
+                  onDragStart={() => setDragFrom(index)}
+                  onDragOver={(event) => {
+                    if (dragFrom === null) return
+                    event.preventDefault()
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    if (dragFrom !== null) setList(reorderRef(list, dragFrom, index))
+                    setDragFrom(null)
+                  }}
+                  onDragEnd={() => setDragFrom(null)}
+                >
+                  <span className="ref-chip-order">{index + 1}</span>
                   <img src={mediaUrl(item.path)} alt={item.name} loading="lazy" />
-                  <span className="ref-selected-name">{item.name}</span>
+                  <span className="ref-chip-name" title={item.name}>
+                    {item.name}
+                  </span>
                   <button
                     type="button"
-                    className="btn btn-ghost"
-                    data-ref-up
-                    title="上移"
-                    disabled={index === 0}
-                    onClick={() => setList(moveRef(list, item.path, -1))}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    data-ref-down
-                    title="下移"
-                    disabled={index === list.length - 1}
-                    onClick={() => setList(moveRef(list, item.path, 1))}
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
+                    className="ref-chip-x"
                     data-ref-remove
-                    title="移除"
+                    title={`移除 ${item.name}`}
+                    aria-label={`移除 ${item.name}`}
+                    disabled={busy}
                     onClick={() => setList(removeRef(list, item.path))}
                   >
-                    移除
+                    ×
                   </button>
-                </li>
+                </div>
               ))}
-            </ol>
+            </div>
           )}
         </div>
-        <div className="ref-library">
-          {groups.length === 0 ? (
-            <p className="ref-empty">资产库还没有图片</p>
-          ) : (
-            groups.map((group) => (
-              <section key={group.kind} className="ref-group" data-ref-group={group.kind}>
-                <h4>{group.label}</h4>
-                {group.assets.map(assetBlock)}
-              </section>
-            ))
-          )}
+
+        <div className="ref-body">
+          <nav className="ref-cats" role="tablist" aria-label="参考图分类">
+            {(['character', 'scene', 'prop'] as OverrideKind[]).map((kind) => {
+              const group = groups.find((item) => item.kind === kind)
+              const count = group ? group.assets.reduce((sum, entry) => sum + entry.phases.reduce((n, phase) => n + phase.images.length, 0) + entry.loose.length, 0) : 0
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  role="tab"
+                  className={active?.kind === kind ? 'ref-cat on' : 'ref-cat'}
+                  aria-selected={active?.kind === kind}
+                  data-ref-cat={kind}
+                  disabled={!group}
+                  onClick={() => setCat(kind)}
+                >
+                  <span>{OVERRIDE_KIND_LABEL[kind]}</span>
+                  <b>{count}</b>
+                </button>
+              )
+            })}
+          </nav>
+
+          <div className="ref-library">
+            {!active ? (
+              <p className="ref-empty">资产库还没有图片；先到资产页生成人物 / 场景 / 道具图</p>
+            ) : tiles.length === 0 ? (
+              <p className="ref-empty">「{active.label}」还没有图片</p>
+            ) : (
+              <div className="ref-grid" data-ref-group={active.kind}>
+                {tiles.map((row) => {
+                  const selected = isSelected(list, { path: row.path })
+                  return (
+                    <button
+                      key={row.path}
+                      type="button"
+                      className={selected ? 'ref-tile on' : 'ref-tile'}
+                      aria-pressed={selected}
+                      data-ref-tile={row.path}
+                      title={`${row.asset.name}${row.phase ? ` · ${row.phase}` : ''}`}
+                      onClick={() => pick(row.asset, row.path)}
+                    >
+                      <img src={mediaUrl(row.path)} alt={row.asset.name} loading="lazy" />
+                      <span className="ref-tile-name">{row.asset.name}</span>
+                      {row.phase ? <span className="ref-tile-phase">{row.phase}</span> : null}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </Modal>

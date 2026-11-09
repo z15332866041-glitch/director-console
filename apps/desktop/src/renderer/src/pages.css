@@ -1424,3 +1424,149 @@ span.phase-caret {
 .phase-unassigned .phase-images {
   margin-left: 0;
 }
+
+/* ---------- 全剧风格选择器 ---------- */
+.style-picker { display: flex; flex-direction: column; gap: 12px; }
+
+.style-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.style-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.style-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.style-tab:hover { color: var(--text); }
+.style-tab.on {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  font-weight: 500;
+}
+
+.style-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 8px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.style-card {
+  position: relative;
+  min-height: 62px;
+  padding: 10px 28px 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.style-card:hover {
+  border-color: var(--accent);
+  background: var(--accent-weak, rgba(10, 89, 247, 0.06));
+}
+
+.style-card.on {
+  border-color: var(--accent);
+  background: var(--accent-weak, rgba(10, 89, 247, 0.1));
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.style-card-label {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.style-star {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.style-star:hover { background: var(--panel-2); color: var(--text); }
+.style-star.on { color: #f5a623; }
+
+.modal-wide { width: min(760px, 92vw); }
+.modal-wide .style-grid { max-height: 380px; }
+
+/* 替换音色抽屉里的 AI 生成一条 */
+.replace-ai {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.replace-ai-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.replace-ai-prompt {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 全剧风格：状态徽标 + 编辑区 */
+.style-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.style-badge-label { color: var(--muted); }
+.style-badge-value { color: var(--text); font-weight: 500; }
+.style-badge-value.empty { color: var(--muted); font-weight: 400; }
+
+.style-draft {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.style-draft-head { display: flex; align-items: center; gap: 8px; }
+.style-draft-text { width: 100%; resize: vertical; line-height: 1.6; }

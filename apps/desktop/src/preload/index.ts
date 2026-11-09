@@ -357,6 +357,8 @@ const api = {
     list: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> => invoke(IPC.prompt.list, input),
     save: (input: { projectPath: string; episodeId?: string; no: number; text: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.prompt.save, input),
+    deleteRev: (input: { projectPath: string; episodeId?: string; no: number; rev: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.prompt.deleteRev, input),
     diff: (input: { projectPath: string; episodeId?: string; no: number }): Promise<DcResult<unknown>> =>
       invoke(IPC.prompt.diff, input),
     consistency: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
