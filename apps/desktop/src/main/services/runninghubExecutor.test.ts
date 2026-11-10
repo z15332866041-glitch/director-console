@@ -108,7 +108,7 @@ describe('runninghub executor audio', () => {
     projects.close({ path: project.path })
   })
 
-  it('blocks enqueue when profile has no audio slot', () => {
+  it('degrades enqueue when profile has no audio slot', () => {
     const { projects, project, profile, gen } = audioSetup(true)
     const wfNoAudio = createWorkflowService({ getDb: (p) => projects.getDb(p) })
     const plain = wfNoAudio.importProfile({
@@ -117,15 +117,14 @@ describe('runninghub executor audio', () => {
       workflowId: 'w2',
       graphJson: graph
     })
-    expect(() =>
-      gen.enqueue({
-        projectPath: project.path,
-        segmentNo: 1,
-        prompt: 'p',
-        profileId: plain.id,
-        audioRefs: ['资产/音色/a-10s.wav']
-      })
-    ).toThrowError(/音频槽位/)
+    const task = gen.enqueue({
+      projectPath: project.path,
+      segmentNo: 1,
+      prompt: 'p',
+      profileId: plain.id,
+      audioRefs: ['资产/音色/a-10s.wav']
+    })
+    expect(task.request.audio).toMatchObject({ requested: 1, effective: 0, degradedReason: 'no_audio_slot' })
     expect(profile.id).toBeTruthy()
     projects.close({ path: project.path })
   })

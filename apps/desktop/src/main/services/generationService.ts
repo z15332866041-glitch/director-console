@@ -79,6 +79,77 @@ export interface GenerationService {
   }): Promise<{ processed: number; failed: number; retried: number; cancelled: number }>
 }
 
+
+const REF_KIND_LABEL: Record<string, string> = { scene: '场景', character: '角色', prop: '道具' }
+
+/** 把参考图路径映射成「场景「便利店门口」」这种可读职责；找不到资产时用文件名兜底。 */
+interface RefEntry {
+  ref: string
+  kind: string
+  name: string
+}
+
+/** 把参考图路径映射到资产（场景/角色/道具）。 */
+function refEntries(db: DatabaseSync, refs: string[]): RefEntry[] {
+  const rows = db.prepare('SELECT kind, name, images FROM asset').all() as {
+    kind: string
+    name: string
+    images: string | null
+  }[]
+  const byPath = new Map<string, { kind: string; name: string }>()
+  for (const row of rows) {
+    let images: { path: string }[] = []
+    try {
+      images = row.images ? (JSON.parse(row.images) as { path: string }[]) : []
+    } catch {
+      images = []
+    }
+    for (const image of images) byPath.set(image.path, { kind: row.kind, name: row.name })
+  }
+  return refs.map((ref, index) => {
+    const hit = byPath.get(ref)
+    return { ref: `@图片${index + 1}`, kind: hit?.kind ?? 'other', name: hit?.name ?? `参考图 ${index + 1}` }
+  })
+}
+/**
+ * 生成前把参考图职责、时长预算写进提示词正文。
+ * 模板里的 @图片1/@图片2 是占位说明；参考图实际顺序是 场景 → 角色 → 道具，
+ * 不按真实清单替换，模型会把人/景/物对应错，甚至凭空补人。
+ */
+export function patchPromptForRequest(
+  db: DatabaseSync,
+  prompt: string,
+  refs: string[],
+  segment: { requestedSec: number; contentSec: number }
+): string {
+  if (refs.length === 0) return prompt
+  const entries = refEntries(db, refs)
+  const legend = entries.map((e) => {
+    const label = REF_KIND_LABEL[e.kind] ?? '资产'
+    return `${e.ref} = ${label}「${e.name}」`
+  })
+  const pick = (kind: string): RefEntry[] => entries.filter((e) => e.kind === kind)
+  const scenes = pick('scene')
+  const people = pick('character')
+  const props = pick('prop')
+  const duty: string[] = []
+  if (scenes.length) duty.push(`${scenes.map((e) => e.ref).join('、')} 为环境底图`)
+  if (people.length) duty.push(`${people.map((e) => e.ref).join('、')} 为人物（${people.map((e) => e.name).join('、')}）`)
+  if (props.length) duty.push(`${props.map((e) => e.ref).join('、')} 为道具（${props.map((e) => e.name).join('、')}）`)
+  const dutyLine = `- 参考图职责：${duty.join('；')}。同一角色只出现一次，画面中不得新增参考图之外的人；场景图只提供环境，不当作人物。`
+
+  let out = prompt
+  const listLine = `- 参考图清单：${legend.join('；')}（编号与上传顺序一一对应）`
+  out = out.replace(/^- 参考图清单：.*$/m, listLine)
+  if (!out.includes('- 参考图清单：')) out = `${out}\n${listLine}`
+  out = out.replace(/^- 参考图职责：.*$/m, dutyLine)
+  if (!out.includes('- 参考图职责：')) out = out.replace(/(^- 参考图清单：.*$)/m, `$1\n${dutyLine}`)
+
+  const budget = `- 时长预算：请求 ${segment.requestedSec}s，有效内容窗 ${segment.contentSec.toFixed(2)}s（前余量 0.5s 静止起幅 + 后余量 0.5s 停稳）；镜头不压缩，装不下整镜后移。`
+  out = out.replace(/^- 时长预算：.*$/m, budget)
+  return out
+}
+
 export function createGenerationService(deps: {
   getDb: (path: string) => DatabaseSync | null
   /** 单段生成时自动解析参考图/参考音频；批量生成会显式传入，避免重复解析。 */
@@ -134,7 +205,16 @@ export function createGenerationService(deps: {
         v: number | null
       }
       const version = (max.v ?? 0) + 1
-      const request: Record<string, unknown> = { prompt, references: resolvedRefs }
+      const timing = db.prepare('SELECT requested_sec, content_sec FROM segment WHERE id = ?').get(seg.id) as
+        | { requested_sec: number; content_sec: number }
+        | undefined
+      const patchedPrompt = patchPromptForRequest(
+        db,
+        prompt,
+        resolvedRefs,
+        { requestedSec: Number(timing?.requested_sec ?? 15), contentSec: Number(timing?.content_sec ?? 14) }
+      )
+      const request: Record<string, unknown> = { prompt: patchedPrompt, references: resolvedRefs }
       const requestedAudio = resolvedAudioRefs.length
       if (profileId) {
         const p = db.prepare('SELECT capability FROM workflow_profile WHERE id = ?').get(profileId) as
@@ -143,17 +223,12 @@ export function createGenerationService(deps: {
         if (!p) throw appError('validate', 'NOT_FOUND', '找不到工作流档案')
         const cap = p.capability ? (JSON.parse(p.capability) as { audioSlots?: number | unknown[] }) : {}
         const slots = Array.isArray(cap.audioSlots) ? cap.audioSlots.length : Number(cap.audioSlots ?? 0)
-        if (requestedAudio > 0 && slots === 0) {
-          throw appError('validate', 'VALIDATION', '工作流档案没有音频槽位，无法注入参考音频；请换带音频节点的工作流')
-        }
-        if (requestedAudio === 0 && slots > 0) {
-          throw appError(
-            'validate',
-            'VALIDATION',
-            '该工作流含音频输入（LoadAudio），但本段没有可用音色样本；请先绑定样本或换无音频档案'
-          )
-        }
+        // 工作流没有音频槽时降级为「不带参考音色」继续跑，并在 request.audio 里记原因；
+        // 不再直接拒绝，避免一个工作流把整段卡死。
         const effective = Math.min(requestedAudio, slots)
+        if (requestedAudio > 0 && slots === 0) {
+          request['audioRefs'] = []
+        }
         request['audio'] = {
           requested: requestedAudio,
           effective,
@@ -267,7 +342,22 @@ export function createGenerationService(deps: {
       // 重跑按当前配置重新解析参考图：段级手动覆盖（ref_override）改过之后能立即生效
       const oldRequest = row['request'] ? (JSON.parse(String(row['request'])) as Record<string, unknown>) : {}
       const freshRefs = deps.referencesFor?.(projectPath, segNo.no, profileId, segNo.episode_id ?? undefined)
-      const request = freshRefs !== undefined ? { ...oldRequest, references: freshRefs } : oldRequest
+      let request = oldRequest
+      if (freshRefs !== undefined) {
+        const timing = db.prepare('SELECT requested_sec, content_sec FROM segment WHERE id = ?').get(segId) as
+          | { requested_sec: number; content_sec: number }
+          | undefined
+        request = {
+          ...oldRequest,
+          prompt: patchPromptForRequest(
+            db,
+            String(oldRequest['prompt'] ?? ''),
+            freshRefs,
+            { requestedSec: Number(timing?.requested_sec ?? 15), contentSec: Number(timing?.content_sec ?? 14) }
+          ),
+          references: freshRefs
+        }
+      }
       const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(segId) as {
         v: number | null
       }
