@@ -13,9 +13,18 @@ function setup() {
 }
 
 describe('vlmService', () => {
-  it('refuses when disabled', async () => {
+  it('enabled by default; refuses only after explicit disable', async () => {
     const { projects, project, vlm } = setup()
-    await expect(vlm.check({ projectPath: project.path, images: ['a.png'], analyze: async () => ({ ok: true, data: [] }) })).rejects.toThrowError(/关闭/)
+    const r = await vlm.check({
+      projectPath: project.path,
+      images: ['a.png'],
+      analyze: async () => ({ ok: true as const, data: [{ image: 'a.png', verdict: 'pass' as const, reason: 'ok' }] })
+    })
+    expect(r.findings).toHaveLength(1)
+    vlm.setEnabled({ projectPath: project.path, enabled: false })
+    await expect(
+      vlm.check({ projectPath: project.path, images: ['a.png'], analyze: async () => ({ ok: true, data: [] }) })
+    ).rejects.toThrowError(/关闭/)
     projects.close({ path: project.path })
   })
 

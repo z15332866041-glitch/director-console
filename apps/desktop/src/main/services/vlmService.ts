@@ -47,7 +47,8 @@ export function createVlmService(deps: { getDb: (path: string) => DatabaseSync |
     async check({ projectPath, images, analyze }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      if (getSetting(db, 'qc.vlm.enabled') !== '1') {
+      // 默认开启：只有用户显式关掉（写入 '0'）才拒绝
+      if (getSetting(db, 'qc.vlm.enabled') === '0') {
         throw appError('validate', 'VALIDATION', 'VLM 抽检已关闭，请先在设置页开启')
       }
       if (images.length === 0) throw appError('validate', 'VALIDATION', '没有抽检图片')
