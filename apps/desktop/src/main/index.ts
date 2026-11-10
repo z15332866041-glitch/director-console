@@ -494,7 +494,7 @@ if (!gotLock) {
             'x-opencode-session': cfg.baseUrl.includes('opencode.ai') ? randomUUID() : undefined
           } as Record<string, string>,
           body: JSON.stringify({
-            model: cfg.model,
+            model: cfg.vlmModel?.trim() || cfg.model,
             messages: [{ role: 'user', content: parts }],
             max_tokens: 2000,
             temperature: 0.1
@@ -612,7 +612,7 @@ ${lessons}`
           'x-opencode-session': cfg.baseUrl.includes('opencode.ai') ? randomUUID() : undefined
         } as Record<string, string>,
         body: JSON.stringify({
-          model: cfg.model,
+          model: cfg.vlmModel?.trim() || cfg.model,
           messages: [{ role: 'user', content: parts }],
           max_tokens: 3000,
           temperature: 0.2
@@ -635,7 +635,7 @@ ${lessons}`
         content,
         usage: {
           provider: cfg.provider,
-          model: cfg.model,
+          model: cfg.vlmModel?.trim() || cfg.model,
           ...(Number.isFinite(cost) && cost > 0 ? { costAmount: cost, costUnit: 'USD' } : {})
         }
       }

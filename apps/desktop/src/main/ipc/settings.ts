@@ -29,6 +29,7 @@ export function registerSettingsChannels(
       provider: ProviderIdSchema.optional(),
       baseUrl: z.string().min(1).optional(),
       model: z.string().min(1).optional(),
+      vlmModel: z.string().optional(),
       headers: z.record(z.string(), z.string()).optional(),
       proxy: z.string().optional(),
       imageProvider: z.string().min(1).optional(),

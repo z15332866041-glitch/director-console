@@ -117,6 +117,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
   const [llmProvider, setLlmProvider] = useState<ProviderId>('openai')
   const [llmBaseUrl, setLlmBaseUrl] = useState('')
   const [llmModel, setLlmModel] = useState('')
+  const [vlmModel, setVlmModel] = useState('')
   const [llmHeaders, setLlmHeaders] = useState('{}')
   // 请求头控件默认完全隐藏：只有「预设自带 headers」或「已保存配置里的 headers 非空」才渲染。
   const [savedHeaders, setSavedHeaders] = useState<Record<string, string>>({})
@@ -199,6 +200,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
         setLlmProvider(config.provider)
         setLlmBaseUrl(config.baseUrl)
         setLlmModel(config.model)
+        setVlmModel(config.vlmModel ?? '')
         setLlmHeaders(JSON.stringify(config.headers ?? {}, null, 2))
         setSavedHeaders(config.headers ?? {})
         setImageProvider(config.imageProvider)
@@ -328,6 +330,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
       provider: llmProvider,
       baseUrl: llmBaseUrl.trim(),
       model: llmModel.trim(),
+      vlmModel: vlmModel.trim(),
       headers
     })
     setLlmSaving(false)
@@ -658,6 +661,23 @@ export default function Settings({ project }: { project: Project | null }): Reac
                   <option key={model} value={model} />
                 ))}
               </datalist>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <label className="settings-label" htmlFor="llm-vlm-model">
+              视觉模型
+            </label>
+            <div className="settings-control">
+              <Input
+                id="llm-vlm-model"
+                value={vlmModel}
+                onChange={(e) => setVlmModel(e.target.value)}
+                placeholder="留空则复用上面的模型；建议填多模态模型"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <p className="settings-hint">质检抽检、自学习看片用这个模型，不影响文本抽取</p>
             </div>
           </div>
 

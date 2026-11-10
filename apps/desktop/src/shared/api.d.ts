@@ -64,6 +64,7 @@ export interface LlmConfigView {
   provider: ProviderId
   baseUrl: string
   model: string
+  vlmModel?: string
   headers: Record<string, string>
   proxy?: string
   imageProvider: string
@@ -83,6 +84,7 @@ export interface SetLlmInput {
   provider?: ProviderId
   baseUrl?: string
   model?: string
+  vlmModel?: string
   headers?: Record<string, string>
   proxy?: string
   imageProvider?: string

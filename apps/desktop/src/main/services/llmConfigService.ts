@@ -25,6 +25,8 @@ export interface LlmConfig {
   provider: ProviderId
   baseUrl: string
   model: string
+  /** 视觉检查专用模型；留空则复用 model */
+  vlmModel?: string
   headers: Record<string, string>
   proxy?: string
   imageProvider: string
@@ -70,6 +72,7 @@ const DEFAULTS: LlmConfig = {
 }
 
 interface StoredConfig {
+  vlmModel?: unknown
   provider?: unknown
   baseUrl?: unknown
   model?: unknown
@@ -150,6 +153,7 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
         // 迁移：opencode go 旧地址 /inference/go/openai/v1 是 404，正确为 /inference/go/v1
         baseUrl: baseUrl.replace('/inference/go/openai/v1', '/inference/go/v1'),
         model: text(raw.model, DEFAULTS.model),
+        ...(typeof raw.vlmModel === 'string' && raw.vlmModel.trim() ? { vlmModel: raw.vlmModel.trim() } : {}),
         headers: decryptHeaders(raw.headersCipher, opts.crypto),
         ...(proxy ? { proxy } : {}),
         imageProvider:
@@ -181,6 +185,7 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
       provider: cfg.provider,
       baseUrl: cfg.baseUrl,
       model: cfg.model,
+      vlmModel: cfg.vlmModel ?? '',
       proxy: cfg.proxy ?? '',
       imageProvider: cfg.imageProvider,
       imageBaseUrl: cfg.imageBaseUrl,
