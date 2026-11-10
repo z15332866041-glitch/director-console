@@ -52,6 +52,36 @@ describe('probeWorkflowSlots', () => {
     expect(slots.find((s) => s.mediaType === 'image')?.fieldName).toBe('image')
   })
 
+  it('API 格式也识别 width/height 画幅槽', () => {
+    const graph = JSON.stringify({
+      33: { class_type: 'MiniMaxH3ReferenceToVideo', inputs: { prompt: '', width: 1280, height: 736, length: 124 } }
+    })
+    const slots = probeWorkflowSlots(graph)
+    expect(slots.filter((s) => s.mediaType === 'aspectWidth')).toHaveLength(1)
+    expect(slots.filter((s) => s.mediaType === 'aspectHeight')).toHaveLength(1)
+  })
+
+  it('识别视频节点的 width/height 画幅槽', () => {
+    const graph = JSON.stringify({
+      nodes: [
+        {
+          id: 33,
+          type: 'MiniMaxH3ReferenceToVideo',
+          inputs: [
+            { name: 'prompt', type: 'STRING', link: null },
+            { name: 'width', type: 'INT', link: null },
+            { name: 'height', type: 'INT', link: null },
+            { name: 'length', type: 'INT', link: null }
+          ],
+          widgets_values: ['', 1280, 736, 124]
+        }
+      ]
+    })
+    const slots = probeWorkflowSlots(graph)
+    expect(slots.filter((s) => s.mediaType === 'aspectWidth').map((s) => s.fieldName)).toEqual(['width'])
+    expect(slots.filter((s) => s.mediaType === 'aspectHeight').map((s) => s.fieldName)).toEqual(['height'])
+  })
+
   it('识别数值型时长输入：length → frames，duration/seconds → seconds', () => {
     const graph = JSON.stringify({
       3: { class_type: 'CLIPTextEncode', inputs: { text: '走路' } },

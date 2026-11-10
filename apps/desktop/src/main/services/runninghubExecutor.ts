@@ -33,7 +33,7 @@ interface SlotRow {
   nodeId: string
   classType: string
   fieldName: string
-  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'aspect' | 'other'
+  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'aspect' | 'aspectWidth' | 'aspectHeight' | 'other'
   unit?: 'frames' | 'seconds'
   currentValue?: string
 }
@@ -144,12 +144,21 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     const startedAt = Date.now()
     const storedSlots = profile.mapping ? (JSON.parse(profile.mapping) as SlotRow[]) : []
     // 旧档案没有 duration 槽时先补探测并写回，后续 text/image/audio 槽位逻辑不受影响
-    const slots = ensureDurationSlots(db, profileId, storedSlots, profile.source_graph)
+    let slots = ensureDurationSlots(db, profileId, storedSlots, profile.source_graph)
+    // 旧档案没有 width/height 槽：从 source_graph 现探一次，不落库也能用
+    if (!slots.some((s) => s.mediaType === 'aspectWidth' || s.mediaType === 'aspectHeight')) {
+      const probed = probeWorkflowSlots(profile.source_graph ?? '').filter(
+        (s) => s.mediaType === 'aspectWidth' || s.mediaType === 'aspectHeight'
+      )
+      if (probed.length > 0) slots = [...slots, ...probed]
+    }
     const textSlots = slots.filter((s) => s.mediaType === 'text')
     const imageSlots = slots.filter((s) => s.mediaType === 'image')
     const audioSlots = slots.filter((s) => s.mediaType === 'audio')
     const durationSlots = slots.filter((s) => s.mediaType === 'duration')
     const aspectSlots = slots.filter((s) => s.mediaType === 'aspect')
+    const widthSlots = slots.filter((s) => s.mediaType === 'aspectWidth')
+    const heightSlots = slots.filter((s) => s.mediaType === 'aspectHeight')
     if (textSlots.length === 0) return { ok: false, code: 'VALIDATION', message: '档案没有文本槽位' }
     const audioRefs = task.audioRefs ?? []
     if (audioRefs.length > 0 && audioSlots.length === 0) {
@@ -230,18 +239,29 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       })
     }
 
-    // 画幅槽：项目比例（16:9 / 9:16 / 21:9 / 3:4）注入工作流；没有槽位就沿用工作流自带比例
+    // 画幅：优先 width/height 数值槽（H3 这类视频节点），其次比例字符串槽；都没有就沿用工作流默认
     let aspectMeta: Record<string, unknown>
-    const projectAspect = (db.prepare('SELECT aspect FROM project LIMIT 1').get() as { aspect: string | null } | undefined)?.aspect ?? '16:9'
-    if (aspectSlots.length === 0) {
-      aspectMeta = { slots: 0, source: 'workflow_default', reason: 'NO_ASPECT_SLOT', projectAspect }
-      log('warn', '工作流未暴露画幅槽，沿用工作流自带比例', { profileId, projectAspect })
-    } else {
+    const projectAspect =
+      (db.prepare('SELECT aspect FROM project LIMIT 1').get() as { aspect: string | null } | undefined)?.aspect ?? '16:9'
+    const dims = aspectDims(projectAspect)
+    if (widthSlots.length > 0 || heightSlots.length > 0) {
+      for (const slot of widthSlots) {
+        nodeInfoList.push({ nodeId: slot.nodeId, fieldName: slot.fieldName, fieldValue: String(dims.width) })
+      }
+      for (const slot of heightSlots) {
+        nodeInfoList.push({ nodeId: slot.nodeId, fieldName: slot.fieldName, fieldValue: String(dims.height) })
+      }
+      aspectMeta = { slots: widthSlots.length + heightSlots.length, source: 'project', projectAspect, ...dims }
+      log('info', '按项目比例注入画幅尺寸', { projectAspect, ...dims })
+    } else if (aspectSlots.length > 0) {
       for (const slot of aspectSlots) {
         nodeInfoList.push({ nodeId: slot.nodeId, fieldName: slot.fieldName, fieldValue: projectAspect })
       }
       aspectMeta = { slots: aspectSlots.length, source: 'project', projectAspect }
       log('info', '按项目比例注入画幅', { projectAspect, aspectSlots: aspectSlots.length })
+    } else {
+      aspectMeta = { slots: 0, source: 'workflow_default', reason: 'NO_ASPECT_SLOT', projectAspect }
+      log('warn', '工作流未暴露画幅槽，沿用工作流自带比例', { profileId, projectAspect })
     }
 
     if (isCancelled()) return cancelledResult
@@ -319,4 +339,14 @@ async function defaultDownload(url: string): Promise<Buffer> {
   const res = await net.fetch(url)
   if (!res.ok) throw new Error(`下载失败（${res.status}）`)
   return Buffer.from(await res.arrayBuffer())
+}
+
+/** 项目比例 → 视频宽高：高度基准 736，宽度按比例并取 32 的倍数 */
+export function aspectDims(aspect: string, baseHeight = 736): { width: number; height: number } {
+  const m = /^(\d+)\s*[:：]\s*(\d+)$/.exec((aspect ?? '').trim())
+  const ratio = m ? Number(m[1]) / Number(m[2]) : 16 / 9
+  const safe = Number.isFinite(ratio) && ratio > 0 ? ratio : 16 / 9
+  const height = Math.round(baseHeight / 32) * 32
+  const width = Math.min(2048, Math.max(256, Math.round((height * safe) / 32) * 32))
+  return { width, height }
 }

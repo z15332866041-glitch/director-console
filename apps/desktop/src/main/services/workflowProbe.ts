@@ -2,7 +2,7 @@ export interface WorkflowSlot {
   nodeId: string
   classType: string
   fieldName: string
-  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'aspect' | 'other'
+  mediaType: 'text' | 'image' | 'audio' | 'duration' | 'aspect' | 'aspectWidth' | 'aspectHeight' | 'other'
   currentValue?: string
   /** duration 槽的单位：frames = 帧数（length/frames/num_frames/video_length），seconds = 秒（duration/seconds）。 */
   unit?: 'frames' | 'seconds'
@@ -72,7 +72,25 @@ function probeUiFormat(nodes: UiNode[]): WorkflowSlot[] {
       if (/loadaudio/i.test(classType) && name === 'audio') mediaType = 'audio'
       else if (/loadimage/i.test(classType) && name === 'image') mediaType = 'image'
       else if (type === 'STRING' && (name === 'prompt' || name === 'text')) mediaType = 'text'
-      if (mediaType === 'other' && widgetSlot >= 0 && (input.link ?? null) === null) {
+      if (
+        mediaType === 'other' &&
+        (input.link ?? null) === null &&
+        (widgetSlot >= 0 || name === 'width' || name === 'height')
+      ) {
+        // 视频节点的 width/height 就是画幅入口（MiniMax H3 等）；由项目比例换算后注入
+        const hasPrompt = (node.inputs ?? []).some((x) => x.name === 'prompt')
+        const aspectSlot = widgetSlot >= 0 ? widgetSlot : (node.inputs ?? []).indexOf(input)
+        const aspectRaw = values[aspectSlot]
+        if (hasPrompt && (name === 'width' || name === 'height') && typeof aspectRaw === 'number') {
+          slots.push({
+            nodeId: String(node.id ?? ''),
+            classType,
+            fieldName: name,
+            mediaType: name === 'width' ? 'aspectWidth' : 'aspectHeight',
+            currentValue: String(aspectRaw)
+          })
+          continue
+        }
         const rawAspect = values[widgetSlot]
         if (ASPECT_FIELD.test(name) && typeof rawAspect === 'string' && /^\d+\s*[:：]\s*\d+$/.test(rawAspect.trim())) {
           slots.push({
@@ -127,10 +145,21 @@ export function probeWorkflowSlots(graphJson: string): WorkflowSlot[] {
   for (const [nodeId, node] of Object.entries(graph)) {
     const classType = node.class_type ?? ''
     const inputs = node.inputs ?? {}
+    const hasPrompt = 'prompt' in inputs
     for (const [fieldName, value] of Object.entries(inputs)) {
       // API 格式里时长/帧数是数值，先于字符串分支单独识别
       if (typeof value === 'number') {
         if (!Number.isFinite(value)) continue
+        if (hasPrompt && (fieldName === 'width' || fieldName === 'height')) {
+          slots.push({
+            nodeId,
+            classType,
+            fieldName,
+            mediaType: fieldName === 'width' ? 'aspectWidth' : 'aspectHeight',
+            currentValue: String(value)
+          })
+          continue
+        }
         const unit = durationUnitOf(fieldName)
         if (!unit || NON_TIMING_NODE.test(classType)) continue
         slots.push({ nodeId, classType, fieldName, mediaType: 'duration', unit, currentValue: String(value) })
