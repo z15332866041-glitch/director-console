@@ -341,10 +341,24 @@ async function defaultDownload(url: string): Promise<Buffer> {
   return Buffer.from(await res.arrayBuffer())
 }
 
-/** 项目比例 → 视频宽高：高度基准 736，宽度按比例并取 32 的倍数 */
-export function aspectDims(aspect: string, baseHeight = 736): { width: number; height: number } {
-  const m = /^(\d+)\s*[:：]\s*(\d+)$/.exec((aspect ?? '').trim())
-  const ratio = m ? Number(m[1]) / Number(m[2]) : 16 / 9
+/** 常用画幅直接给标准分辨率（720p 档，32 的倍数），避免算出模型没见过的尺寸 */
+const ASPECT_DIMS: Record<string, { width: number; height: number }> = {
+  '16:9': { width: 1280, height: 720 },
+  '9:16': { width: 720, height: 1280 },
+  '21:9': { width: 1680, height: 720 },
+  '3:4': { width: 720, height: 960 },
+  '4:3': { width: 960, height: 720 },
+  '1:1': { width: 768, height: 768 }
+}
+
+/** 项目比例 → 视频宽高；未知比例按 16:9 公式兜底 */
+export function aspectDims(aspect: string, baseHeight = 720): { width: number; height: number } {
+  const key = (aspect ?? '').trim().replace(/：/g, ':')
+  const known = ASPECT_DIMS[key]
+  if (known) return known
+  const m = /^(\d+)\s*:\s*(\d+)$/.exec(key)
+  if (!m) return ASPECT_DIMS['16:9']!
+  const ratio = Number(m[1]) / Number(m[2])
   const safe = Number.isFinite(ratio) && ratio > 0 ? ratio : 16 / 9
   const height = Math.round(baseHeight / 32) * 32
   const width = Math.min(2048, Math.max(256, Math.round((height * safe) / 32) * 32))

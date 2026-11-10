@@ -2,11 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { aspectDims } from './runninghubExecutor'
 
 describe('aspectDims', () => {
-  it('16:9 / 9:16 / 21:9 保持比例并取 32 倍数', () => {
-    expect(aspectDims('16:9')).toEqual({ width: 1312, height: 736 })
-    expect(aspectDims('9:16')).toEqual({ width: 416, height: 736 })
-    expect(aspectDims('21:9')).toEqual({ width: 1728, height: 736 })
-    expect(aspectDims('3:4')).toEqual({ width: 544, height: 736 })
+  it('常用画幅给标准 720p 分辨率', () => {
+    expect(aspectDims('16:9')).toEqual({ width: 1280, height: 720 })
+    expect(aspectDims('9:16')).toEqual({ width: 720, height: 1280 })
+    expect(aspectDims('21:9')).toEqual({ width: 1680, height: 720 })
+    expect(aspectDims('3:4')).toEqual({ width: 720, height: 960 })
+    expect(aspectDims('4:3')).toEqual({ width: 960, height: 720 })
+    expect(aspectDims('1:1')).toEqual({ width: 768, height: 768 })
+  })
+
+  it('未知比例按公式兜底并取 32 倍数', () => {
+    const dims = aspectDims('5:4')
+    expect(dims.height % 32).toBe(0)
+    expect(dims.width % 32).toBe(0)
   })
 
   it('非法比例回退 16:9', () => {
