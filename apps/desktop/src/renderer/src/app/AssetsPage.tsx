@@ -23,6 +23,7 @@ import {
 import type { AssetCard, AssetFilter, AssetLike, AssetUsage, SegmentRefs } from './assetsWall'
 import { coverImageOf, promptSummary } from './assetPhases'
 import { PhaseSection } from './PhaseSection'
+import { SceneViewsSection } from './SceneViewsSection'
 import { CharacterDrawer } from './CharacterDrawer'
 import { npcWithoutSheet, sortCharacters } from './characterWall'
 import type { CharacterLike } from './characterWall'
@@ -816,7 +817,16 @@ export function AssetsPage({
             onSavePrompt={(promptText) => void savePrompt(openCard.asset.id, promptText)}
             phaseSection={
               openCard.asset.kind === 'character' || openCard.asset.kind === 'scene' ? (
-                <PhaseSection
+                <>
+                  {openCard.asset.kind === 'scene' ? (
+                    <SceneViewsSection
+                      projectPath={projectPath}
+                      name={openCard.asset.name}
+                      asset={openCard.asset}
+                      onChanged={load}
+                    />
+                  ) : null}
+                  <PhaseSection
                   projectPath={projectPath}
                   {...(episodeId ? { episodeId } : {})}
                   assetId={openCard.asset.id}
@@ -826,7 +836,8 @@ export function AssetsPage({
                   images={openCard.asset.images}
                   {...(openCard.asset.features?.coverPhaseId ? { coverPhaseId: openCard.asset.features.coverPhaseId } : {})}
                   onChanged={load}
-                />
+                  />
+                </>
               ) : undefined
             }
           />

@@ -30,6 +30,8 @@ export interface AssetImage {
   bytes: number
   /** 角色/场景阶段图归属；普通资产图没有 */
   phaseId?: string
+  /** 场景四视图角色：main / reverse / top / oblique */
+  viewRole?: string
 }
 
 export interface AssetInfo {
@@ -514,7 +516,8 @@ function parseAliases(raw: unknown): string[] {
 function latestEntry(rows: AssetRow[]): ImageEntry | null {
   let latest: ImageEntry | null = null
   for (const asset of rows) {
-    const image = asset.images[asset.images.length - 1]
+    // 场景四视图是备用机位：默认取图必须回到「主视图」，不能被后生成的对向/俯视顶掉
+    const image = [...asset.images].reverse().find((img) => img.viewRole === 'main') ?? asset.images[asset.images.length - 1]
     if (image) latest = { asset, image }
   }
   return latest

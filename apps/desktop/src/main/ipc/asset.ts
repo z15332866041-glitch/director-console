@@ -8,6 +8,7 @@ import { MAX_IMAGE_REFERENCES } from '../services/imageService'
 import type { ImageGenProvider, ImageService } from '../services/imageService'
 import type { AssetImageGenerationService } from '../services/assetImageGeneration'
 import type { AssetPhaseService } from '../services/assetPhaseService'
+import type { SceneViewsService } from '../services/assetSceneViews'
 
 const project = z.object({ projectPath: z.string().min(1) })
 /** 生图只用于用量台账归属：不传（或传空）= 无集上下文，账目落到全项目口径 */
@@ -28,7 +29,8 @@ export function registerAssetChannels(
   images: ImageService,
   getProvider: () => ImageGenProvider,
   assetImages: AssetImageGenerationService,
-  assetPhases: AssetPhaseService
+  assetPhases: AssetPhaseService,
+  sceneViews: SceneViewsService
 ): void {
   register(IPC.asset.list, project, ({ projectPath }) => svc.list({ projectPath }))
   register(
@@ -127,6 +129,18 @@ export function registerAssetChannels(
     assetPhases.generatePhase({ ...input, provider: getProvider() })
   )
   // 批量一键生成：按阶段树串行（先根后子），失败不中断；进度通过 dc:event:progress 推给渲染层
+  // 场景四视图（备用）：主图复用现有场景图，另生成对向/俯视/45° 三张，锁空间关系
+  register(
+    IPC.asset.generateSceneViews,
+    project.extend({ name: z.string().min(1), episodeId }),
+    ({ projectPath, name, episodeId }) =>
+      sceneViews.generate({
+        projectPath,
+        name,
+        provider: getProvider(),
+        ...(episodeId ? { episodeId } : {})
+      })
+  )
   register(IPC.asset.generatePhaseTree, phaseInput, ({ projectPath, kind, name, references, episodeId }) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     return assetPhases.generateTree({

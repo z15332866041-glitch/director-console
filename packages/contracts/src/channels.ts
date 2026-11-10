@@ -61,6 +61,7 @@ export const IPC = {
     generateMissing: 'dc:asset:generateMissing',
     generatePhase: 'dc:asset:generatePhase',
     generatePhaseTree: 'dc:asset:generatePhaseTree',
+    generateSceneViews: 'dc:asset:generateSceneViews',
     savePhases: 'dc:asset:savePhases',
     updatePrompt: 'dc:asset:updatePrompt',
     pick: 'dc:asset:pick',

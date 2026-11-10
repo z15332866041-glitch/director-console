@@ -20,6 +20,8 @@ export type ImageAssetKind = 'generated' | 'character' | 'scene' | 'prop'
 /** 单次生图最多参考图张数（与 openai-images 适配器的上限一致） */
 export const MAX_IMAGE_REFERENCES = 9
 
+export type SceneViewRole = 'main' | 'reverse' | 'top' | 'oblique'
+
 export interface ImageGenerateInput {
   projectPath: string
   prompt: string
@@ -36,6 +38,10 @@ export interface ImageGenerateInput {
   appendStyle?: boolean
   /** 生成时所在的集：只用于用量台账归属，资产库本身全剧共享 */
   episodeId?: string
+  /** 场景四视图角色：main / reverse / top / oblique */
+  viewRole?: SceneViewRole
+  /** 落盘子目录（相对 资产/），如 场景/四视图/便利店门口；不传走 generated */
+  subdir?: string
   /** 目标尺寸（如 1024x1536）；由供应商适配器决定是否直接使用 */
   size?: string
   /** 宽高比回退（如 2:3）：供应商不支持上面的尺寸时使用 */
@@ -61,6 +67,8 @@ interface StoredImage {
   bytes: number
   /** 阶段图归属；普通资产图没有该字段 */
   phaseId?: string
+  /** 场景四视图角色：main / reverse / top / oblique */
+  viewRole?: string
 }
 
 function parseFeatureRecord(raw: string | null | undefined): Record<string, unknown> {
@@ -140,7 +148,7 @@ export function createImageService(deps: {
   }) => void
 }): ImageService {
   return {
-    async generate({ projectPath, prompt, segmentNo, episodeId, references: explicit, kind = 'generated', name, phaseId, appendStyle = true, size, ratio, provider }) {
+    async generate({ projectPath, prompt, segmentNo, episodeId, references: explicit, kind = 'generated', name, phaseId, viewRole, subdir, appendStyle = true, size, ratio, provider }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       if (!prompt.trim()) throw appError('validate', 'VALIDATION', '提示词不能为空')
@@ -148,8 +156,14 @@ export function createImageService(deps: {
       const rawPrompt = kind === 'prop' ? buildPropPrompt(prompt) : prompt
       const style = kind === 'character' ? null : readStoryStyle(db)
       const effectivePrompt = style && appendStyle ? `${style.prompt}\n${rawPrompt}` : rawPrompt
-      const project = db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string } | undefined
+      const project = db.prepare('SELECT id, aspect FROM project LIMIT 1').get() as
+        | { id: string; aspect: string | null }
+        | undefined
       if (!project) throw appError('local', 'DB_CORRUPTED', '项目库缺少 project 记录')
+      // 场景图跟随项目画幅（人物/道具不变）：横构图更接近真实空间，模型更稳
+      const sceneRatio = kind === 'scene' ? (project.aspect ?? '16:9') : undefined
+      const finalRatio = ratio ?? sceneRatio
+      const finalSize = size ?? (kind === 'scene' ? '2K' : undefined)
 
       const explicitRefs = (explicit ?? []).map((r) => r.trim()).filter(Boolean)
       for (const ref of explicitRefs) {
@@ -167,13 +181,13 @@ export function createImageService(deps: {
       const result = await provider.generate({
         prompt: effectivePrompt,
         references: referencesUsed,
-        ...(size ? { size } : {}),
-        ...(ratio ? { ratio } : {})
+        ...(finalSize ? { size: finalSize } : {}),
+        ...(finalRatio ? { ratio: finalRatio } : {})
       })
       if (!result.ok) throw result.error
 
       const sha = createHash('sha256').update(result.data.bytes).digest('hex')
-      const dir = join(projectPath, '资产', 'generated')
+      const dir = join(projectPath, '资产', subdir ?? 'generated')
       mkdirSync(dir, { recursive: true })
       const ext = result.data.mime === 'image/jpeg' ? '.jpg' : '.png'
       const file = join(dir, `${sha.slice(0, 8)}${ext}`)
@@ -190,7 +204,8 @@ export function createImageService(deps: {
         path: rel,
         sha256: sha,
         bytes: result.data.bytes.length,
-        ...(phaseId ? { phaseId } : {})
+        ...(phaseId ? { phaseId } : {}),
+        ...(viewRole ? { viewRole } : {})
       })
 
       const id = existing?.id ?? randomUUID()
@@ -203,6 +218,7 @@ export function createImageService(deps: {
         kind,
         ...(segmentNo ? { segmentNo } : {}),
         ...(phaseId ? { lastPhaseId: phaseId } : {}),
+        ...(viewRole ? { lastViewRole: viewRole } : {}),
         ...(size ? { size } : {}),
         ...(ratio ? { ratio } : {})
       }

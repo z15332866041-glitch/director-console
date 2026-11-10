@@ -311,6 +311,8 @@ const api = {
       references?: string[]
       episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.generatePhaseTree, input),
+    generateSceneViews: (input: { projectPath: string; name: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.asset.generateSceneViews, input),
     savePhases: (input: {
       projectPath: string
       assetId: string

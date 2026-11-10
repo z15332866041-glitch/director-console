@@ -1,6 +1,8 @@
 /** 资产画廊的纯逻辑：段引用统计、分组筛选、绑定/解绑时的 id 合并。无 DOM。 */
 
 export interface AssetImageLike {
+  /** 场景四视图角色：main / reverse / top / oblique */
+  viewRole?: string
   path: string
   sha256?: string
   bytes?: number

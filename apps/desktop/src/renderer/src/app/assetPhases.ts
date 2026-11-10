@@ -77,6 +77,8 @@ export function buildPhaseForest(
 export function coverImageOf(asset: Pick<AssetLike, 'images' | 'features'>): AssetImageLike | null {
   const images = asset.images ?? []
   const phases = asset.features?.phases ?? []
+  const sceneMain = images.find((img) => img.viewRole === 'main')
+  if (sceneMain) return sceneMain
   const coverId = asset.features?.coverPhaseId?.trim()
   if (coverId) {
     const picked = latestImageOfPhase(images, coverId)

@@ -653,6 +653,11 @@ export interface DcApi {
       references?: string[]
       episodeId?: string
     }): Promise<DcResultOrError<AssetPhaseTreeSummary>>
+    generateSceneViews(input: {
+      projectPath: string
+      name: string
+      episodeId?: string
+    }): Promise<DcResultOrError<{ assetId: string; name: string; views: { role: string; path: string }[]; warnings: string[] }>>
     savePhases(input: {
       projectPath: string
       assetId: string

@@ -1573,3 +1573,17 @@ span.phase-caret {
 .style-draft-text { width: 100%; resize: vertical; line-height: 1.6; }
 
 .script-style-row { margin: 6px 0 0; }
+
+/* 场景四视图（备用） */
+.scene-views { margin: 10px 0 14px; display: flex; flex-direction: column; gap: 8px; }
+.scene-view-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.scene-view-grid figure { margin: 0; }
+.scene-view-grid img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  display: block;
+}
+.scene-view-grid figcaption { font-size: 11px; color: var(--text); margin-top: 2px; }

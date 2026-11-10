@@ -79,6 +79,7 @@ import { createWorkflowService } from './services/workflowService'
 import { createAssetService } from './services/assetService'
 import { createAssetImageGenerationService } from './services/assetImageGeneration'
 import { createAssetPhaseService } from './services/assetPhaseService'
+import { createSceneViewsService } from './services/assetSceneViews'
 import { createImageService } from './services/imageService'
 import { createCharacterViewService } from './services/characterViewService'
 import { createPromptService } from './services/promptService'
@@ -680,7 +681,8 @@ if (!gotLock) {
       imageService,
       getImageProvider,
       createAssetImageGenerationService({ getDb: (p) => projectService.getDb(p), images: imageService }),
-      createAssetPhaseService({ getDb: (p) => projectService.getDb(p), images: imageService })
+      createAssetPhaseService({ getDb: (p) => projectService.getDb(p), images: imageService }),
+      createSceneViewsService({ getDb: (p) => projectService.getDb(p), images: imageService })
     )
 
     const characterService = createCharacterService({ getDb: (p) => projectService.getDb(p) })
