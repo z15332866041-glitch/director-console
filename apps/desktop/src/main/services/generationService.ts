@@ -136,7 +136,7 @@ export function patchPromptForRequest(
   if (scenes.length) duty.push(`${scenes.map((e) => e.ref).join('、')} 为环境底图`)
   if (people.length) duty.push(`${people.map((e) => e.ref).join('、')} 为人物（${people.map((e) => e.name).join('、')}）`)
   if (props.length) duty.push(`${props.map((e) => e.ref).join('、')} 为道具（${props.map((e) => e.name).join('、')}）`)
-  const dutyLine = `- 参考图职责：${duty.join('；')}。同一角色只出现一次，画面中不得新增参考图之外的人；场景图只提供环境，不当作人物。`
+  const dutyLine = `- 参考图职责：${duty.join('；')}。同一角色只出现一次，画面中不得新增参考图之外的人；场景图只提供环境，不当作人物；道具按日常用法出现，手电/雨伞不得指向人脸或当作武器。`
 
   let out = prompt
   const listLine = `- 参考图清单：${legend.join('；')}（编号与上传顺序一一对应）`
