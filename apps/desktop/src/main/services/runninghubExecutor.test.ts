@@ -124,7 +124,7 @@ describe('runninghub executor audio', () => {
       profileId: plain.id,
       audioRefs: ['资产/音色/a-10s.wav']
     })
-    expect(task.request.audio).toMatchObject({ requested: 1, effective: 0, degradedReason: 'no_audio_slot' })
+    expect(task.request?.audio).toMatchObject({ requested: 1, effective: 0, degradedReason: 'no_audio_slot' })
     expect(profile.id).toBeTruthy()
     projects.close({ path: project.path })
   })
