@@ -38,6 +38,9 @@ import { createAsrService } from './services/asrService'
 import { createStoryboardService } from './services/storyboardService'
 import { registerStoryboardChannels } from './ipc/storyboard'
 import { registerPromptChannels } from './ipc/prompt'
+import { registerSelfLearnChannels } from './ipc/selfLearn'
+import { createSelfLearnService } from './services/selfLearnService'
+import type { SelfLearnAnalyzer } from './services/selfLearnService'
 import { registerAssetChannels } from './ipc/asset'
 import { registerWorkflowChannels } from './ipc/workflow'
 import { registerGenerationChannels } from './ipc/generation'
@@ -545,6 +548,134 @@ if (!gotLock) {
     })
     registerPreflightChannels(createPreflightService({ getDb: (p) => projectService.getDb(p) }), auditService)
     const assetService = createAssetService({ getDb: (p) => projectService.getDb(p) })
+    /**
+     * 自学习复盘的 VLM 调用：复用现有 LLM 配置与 Key。
+     * 只发 5 帧画面 + 提示词 + 参考图清单 + 分镜文字，要求模型只回 JSON 建议。
+     */
+    const selfLearnAnalyze: SelfLearnAnalyzer = async (input) => {
+      const cfg = llmConfigService.get()
+      const key = secretService.get(cfg.provider)
+      if (!key) {
+        throw appError('auth', 'AUTH', `未配置 ${cfg.provider} Key：请到设置页填写后再做自学习复盘`)
+      }
+      const refLegend =
+        input.refs.length === 0
+          ? '（本段没有可用参考图清单）'
+          : input.refs
+              .map((ref) => `@图片${ref.order} = ${ref.name}（${ref.source}）${ref.exists ? '' : '｜缺图'}`)
+              .join('\n')
+      const lessons = input.lessons.length === 0 ? '（暂无）' : input.lessons.map((l) => `- ${l}`).join('\n')
+      const parts: { type: string; text?: string; image_url?: { url: string } }[] = [
+        {
+          type: 'text',
+          text: `你是短剧视频复盘导演。下面是同一段成片的 5 帧画面（10%/30%/50%/70%/90%）、生成时用的提示词、参考图清单、分镜文字。
+请重点检查：
+1) 参考图职责是否被写错或读错：场景被当人物、道具被当武器、人物图不像；
+2) 画面里是否多出参考图之外的人或手；
+3) 时长/画幅/参考图张数等参数是否匹配；
+4) 下次写提示词必须遵守的通用经验。
+
+只输出 JSON，不要 Markdown、不要解释：
+{"summary":"一句话总结","suggestions":[{"type":"prompt|reference|params|rule","title":"","problem":"","fix":"","revisedPrompt":"仅 prompt 类型给完整修订提示词"}]}
+硬约束：
+- 建议必须具体可执行，3–6 条。
+- prompt 类型必须给完整修订版提示词（保留台词标注与 @图片N 编号，不得删台词）。
+- reference 类型只说明参考图该怎么补/换，不要假装已经改了图。
+- params 类型只描述参数问题，不要自行修改段参数。
+- 已确认经验必须继续遵守。
+
+【提示词】
+${input.prompt}
+
+【参考图清单】
+${refLegend}
+
+【分镜文字】
+${input.storyboardText || '（无分镜）'}
+
+【本项目已确认的优化经验】
+${lessons}`
+        }
+      ]
+      for (const frame of input.frames) {
+        const abs = isAbsolute(frame) ? frame : join(input.projectPath, frame)
+        const ext = extname(abs).toLowerCase()
+        const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+        parts.push({ type: 'image_url', image_url: { url: `data:${mime};base64,${readFileSync(abs).toString('base64')}` } })
+      }
+      const resp = await net.fetch(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${key}`,
+          ...(cfg.headers ?? {}),
+          'x-opencode-session': cfg.baseUrl.includes('opencode.ai') ? randomUUID() : undefined
+        } as Record<string, string>,
+        body: JSON.stringify({
+          model: cfg.model,
+          messages: [{ role: 'user', content: parts }],
+          max_tokens: 3000,
+          temperature: 0.2
+        })
+      })
+      if (!resp.ok) {
+        throw appError('run', 'PROVIDER_ERROR', `自学习 VLM 请求失败（${resp.status}）：${(await resp.text()).slice(0, 200)}`)
+      }
+      const body = (await resp.json()) as {
+        choices?: { message?: { content?: string } }[]
+        opencode?: { list_cost?: number }
+      }
+      const content = body.choices?.[0]?.message?.content ?? ''
+      if (!content.trim()) {
+        throw appError('run', 'PROVIDER_ERROR', '自学习 VLM 返回空内容')
+      }
+      const cost = Number(body.opencode?.list_cost ?? 0)
+      return {
+        ok: true as const,
+        content,
+        usage: {
+          provider: cfg.provider,
+          model: cfg.model,
+          ...(Number.isFinite(cost) && cost > 0 ? { costAmount: cost, costUnit: 'USD' } : {})
+        }
+      }
+    }
+    const selfLearnService = createSelfLearnService({
+      getDb: (p) => projectService.getDb(p),
+      prompt: promptService,
+      referencesOf: ({ projectPath, segmentNo, episodeId }) => {
+        try {
+          return assetService
+            .manifest({
+              projectPath,
+              segmentNo,
+              ...(episodeId ? { episodeId } : {})
+            })
+            .refs.map((ref) => ({
+              order: ref.order,
+              name: ref.name,
+              path: ref.path,
+              exists: ref.exists,
+              source: ref.source
+            }))
+        } catch {
+          return []
+        }
+      },
+      onUsage: (info) => {
+        usageService.record({
+          projectPath: info.projectPath,
+          kind: 'llm',
+          provider: info.provider,
+          model: info.model,
+          ...(info.costAmount !== undefined ? { costAmount: info.costAmount } : {}),
+          ...(info.costUnit ? { costUnit: info.costUnit } : {}),
+          refId: `selfLearn:${info.segmentNo}`,
+          meta: { task: 'self-learn-review', segmentNo: info.segmentNo }
+        })
+      }
+    })
+    registerSelfLearnChannels(selfLearnService, () => selfLearnAnalyze)
     const generationService = createGenerationService({
       getDb: (p) => projectService.getDb(p),
       // 单段生成也要走同一套参考图/音频解析：场景图 → 角色 → 道具，并受档案能力截断

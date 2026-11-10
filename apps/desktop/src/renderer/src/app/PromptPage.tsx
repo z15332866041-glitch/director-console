@@ -21,6 +21,7 @@ import type { SegmentLike, TrackBlock } from './visualTimeline'
 import { RerunFeedbackDialog, shotRefsOf } from './RerunFeedbackDialog'
 import type { RerunTarget } from './RerunFeedbackDialog'
 import { useEpisode } from './EpisodeContext'
+import { forcedRenderScope, renderScopeAllowed } from './selfLearnWall'
 
 interface Style {
   id: string
@@ -110,6 +111,8 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const [refRevision, setRefRevision] = useState(0)
   const [refDialogNo, setRefDialogNo] = useState<number | null>(null)
   const [refSaving, setRefSaving] = useState(false)
+  const [selfLearn, setSelfLearn] = useState<{ enabled: boolean; lessons: string[] }>({ enabled: false, lessons: [] })
+  const [selfLearnBusy, setSelfLearnBusy] = useState(false)
   const inFlight = useRef<Set<number>>(new Set())
 
   const projectPath = project?.path ?? ''
@@ -136,11 +139,13 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
-    const [pr, sb, sc] = await Promise.all([
+    const [pr, sb, sc, sl] = await Promise.all([
       window.dc.prompt.list({ projectPath, ...epScope }),
       window.dc.storyboard.get({ projectPath, ...epScope }),
-      window.dc.script.get({ projectPath, ...epScope })
+      window.dc.script.get({ projectPath, ...epScope }),
+      window.dc.selfLearn.getState({ projectPath })
     ])
+    if (sl.ok) setSelfLearn(sl.data)
     if (!pr.ok) {
       toast.error(`${pr.error.code}: ${pr.error.message}`)
       return
@@ -186,6 +191,30 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   useEffect(() => {
     void load()
   }, [projectPath, episodeId])
+
+  // 自学习开启时生成范围强制锁「指定段」，关闭后不强行改回用户选择
+  useEffect(() => {
+    setRenderScope((cur) => forcedRenderScope(selfLearn.enabled, cur))
+  }, [selfLearn.enabled])
+
+  const toggleSelfLearn = async (): Promise<void> => {
+    if (!projectPath) return
+    const next = !selfLearn.enabled
+    setSelfLearnBusy(true)
+    const r = await window.dc.selfLearn.setEnabled({ projectPath, enabled: next })
+    setSelfLearnBusy(false)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    setSelfLearn(r.data)
+    if (next) {
+      setRenderScope('segment')
+      toast.ok('自学习优化已开启：只支持逐段生成，每段出片后 AI 看片复盘')
+    } else {
+      toast.ok('自学习优化已关闭：不再自动看片，已积累的优化经验保留')
+    }
+  }
 
   // 切集：分页/编辑/版本选择都属于上一集，清掉避免串到新集同号段
   useEffect(() => {
@@ -320,6 +349,11 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   /** 按选择的参数与范围生成提示词；不会在抽取/进页面时自动跑。 */
   const render = async (): Promise<void> => {
     if (!project) return
+    if (!renderScopeAllowed(selfLearn.enabled, renderScope)) {
+      setRenderScope('segment')
+      toast.warn('自学习优化开启时只支持逐段生成，已锁定为「指定段」')
+      return
+    }
     if (renderScope === 'segment') {
       const no = Number(scopeNo)
       if (!Number.isInteger(no) || no <= 0) {
@@ -650,6 +684,25 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
           <h2>提示词</h2>
         </div>
         <div className="vis-actions">
+          <label
+            className="settings-switch selflearn-switch"
+            title="默认关闭；开启后一次只能生成一段，出片后 AI 自动看片并给优化建议。随时可关，已确认经验保留。"
+          >
+            <input
+              type="checkbox"
+              checked={selfLearn.enabled}
+              onChange={() => void toggleSelfLearn()}
+              disabled={busy || selfLearnBusy}
+              aria-label="自学习优化开关"
+            />
+            <span className="settings-switch-track">
+              <span className="settings-switch-thumb" />
+            </span>
+            <span>自学习优化</span>
+          </label>
+          {selfLearn.enabled ? (
+            <span className="muted small">仅逐段 · 已确认经验 {selfLearn.lessons.length} 条</span>
+          ) : null}
           <span className="muted small">项目默认档位</span>
           <Select
             value={projectLevel}
@@ -670,10 +723,19 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
               </option>
             ))}
           </Select>
-          <Select value={renderScope} onChange={(e) => setRenderScope(e.target.value as typeof renderScope)} aria-label="生成范围">
+          <Select
+            value={renderScope}
+            onChange={(e) => setRenderScope(e.target.value as typeof renderScope)}
+            aria-label="生成范围"
+            disabled={selfLearn.enabled}
+          >
             <option value="segment">指定段</option>
-            <option value="page">当前页</option>
-            <option value="all">全部段</option>
+            <option value="page" disabled={selfLearn.enabled}>
+              当前页
+            </option>
+            <option value="all" disabled={selfLearn.enabled}>
+              全部段
+            </option>
           </Select>
           {renderScope === 'segment' ? (
             <input
@@ -710,9 +772,25 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
           共 {segments.length} 段 · 手改 {segments.filter((s) => s.edited).length} 段 · 当前页 {visible.length} 段
         </span>
         <span className="muted" style={{ marginLeft: 'auto' }}>
-          生成范围可选指定段/当前页/全部；覆盖手改时旧版本保留在 rev 历史
+          {selfLearn.enabled
+            ? '自学习已开启：范围锁定「指定段」，批量/全部入口禁用'
+            : '生成范围可选指定段/当前页/全部；覆盖手改时旧版本保留在 rev 历史'}
         </span>
       </div>
+
+      {selfLearn.lessons.length > 0 ? (
+        <details className="panel details-panel selflearn-lessons">
+          <summary>本项目已确认的优化经验（{selfLearn.lessons.length}）</summary>
+          <div className="panel-inner">
+            <p className="muted small">这些经验会在后续生成/改写提示词时自动作为 LLM 约束参考。</p>
+            <ul className="issue-list">
+              {selfLearn.lessons.map((lesson, index) => (
+                <li key={`${index}-${lesson.slice(0, 12)}`}>{lesson}</li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      ) : null}
 
       {issues ? (
         <div className="panel-inner">

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '@dc/contracts'
-import { Button, Input, Select } from '../ui/primitives'
+import { Button, Input, Select, Tag } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { confirmDialog, toast } from '../ui/feedback'
 import { mediaUrl } from '../ui/media'
@@ -22,6 +22,11 @@ import {
   summarize
 } from './generateWall'
 import type { ApprovalLike, GenTaskLike, SegFilter, SegmentCard, SegmentLike } from './generateWall'
+import {
+  batchEntryDisabled,
+  canReviewSegment,
+  shouldAutoReview
+} from './selfLearnWall'
 
 interface Profile {
   id: string
@@ -57,6 +62,42 @@ interface VersionItem {
 
 const PAGE_SIZES = [12, 20, 40]
 
+interface SelfLearnSuggestionView {
+  id: string
+  type: 'prompt' | 'reference' | 'params' | 'rule'
+  title: string
+  problem: string
+  fix: string
+  revisedPrompt?: string
+}
+
+interface SelfLearnReviewState {
+  segmentNo: number
+  videoPath: string
+  prompt: string
+  loading: boolean
+  error: string | null
+  frames: string[]
+  summary: string
+  suggestions: SelfLearnSuggestionView[]
+  /** 默认不勾：用户确认后才应用，不确认不落库 */
+  selected: Set<string>
+}
+
+const SUGGESTION_TYPE_LABEL: Record<SelfLearnSuggestionView['type'], string> = {
+  prompt: '提示词',
+  reference: '参考图',
+  params: '参数',
+  rule: '经验'
+}
+
+const SUGGESTION_TYPE_TONE: Record<SelfLearnSuggestionView['type'], 'neutral' | 'ok' | 'warn' | 'danger'> = {
+  prompt: 'ok',
+  reference: 'warn',
+  params: 'neutral',
+  rule: 'ok'
+}
+
 function fmtDur(sec: number): string {
   if (!sec || !Number.isFinite(sec)) return '—'
   return `${sec.toFixed(2)}s`
@@ -82,6 +123,9 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [hoverNo, setHoverNo] = useState<number | null>(null)
   const [openNo, setOpenNo] = useState<number | null>(null)
   const [rerunTarget, setRerunTarget] = useState<RerunTarget | null>(null)
+  const [selfLearn, setSelfLearn] = useState<{ enabled: boolean; lessons: string[] }>({ enabled: false, lessons: [] })
+  const [review, setReview] = useState<SelfLearnReviewState | null>(null)
+  const [reviewApplying, setReviewApplying] = useState(false)
 
   const [drawerRefs, setDrawerRefs] = useState<RefItem[]>([])
   const [drawerVersions, setDrawerVersions] = useState<VersionItem[]>([])
@@ -132,7 +176,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (!projectPath) return
     const p = projectPath
     const activeProfile = profileOverride ?? profileId
-    const [sb, gen, appr, pr, wf, dash, cs, b, a] = await Promise.all([
+    const [sb, gen, appr, pr, wf, dash, cs, b, a, sl] = await Promise.all([
       window.dc.storyboard.get({ projectPath: p, ...epScope }),
       window.dc.generation.list({ projectPath: p, ...epScope }),
       window.dc.approval.list({ projectPath: p, ...epScope }),
@@ -141,8 +185,10 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       window.dc.cost.dashboard({ projectPath: p, topN: 5 }),
       window.dc.cost.summary({ projectPath: p }),
       window.dc.batch.list({ projectPath: p }),
-      window.dc.audit.list({ projectPath: p, limit: 50 })
+      window.dc.audit.list({ projectPath: p, limit: 50 }),
+      window.dc.selfLearn.getState({ projectPath: p })
     ])
+    if (sl.ok) setSelfLearn(sl.data)
     if (sb.ok) {
       const list = sb.data.segments as unknown as SegmentLike[]
       setSegments(list)
@@ -270,6 +316,10 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   }
 
   const batchRerun = async (): Promise<void> => {
+    if (selfLearn.enabled) {
+      toast.warn('自学习优化开启时只支持逐段生成，批量重跑已禁用')
+      return
+    }
     const targets = cards.filter((c) => selected.has(c.no) && c.taskId)
     if (targets.length === 0) {
       toast.warn('选中的段还没有生成任务；先点开抽屉单独生成一次')
@@ -312,6 +362,10 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   }
 
   const createBatchFromSelection = async (): Promise<void> => {
+    if (selfLearn.enabled) {
+      toast.warn('自学习优化开启时只支持逐段生成，建批次已禁用')
+      return
+    }
     if (selected.size === 0) {
       toast.warn('先勾选要生成的段')
       return
@@ -417,6 +471,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (r.ok) {
       toast.ok(`第 ${target.segmentNo} 段已按${input.mode === 'ai' ? ' AI 修改稿' : '原提示词'}加入队列`)
       void load()
+      // 自学习模式：单段入队后直接跑队列，出片即自动复盘
+      if (selfLearn.enabled) await runQueue()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -434,6 +490,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       if (r.ok) {
         toast.ok(`已创建第 ${card.no} 段 v${r.data.version}`)
         void load()
+        if (selfLearn.enabled) await runQueue()
       } else toast.error(`${r.error.code}: ${r.error.message}`)
       return
     }
@@ -452,6 +509,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (r.ok) {
       toast.ok(`第 ${card.no} 段已加入队列`)
       void load()
+      if (selfLearn.enabled) await runQueue()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -496,14 +554,115 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  /** 打开复盘抽屉：先抽帧 + VLM，成功后展示建议；失败保留抽屉并显示原因。 */
+  const openSelfLearnReview = async (segmentNo: number, videoPath: string): Promise<void> => {
+    if (!selfLearn.enabled) return
+    const prompt = prompts[segmentNo] ?? ''
+    if (!canReviewSegment({ enabled: selfLearn.enabled, file: videoPath, prompt })) {
+      toast.warn('该段缺成片或提示词，跳过自学习复盘')
+      return
+    }
+    setReview({
+      segmentNo,
+      videoPath,
+      prompt,
+      loading: true,
+      error: null,
+      frames: [],
+      summary: '',
+      suggestions: [],
+      selected: new Set()
+    })
+    const r = await window.dc.selfLearn.review({
+      projectPath,
+      ...epScope,
+      segmentNo,
+      videoPath,
+      prompt
+    })
+    setReview((cur) => {
+      if (!cur || cur.segmentNo !== segmentNo) return cur
+      if (!r.ok) return { ...cur, loading: false, error: `${r.error.code}: ${r.error.message}` }
+      return {
+        ...cur,
+        loading: false,
+        frames: r.data.frames,
+        summary: r.data.summary,
+        suggestions: r.data.suggestions
+      }
+    })
+  }
+
+  const toggleSuggestion = (id: string): void => {
+    setReview((cur) => {
+      if (!cur) return cur
+      const next = new Set(cur.selected)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return { ...cur, selected: next }
+    })
+  }
+
+  const applySelfLearnReview = async (): Promise<void> => {
+    if (!review) return
+    if (review.selected.size === 0) {
+      toast.warn('先勾选要应用的建议')
+      return
+    }
+    setReviewApplying(true)
+    const r = await window.dc.selfLearn.apply({
+      projectPath,
+      ...epScope,
+      segmentNo: review.segmentNo,
+      suggestions: review.suggestions,
+      selectedIds: [...review.selected],
+      savePrompt: true
+    })
+    setReviewApplying(false)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    const applied = r.data.applied.filter((item) => item.status === 'applied').length
+    const manual = r.data.applied.filter((item) => item.status === 'manual').length
+    const recorded = r.data.applied.filter((item) => item.status === 'recorded').length
+    toast.ok(
+      `已应用 ${applied} 条${manual ? `，${manual} 条转人工提示` : ''}${recorded ? `，${recorded} 条参数建议仅记录` : ''}${
+        r.data.newRev ? `；提示词已存 rev${r.data.newRev}` : ''
+      }`
+    )
+    setReview(null)
+    void load()
+  }
+
   const runQueue = async (): Promise<void> => {
+    // 以服务端列表为准：入队后立刻跑也能拿到刚创建的任务
+    const before = await window.dc.generation.list({ projectPath, ...epScope })
+    const queued = before.ok ? before.data.filter((task) => task.state === 'queued') : []
+    if (selfLearn.enabled && queued.length > 1) {
+      toast.warn(`自学习模式一次只能生成一段：当前排队 ${queued.length} 个任务，请先取消多余任务`)
+      return
+    }
     setBusy(true)
     const r = await window.dc.generation.run({ projectPath, ...epScope })
     setBusy(false)
-    if (r.ok) {
-      toast.ok(`队列执行：${r.data.processed} 个，失败 ${r.data.failed}${r.data.cancelled ? `，中断 ${r.data.cancelled}` : ''}`)
-      void load()
-    } else toast.error(`${r.error.code}: ${r.error.message}`)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    toast.ok(`队列执行：${r.data.processed} 个，失败 ${r.data.failed}${r.data.cancelled ? `，中断 ${r.data.cancelled}` : ''}`)
+    void load()
+    if (
+      shouldAutoReview({ enabled: selfLearn.enabled, queuedCount: queued.length, processed: r.data.processed }) &&
+      r.data.failed === 0 &&
+      queued[0]
+    ) {
+      const after = await window.dc.generation.list({ projectPath, ...epScope })
+      const done = after.ok ? after.data.find((task) => task.id === queued[0]!.id) : undefined
+      if (done && done.state === 'done' && done.file) {
+        void openSelfLearnReview(done.segmentNo, done.file)
+      }
+    }
   }
 
   const openFile = async (file: string): Promise<void> => {
@@ -643,7 +802,13 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
             }}
             style={{ width: 150, flex: 'none', minWidth: 120 }}
           />
-          <Button type="button" variant="primary" onClick={() => void createBatchFromSelection()} disabled={busy}>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => void createBatchFromSelection()}
+            disabled={busy || batchEntryDisabled(selfLearn.enabled)}
+            title={selfLearn.enabled ? '自学习优化开启时只支持逐段生成，批量入口已禁用' : undefined}
+          >
             建批次生成
           </Button>
           <span className="wall-summary">
@@ -651,10 +816,25 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           </span>
         </div>
 
+        {selfLearn.enabled ? (
+          <div className="selflearn-banner">
+            <Tag tone="ok">自学习优化</Tag>
+            <span>
+              一次只生成一段：批量/全片入口已禁用，单段出片后 AI 自动看片复盘。已确认经验 {selfLearn.lessons.length} 条。
+            </span>
+          </div>
+        ) : null}
+
         {selected.size > 0 ? (
           <div className="batchbar">
             已选 <b>{selected.size}</b> 段
-            <Button type="button" variant="ghost" onClick={() => void batchRerun()} disabled={busy}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => void batchRerun()}
+              disabled={busy || batchEntryDisabled(selfLearn.enabled)}
+              title={selfLearn.enabled ? '自学习优化开启时只支持逐段生成，批量重跑已禁用' : undefined}
+            >
               批量重跑
             </Button>
             <Button type="button" variant="ghost" onClick={() => void batchApprove()} disabled={busy}>
@@ -745,6 +925,16 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               <Button type="button" onClick={() => openRerunDialog(openCard)}>
                 重跑
               </Button>
+              {selfLearn.enabled ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => openCard.file && void openSelfLearnReview(openCard.no, openCard.file)}
+                  disabled={!openCard.file}
+                >
+                  AI 看片复盘
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="ghost"
@@ -852,6 +1042,103 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               <Button type="button" variant="ghost" onClick={() => void retryOne(openCard)}>
                 原地重试这一段
               </Button>
+            ) : null}
+          </>
+        ) : null}
+      </Drawer>
+
+      <Drawer
+        open={review !== null}
+        wide
+        title={review ? `自学习复盘 · 段 ${String(review.segmentNo).padStart(2, '0')}` : ''}
+        badge={review ? <Tag tone="ok">建议 {review.suggestions.length}</Tag> : null}
+        onClose={() => setReview(null)}
+        footer={
+          review ? (
+            <>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => void applySelfLearnReview()}
+                disabled={reviewApplying || review.loading || review.selected.size === 0}
+              >
+                应用选中（{review.selected.size}）
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setReview(null)}>
+                关闭
+              </Button>
+            </>
+          ) : null
+        }
+      >
+        {review ? (
+          <>
+            {review.loading ? <p className="inline-note">正在抽 5 帧并请 AI 看片复盘…</p> : null}
+            {review.error ? <p className="inline-error">{review.error}</p> : null}
+            {review.frames.length > 0 ? (
+              <div>
+                <div className="section-title">成片抽帧</div>
+                <div className="selflearn-frames">
+                  {review.frames.map((frame) => (
+                    <figure key={frame}>
+                      <img src={mediaUrl(frame)} alt={frame.split('/').pop() ?? frame} loading="lazy" />
+                      <figcaption>{frame.split('/').pop()}</figcaption>
+                    </figure>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {review.summary ? (
+              <div>
+                <div className="section-title">一句话总结</div>
+                <p className="selflearn-summary">{review.summary}</p>
+              </div>
+            ) : null}
+            {review.suggestions.length > 0 ? (
+              <div>
+                <div className="section-title">优化建议（勾选后点「应用选中」，不勾不落库）</div>
+                <div className="selflearn-suggestions">
+                  {review.suggestions.map((suggestion) => (
+                    <label
+                      key={suggestion.id}
+                      className={review.selected.has(suggestion.id) ? 'selflearn-card on' : 'selflearn-card'}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={review.selected.has(suggestion.id)}
+                        onChange={() => toggleSuggestion(suggestion.id)}
+                      />
+                      <div className="selflearn-card-body">
+                        <div className="selflearn-card-head">
+                          <Tag tone={SUGGESTION_TYPE_TONE[suggestion.type]}>{SUGGESTION_TYPE_LABEL[suggestion.type]}</Tag>
+                          <strong>{suggestion.title || '（未命名建议）'}</strong>
+                        </div>
+                        {suggestion.problem ? (
+                          <p>
+                            <b>问题：</b>
+                            {suggestion.problem}
+                          </p>
+                        ) : null}
+                        {suggestion.fix ? (
+                          <p>
+                            <b>修复：</b>
+                            {suggestion.fix}
+                          </p>
+                        ) : null}
+                        {suggestion.type === 'prompt' && suggestion.revisedPrompt ? (
+                          <details>
+                            <summary>预览修订版提示词</summary>
+                            <div className="prompt-box">{suggestion.revisedPrompt}</div>
+                          </details>
+                        ) : null}
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {!review.loading && !review.error && review.suggestions.length === 0 ? (
+              <p className="inline-note">AI 这次没有给出可执行建议。</p>
             ) : null}
           </>
         ) : null}

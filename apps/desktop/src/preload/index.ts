@@ -352,6 +352,35 @@ const api = {
       episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.segment.clearRefOverride, input)
   },
+  selfLearn: {
+    getState: (input: { projectPath: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.selfLearn.getState, input),
+    setEnabled: (input: { projectPath: string; enabled: boolean }): Promise<DcResult<unknown>> =>
+      invoke(IPC.selfLearn.setEnabled, input),
+    review: (input: {
+      projectPath: string
+      episodeId?: string
+      segmentNo: number
+      videoPath: string
+      prompt: string
+      durationSec?: number
+    }): Promise<DcResult<unknown>> => invoke(IPC.selfLearn.review, input),
+    apply: (input: {
+      projectPath: string
+      episodeId?: string
+      segmentNo: number
+      suggestions: {
+        id: string
+        type: 'prompt' | 'reference' | 'params' | 'rule'
+        title: string
+        problem: string
+        fix: string
+        revisedPrompt?: string
+      }[]
+      selectedIds: string[]
+      savePrompt: boolean
+    }): Promise<DcResult<unknown>> => invoke(IPC.selfLearn.apply, input)
+  },
   prompt: {
     styles: (): Promise<DcResult<unknown>> => invoke(IPC.prompt.styles),
     render: (input: { projectPath: string; episodeId?: string; styleId: string; no?: number }): Promise<DcResult<unknown>> =>

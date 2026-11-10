@@ -34,6 +34,12 @@ export const IPC = {
     validate: 'dc:storyboard:validate',
     lock: 'dc:storyboard:lock'
   },
+  selfLearn: {
+    getState: 'dc:selfLearn:getState',
+    setEnabled: 'dc:selfLearn:setEnabled',
+    review: 'dc:selfLearn:review',
+    apply: 'dc:selfLearn:apply'
+  },
   prompt: {
     render: 'dc:prompt:render',
     styles: 'dc:prompt:styles',

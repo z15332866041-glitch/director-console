@@ -18,6 +18,7 @@ import { readNarrator } from './narrator'
 import { episodeFileTag, resolveEpisode, resolveSegmentRef } from './episodeService'
 import type { LlmLike } from './scriptService'
 import { buildVisualRewriteRequest, parseVisualRewrite } from './visualRewrite'
+import { appendLessons, readLessons } from './selfLearnLessons'
 
 export interface StyleInfo {
   id: string
@@ -472,7 +473,7 @@ export function createPromptService(deps: {
   function writeSegmentRender(ctx: RenderContext, seg: Record<string, unknown>, shots: ShotRow[]): { file: string; no: number; text: string } {
     const rendered = renderPrompt(ctx.body, {
       aspect: ctx.aspect,
-      refImages: '（本段未绑定参考图；按上传顺序编号）',
+      refImages: '（生成时按实际参考图清单填入）',
       durationSec: String(seg['requested_sec']),
       contentSec: Number(seg['content_sec']).toFixed(2),
       leadInSec: String(seg['lead_in_sec'] ?? 0.5),
@@ -504,7 +505,8 @@ export function createPromptService(deps: {
     level: PromptLevel,
     genre: SegmentGenre,
     shots: ShotRow[],
-    llmFactory?: () => LlmLike
+    llmFactory?: () => LlmLike,
+    lessons: string[] = []
   ): Promise<{ shots: ShotRow[]; warning: string | null }> {
     if (level === 'simple' || shots.length === 0) return { shots, warning: null }
     const label = PROMPT_LEVEL_LABELS[level]
@@ -516,19 +518,20 @@ export function createPromptService(deps: {
       return { shots, warning: `档位「${label}」动作重写不可用（${e instanceof Error ? e.message : String(e)}），已保留原文` }
     }
     try {
+      const request = buildVisualRewriteRequest({
+        level,
+        genre,
+        shots: shots.map((shot) => ({
+          no: shot.no,
+          size: shot.size,
+          camera: shot.camera,
+          visual: shot.visual,
+          line: shot.line,
+          speaker: shot.speaker
+        }))
+      })
       const result = await llm.completeJson(
-        buildVisualRewriteRequest({
-          level,
-          genre,
-          shots: shots.map((shot) => ({
-            no: shot.no,
-            size: shot.size,
-            camera: shot.camera,
-            visual: shot.visual,
-            line: shot.line,
-            speaker: shot.speaker
-          }))
-        }),
+        { ...request, system: appendLessons(request.system ?? '', lessons) },
         parseVisualRewrite
       )
       if (!result.ok) {
@@ -681,8 +684,10 @@ export function createPromptService(deps: {
       if (!latest) throw appError('validate', 'VALIDATION', '该段还没有提示词')
       if (!llm.complete) throw appError('run', 'PROVIDER_ERROR', '当前 LLM 不支持文本改写')
       const result = await llm.complete({
-        system:
+        system: appendLessons(
           '你是短剧提示词编辑。按用户指令改写提示词，保持原有段落结构与变量说明，不新增事实、不解释。只输出改写后的全文。',
+          readLessons(db)
+        ),
         temperature: 0.3,
         messages: [{ role: 'user', content: `指令：${instruction}\n\n原文：\n${latest.text}` }]
       })
@@ -745,7 +750,7 @@ export function createPromptService(deps: {
       const ctx = segmentContext(db, no, episodeId)
       const latest = latestPrompt(db, ctx.id)
       const result = await llm.complete({
-        system: rerunEditSystem(ctx),
+        system: appendLessons(rerunEditSystem(ctx), readLessons(db)),
         temperature: 0.3,
         messages: [
           {
@@ -855,6 +860,7 @@ export function createPromptService(deps: {
 
     async renderWithLlm(input, llmFactory) {
       const ctx = renderContextOf(input)
+      const lessons = readLessons(ctx.db)
       const files: string[] = []
       const segments: { no: number; text: string }[] = []
       const warnings: string[] = []
@@ -863,7 +869,7 @@ export function createPromptService(deps: {
         const segNo = Number(seg['no'])
         const level = promptLevelOrDefault(seg['prompt_level'] ?? ctx.projectLevel)
         const genre = genreOrDefault(seg['genre'])
-        const rewritten = await rewriteShotsForLevel(level, genre, shots, llmFactory)
+        const rewritten = await rewriteShotsForLevel(level, genre, shots, llmFactory, lessons)
         if (rewritten.warning) warnings.push(`第 ${segNo} 段：${rewritten.warning}`)
         shots = rewritten.shots
         const written = writeSegmentRender(ctx, seg, shots)

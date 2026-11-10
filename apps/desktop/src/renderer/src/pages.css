@@ -1587,3 +1587,89 @@ span.phase-caret {
   display: block;
 }
 .scene-view-grid figcaption { font-size: 11px; color: var(--text); margin-top: 2px; }
+
+/* ---------- 自学习优化（逐段生成 + AI 看片复盘） ---------- */
+.selflearn-switch { gap: 6px; }
+
+.selflearn-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.selflearn-lessons ul { margin: 6px 0 0; }
+
+.selflearn-frames {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.selflearn-frames figure { margin: 0; }
+
+.selflearn-frames img {
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #000;
+  display: block;
+}
+
+.selflearn-frames figcaption {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  text-align: center;
+}
+
+.selflearn-summary {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.selflearn-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.selflearn-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  cursor: pointer;
+}
+
+.selflearn-card.on { border-color: var(--accent); }
+
+.selflearn-card input { margin-top: 3px; flex: none; }
+
+.selflearn-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.55;
+  min-width: 0;
+}
+
+.selflearn-card-body p { margin: 0; }
+.selflearn-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

@@ -723,6 +723,67 @@ export interface DcApi {
       episodeId?: string
     }): Promise<DcResultOrError<{ segmentNo: number; refs: SegmentRefOverrideView[] }>>
   }
+  selfLearn: {
+    getState(input: { projectPath: string }): Promise<
+      DcResultOrError<{ enabled: boolean; lessons: string[] }>
+    >
+    setEnabled(input: { projectPath: string; enabled: boolean }): Promise<
+      DcResultOrError<{ enabled: boolean; lessons: string[] }>
+    >
+    review(input: {
+      projectPath: string
+      episodeId?: string
+      segmentNo: number
+      videoPath: string
+      prompt: string
+      durationSec?: number
+    }): Promise<
+      DcResultOrError<{
+        segmentNo: number
+        frames: string[]
+        summary: string
+        suggestions: {
+          id: string
+          type: 'prompt' | 'reference' | 'params' | 'rule'
+          title: string
+          problem: string
+          fix: string
+          revisedPrompt?: string
+        }[]
+        reportFile: string
+        durationSec: number
+      }>
+    >
+    apply(input: {
+      projectPath: string
+      episodeId?: string
+      segmentNo: number
+      suggestions: {
+        id: string
+        type: 'prompt' | 'reference' | 'params' | 'rule'
+        title: string
+        problem: string
+        fix: string
+        revisedPrompt?: string
+      }[]
+      selectedIds: string[]
+      savePrompt: boolean
+    }): Promise<
+      DcResultOrError<{
+        applied: {
+          id: string
+          type: 'prompt' | 'reference' | 'params' | 'rule'
+          title: string
+          status: 'applied' | 'manual' | 'recorded' | 'skipped'
+          detail?: string
+        }[]
+        lessons: string[]
+        newRev: number | null
+        manualNotes: string[]
+        recordFile: string | null
+      }>
+    >
+  }
   prompt: {
     styles(): Promise<DcResultOrError<{ id: string; displayName: string; version: string; model?: string }[]>>
     render(input: { projectPath: string; episodeId?: string; styleId: string; no?: number }): Promise<
