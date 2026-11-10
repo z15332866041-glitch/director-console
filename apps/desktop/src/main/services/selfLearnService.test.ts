@@ -6,7 +6,7 @@ import type { LlmRequest } from '@dc/contracts'
 import { createProjectService } from './projectService'
 import { createPromptService } from './promptService'
 import { createSelfLearnService, extractFrameArgs, frameTimes, parseSelfLearnReview } from './selfLearnService'
-import type { SpawnLike } from './selfLearnService'
+import type { SpawnChildLike, SpawnLike } from './selfLearnService'
 import { saveLessons } from './selfLearnLessons'
 
 const templatesDir = join(process.cwd(), '..', '..', 'templates', 'styles')
@@ -50,16 +50,17 @@ function fakeSpawn(calls: { command: string; args: string[] }[], onCreate?: (out
       onCreate?.(out)
     }
     const listeners: Record<string, ((...a: unknown[]) => void)[]> = {}
-    const child = {
-      stdout: { on: () => child },
-      stderr: { on: () => child },
-      on: (event: string, listener: (...a: unknown[]) => void) => {
-        const list = listeners[event] ?? []
-        list.push(listener)
-        listeners[event] = list
-        if (event === 'close') setTimeout(() => list.forEach((fn) => fn(0)), 0)
-        return child
-      }
+    const on = (event: string, listener: (...a: unknown[]) => void): unknown => {
+      const list = listeners[event] ?? []
+      list.push(listener)
+      listeners[event] = list
+      if (event === 'close') setTimeout(() => list.forEach((fn) => fn(0)), 0)
+      return undefined
+    }
+    const child: SpawnChildLike = {
+      stdout: { on: () => undefined },
+      stderr: { on: () => undefined },
+      on: on as unknown as SpawnChildLike['on']
     }
     return child
   }
@@ -245,7 +246,11 @@ describe('selfLearnService', () => {
       complete: async (req: LlmRequest) => {
         captured = req
         return { ok: true as const, data: '改写后的提示词' }
-      }
+      },
+      completeJson: async <T,>(_req: LlmRequest, parse: (v: unknown) => T) => ({
+        ok: true as const,
+        data: parse({ shots: [] })
+      })
     }
     await prompt.rewrite({ projectPath: project.path, no: 1, instruction: '更紧凑', llm })
     expect(captured?.system).toContain('本项目已确认的优化经验（必须遵守）')

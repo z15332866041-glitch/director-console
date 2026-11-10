@@ -117,7 +117,7 @@ export interface SelfLearnService {
   }): SelfLearnApplyResult
 }
 
-interface SpawnChildLike {
+export interface SpawnChildLike {
   stdout?: { on(event: 'data', listener: (chunk: unknown) => void): unknown } | null
   stderr?: { on(event: 'data', listener: (chunk: unknown) => void): unknown } | null
   on(event: 'error', listener: (error: Error) => void): unknown
