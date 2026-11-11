@@ -445,13 +445,16 @@ export function createPromptService(deps: {
     return db.prepare('SELECT * FROM shot WHERE segment_id = ? ORDER BY no').all(segmentId) as unknown as ShotRow[]
   }
 
-  function shotListText(shots: ShotRow[]): string {
+  function shotListText(shots: ShotRow[], narratorAliases: string[]): string {
     let cursor = 0
     return shots
       .map((shot, index) => {
         const start = cursor
         cursor += Number(shot.dur_sec)
-        return `${index + 1}. ${start.toFixed(1)}–${cursor.toFixed(1)}s｜${shot.size ?? '中景'}｜${shot.visual}｜${shot.camera ?? '固定'}`
+        const spoken = shot.line
+          ? `｜${shot.speaker ?? '未知'}${lineAnnotation(resolveLineKind({ speaker: shot.speaker, text: shot.line, kind: shot.line_kind }, narratorAliases))}：<d>${shot.line}</d>`
+          : ''
+        return `${index + 1}. ${start.toFixed(1)}–${cursor.toFixed(1)}s｜${shot.size ?? '中景'}｜${shot.visual}${spoken}｜${shot.camera ?? '固定'}`
       })
       .join('\n')
   }
@@ -478,7 +481,7 @@ export function createPromptService(deps: {
       contentSec: Number(seg['content_sec']).toFixed(2),
       leadInSec: String(seg['lead_in_sec'] ?? 0.5),
       tailOutSec: String(seg['tail_out_sec'] ?? 0.5),
-      shotList: shotListText(shots),
+      shotList: shotListText(shots, ctx.narratorAliases),
       dialogueLines: dialogueText(shots, ctx.narratorAliases),
       styleNotes: ''
     })

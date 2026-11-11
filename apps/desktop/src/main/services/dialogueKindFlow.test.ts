@@ -71,9 +71,7 @@ describe('台词三分类真机链路', () => {
     const rendered = prompt.render({ projectPath: project.path, styleId: 'minimax-h3' })
     const dialogueBlock = (no: number): string => {
       const text = rendered.segments.find((s) => s.no === no)?.text ?? ''
-      const lines = text.split('\n')
-      const start = lines.findIndex((l) => l.startsWith('- 本段台词'))
-      return start >= 0 ? lines.slice(start, start + 2).join('\n') : ''
+      return text
     }
     const seg1 = dialogueBlock(1)
     const seg2 = dialogueBlock(2)

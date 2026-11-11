@@ -356,7 +356,7 @@ describe('promptService', () => {
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
     svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
     const before = svc.list({ projectPath: project.path })[0]!
-    const after = before.text.replace(/镜1 小明：走。（开口 · 口型匹配）\n?/, '')
+    const after = before.text.replace(/（开口 · 口型匹配）：<d>走。<\/d>/, '')
     expect(after).not.toBe(before.text)
     const llm = {
       completeJson: async (): Promise<{ ok: false; error: ReturnType<typeof appError> }> => ({

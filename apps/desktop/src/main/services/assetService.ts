@@ -786,7 +786,7 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     }
     // c. 画面文字里点到、但 cast/speaker 都没写的角色也要带参考图：
     // 例如镜头写「赵建飞撑伞走近」，cast 为空时只靠 speaker 会漏人，模型就会换脸。
-    const mentionText = [shots.map((s) => `${s.visual ?? ''} ${s.line ?? ''}`).join('\n'), promptRow?.text ?? ''].join('\n')
+    const mentionText = shots.map((s) => `${s.visual ?? ''} ${s.line ?? ''}`).join('\n')
     const includedNames = new Set(
       characterCandidates.flatMap((c) => [c.asset.name, ...c.asset.aliases])
     )
