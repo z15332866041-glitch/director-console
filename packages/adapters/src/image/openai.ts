@@ -86,7 +86,7 @@ export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
           )
         }
         const explicitSize = Boolean(req.size)
-        let request = buildRequest(refs, req.prompt, req.size ?? opts.size ?? '1024x1024', undefined)
+        let request = buildRequest(refs, req.prompt, req.size ?? opts.size ?? '1024x1024', req.ratio)
         let res = await fetchImpl(request.url, {
           method: 'POST',
           headers: request.headers,

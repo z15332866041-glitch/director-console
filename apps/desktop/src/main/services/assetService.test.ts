@@ -150,6 +150,19 @@ describe('assetService', () => {
     projects.close({ path: project.path })
   })
 
+  it('includes characters mentioned in shot text even when cast and speaker are empty', async () => {
+    const { projects, project, assets } = await setup()
+    seedAsset(projects, project, 'character', '赵建飞')
+    seedAsset(projects, project, 'scene', '便利店门口')
+    setScene(projects, project, '便利店门口')
+    dbOf(projects, project)
+      .prepare('INSERT INTO shot (id, segment_id, no, dur_sec, visual, speaker) VALUES (?, ?, 2, 3, ?, NULL)')
+      .run('mention-shot-2', segmentId(projects, project), '赵建飞撑着旧伞走到卷帘门前')
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
+    expect(m.refs.some((r) => r.name === '赵建飞')).toBe(true)
+    projects.close({ path: project.path })
+  })
+
   it('keeps manual cast first and dedupes it against auto references', async () => {
     const { projects, project, assets } = await setup()
     const xiao = seedAsset(projects, project, 'character', '小明')
@@ -270,6 +283,8 @@ describe('assetService', () => {
     const img = join(root, 'xiao.png')
     writeFileSync(img, Buffer.from([9, 9, 9]))
     const a = assets.upsert({ projectPath: project.path, kind: 'character', name: '小明', filePath: img })
+    // 先把镜头里的「小明」去掉，确保未绑定时还没有自动角色参考
+    dbOf(projects, project).prepare("UPDATE shot SET visual = '空镜' WHERE segment_id = ?").run(segmentId(projects, project))
     expect(assets.gap({ projectPath: project.path })[0]?.reason).toContain('还没有可用参考图')
     assets.bind({ projectPath: project.path, segmentNo: 1, assetIds: [a.id] })
     expect(assets.gap({ projectPath: project.path })).toEqual([])

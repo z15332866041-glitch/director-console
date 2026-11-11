@@ -784,6 +784,36 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
         })
       }
     }
+    // c. 画面文字里点到、但 cast/speaker 都没写的角色也要带参考图：
+    // 例如镜头写「赵建飞撑伞走近」，cast 为空时只靠 speaker 会漏人，模型就会换脸。
+    const mentionText = [shots.map((s) => `${s.visual ?? ''} ${s.line ?? ''}`).join('\n'), promptRow?.text ?? ''].join('\n')
+    const includedNames = new Set(
+      characterCandidates.flatMap((c) => [c.asset.name, ...c.asset.aliases])
+    )
+    if (mentionText.trim()) {
+      const characterAssets = assets.filter((a) => a.kind === 'character')
+      let mentionOrder = characterCandidates.length
+      for (const asset of characterAssets) {
+        const names = [asset.name, ...asset.aliases].filter(Boolean)
+        if (!names.some((n) => mentionText.includes(n))) continue
+        if (names.some((n) => includedNames.has(n))) continue
+        const picked = phasePickFor(asset, `角色「${asset.name}」`)
+        const image = picked.image ?? latest(asset)
+        if (!image) {
+          warnings.push(`画面提到的角色「${asset.name}」没有图片，未加入参考图`)
+          continue
+        }
+        for (const n of names) includedNames.add(n)
+        characterCandidates.push({
+          asset,
+          image,
+          source: `角色:${asset.name}${phaseLabelSuffix(picked.phase)}`,
+          manual: false,
+          order: mentionOrder++,
+          rank: rankOfAsset(asset)
+        })
+      }
+    }
     characterCandidates.sort(
       (a, b) =>
         a.rank - b.rank ||
