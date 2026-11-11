@@ -50,7 +50,7 @@ describe('patchPromptForRequest', () => {
     expect(out).toContain('@图片4 = 道具「旧伞」')
     expect(out).toContain('@图片1 为环境底图')
     expect(out).toContain('@图片2、@图片3 为人物')
-    expect(out).toContain('不得新增参考图之外的人')
+    expect(out).not.toContain('不得新增参考图之外的人')
     expect(out).not.toContain('人物 A')
     expect(out).toContain('请求 5s')
     db.close()

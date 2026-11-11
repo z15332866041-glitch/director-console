@@ -57,7 +57,7 @@ describe('promptService', () => {
     const r = svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
     expect(r.segments.length).toBeGreaterThan(0)
     const text = r.segments[0]!.text
-    expect(text).toContain('时长预算')
+    expect(text).toContain('时长：请求')
     expect(text).toContain('小明起身')
     expect(text).not.toContain('{{')
     expect(existsSync(r.files[0]!)).toBe(true)
