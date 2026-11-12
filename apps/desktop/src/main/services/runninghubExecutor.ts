@@ -7,8 +7,9 @@ import type { NodeInfo, RunningHubClient } from '@dc/adapters'
 import type { GenerationExecutor } from './generationService'
 import { log } from '../log/logger'
 import { generationDuration } from './generationDuration'
-import { resolveEpisode } from './episodeService'
-import { generationVideoFile } from './generationPaths'
+import { currentProjectId, resolveEpisode, resolveSegmentRef } from './episodeService'
+import { generationShotVideoFile, generationVideoFile } from './generationPaths'
+import { boardEnabledShotIds, planShotTiming, shotsOfSegment } from './segmentShots'
 import { probeWorkflowSlots } from './workflowProbe'
 import type { WorkflowSlot } from './workflowProbe'
 
@@ -50,17 +51,51 @@ interface DurationGoal {
 const DEFAULT_FPS = 24
 const MAX_GENERATION_SEC = 15
 
+interface SegmentDurationInput {
+  segmentNo: number
+  episodeId?: string | null
+  /** 单镜头任务：直接用该镜头时长作为内容窗（前后余量仍由 generationDuration 补） */
+  shotDurSec?: number | null
+  /** 调用方额外排除的镜头（分镜图镜头会按 shot_board.enabled 自动排除） */
+  excludeShotIds?: ReadonlySet<string>
+}
+
 /**
  * 该段这次生成要让工作流跑多长：内容窗 + 前后各 0.5s 气口（共 +1s），封顶 15s。
- * content_sec 缺失时按「容器 requested_sec − 1s」回推；两者都没有则不注入，交回工作流默认值。
+ * 段内已开启分镜图的镜头被剥离，内容窗按剩余镜头重算；全部剥离时返回 null（不注入）。
+ * 单镜头任务直接用它自己的 dur_sec 当内容窗。
+ * 旧项目没有 shot 行时，content_sec 缺失按「容器 requested_sec − 1s」回推。
  */
-function resolveSegmentDuration(db: DatabaseSync, segmentNo: number): DurationGoal | null {
-  const seg = db.prepare('SELECT content_sec, requested_sec FROM segment WHERE no = ?').get(segmentNo) as
+function resolveSegmentDuration(db: DatabaseSync, input: SegmentDurationInput): DurationGoal | null {
+  const project = db.prepare('SELECT fps FROM project LIMIT 1').get() as { fps: number | null } | undefined
+  const fps = Number(project?.fps) > 0 ? Number(project?.fps) : DEFAULT_FPS
+
+  const shotDur = Number(input.shotDurSec)
+  if (Number.isFinite(shotDur) && shotDur > 0) {
+    const plan = generationDuration(shotDur, fps)
+    if (!plan) return null
+    return { contentSec: shotDur, requestedSec: null, ...plan }
+  }
+
+  const ref = resolveSegmentRef(db, input.segmentNo, input.episodeId)
+  if (!ref) return null
+  const projectId = currentProjectId(db) ?? ''
+  const shots = shotsOfSegment(db, ref.id)
+  if (shots.length > 0) {
+    const excluded = new Set(boardEnabledShotIds(db, projectId))
+    for (const id of input.excludeShotIds ?? []) excluded.add(id)
+    const timingPlan = planShotTiming(shots, excluded)
+    if (!timingPlan.timing) return null
+    const content = timingPlan.timing.contentSec
+    const plan = generationDuration(content, fps)
+    if (!plan) return null
+    return { contentSec: content, requestedSec: timingPlan.timing.requestedSec, ...plan }
+  }
+
+  const seg = db.prepare('SELECT content_sec, requested_sec FROM segment WHERE id = ?').get(ref.id) as
     | { content_sec: number | null; requested_sec: number | null }
     | undefined
   if (!seg) return null
-  const project = db.prepare('SELECT fps FROM project LIMIT 1').get() as { fps: number | null } | undefined
-  const fps = Number(project?.fps) > 0 ? Number(project?.fps) : DEFAULT_FPS
   const requested = Number(seg.requested_sec)
   let content = Number(seg.content_sec)
   if (!Number.isFinite(content) || content <= 0) {
@@ -201,7 +236,14 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     }
 
     // 时长槽：有则按段内容时长注入；没有/算不出则沿用工作流节点里写死的值，并记录原因
-    const goal = durationSlots.length > 0 ? resolveSegmentDuration(db, task.segmentNo) : null
+    const goal =
+      durationSlots.length > 0
+        ? resolveSegmentDuration(db, {
+            segmentNo: task.segmentNo,
+            episodeId: task.episodeId,
+            ...(task.shot ? { shotDurSec: task.shot.durSec } : {})
+          })
+        : null
     let durationMeta: Record<string, unknown>
     if (durationSlots.length === 0) {
       durationMeta = { slots: 0, source: 'workflow_default', reason: 'NO_DURATION_SLOT' }
@@ -222,7 +264,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       }
       durationMeta = {
         slots: durationSlots.length,
-        source: 'segment_content',
+        source: task.shot ? 'shot_duration' : 'segment_content',
         contentSec: goal.contentSec,
         requestedSec: goal.requestedSec,
         targetSec: goal.targetSec,
@@ -304,7 +346,10 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       task.episodeNo !== null && task.episodeId !== null
         ? { id: task.episodeId, no: task.episodeNo }
         : resolveEpisode(db)
-    const rel = generationVideoFile(task.episodeNo ?? episode?.no ?? 1, task.segmentNo, task.version)
+    const epNo = task.episodeNo ?? episode?.no ?? 1
+    const rel = task.shot
+      ? generationShotVideoFile(epNo, task.segmentNo, task.shot.no, task.version)
+      : generationVideoFile(epNo, task.segmentNo, task.version)
     const file = join(projectPath, rel)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, bytes)
@@ -319,7 +364,13 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       `片段-${sha.slice(0, 8)}`,
       JSON.stringify([]),
       JSON.stringify([{ path: rel, sha256: sha, bytes: bytes.length }]),
-      JSON.stringify({ taskId: created.data, profileId, duration: durationMeta, aspect: aspectMeta }),
+      JSON.stringify({
+        taskId: created.data,
+        profileId,
+        duration: durationMeta,
+        aspect: aspectMeta,
+        ...(task.shot ? { shot: task.shot } : {})
+      }),
       'ready'
     )
     deps.onUsage?.({

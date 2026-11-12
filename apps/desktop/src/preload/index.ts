@@ -246,6 +246,13 @@ const api = {
       prompt: string
       profileId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.generation.start, input),
+    /** 分镜图单镜头生成：参考图 = 已确认分镜图 → 手选资产 */
+    startShot: (input: {
+      projectPath: string
+      shotId: string
+      prompt?: string
+      profileId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.generation.startShot, input),
     cancel: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.cancel, input),
     retry: (input: { projectPath: string; id: string }): Promise<DcResult<void>> => invoke(IPC.generation.retry, input),
     run: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
@@ -285,6 +292,16 @@ const api = {
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.bind, input),
     gap: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.asset.gap, input),
     pick: (input: { multiple?: boolean }): Promise<DcResult<unknown>> => invoke(IPC.asset.pick, input),
+    removeImage: (input: { projectPath: string; assetId: string; path: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.asset.removeImage, input),
+    setMainImage: (input: { projectPath: string; assetId: string; path: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.asset.setMainImage, input),
+    uploadImage: (input: {
+      projectPath: string
+      assetId: string
+      /** 不传时由主进程弹系统选图框 */
+      sourcePath?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.asset.uploadImage, input),
     generate: (input: {
       projectPath: string
       prompt: string
@@ -292,16 +309,24 @@ const api = {
       references?: string[]
       kind?: 'generated' | 'character' | 'scene' | 'prop'
       name?: string
+      ratio?: string
+      size?: '1K' | '2K' | '4K'
       episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.generate, input),
-    generateMissing: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.asset.generateMissing, input),
+    generateMissing: (input: {
+      projectPath: string
+      episodeId?: string
+      ratio?: string
+      size?: '1K' | '2K' | '4K'
+    }): Promise<DcResult<unknown>> => invoke(IPC.asset.generateMissing, input),
     generatePhase: (input: {
       projectPath: string
       kind: 'character' | 'scene'
       name: string
       phaseId: string
       references?: string[]
+      ratio?: string
+      size?: '1K' | '2K' | '4K'
       episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.generatePhase, input),
     generatePhaseTree: (input: {
@@ -309,6 +334,8 @@ const api = {
       kind: 'character' | 'scene'
       name: string
       references?: string[]
+      ratio?: string
+      size?: '1K' | '2K' | '4K'
       episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.asset.generatePhaseTree, input),
     generateSceneViews: (input: { projectPath: string; name: string; episodeId?: string }): Promise<DcResult<unknown>> =>
@@ -466,6 +493,26 @@ const api = {
       invoke(IPC.storyboard.validate, input),
     lock: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.storyboard.lock, input)
+  },
+  storyboardFrame: {
+    get: (input: { projectPath: string; shotId: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboardFrame.get, input),
+    setEnabled: (input: { projectPath: string; shotId: string; enabled: boolean }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboardFrame.setEnabled, input),
+    savePrompt: (input: { projectPath: string; shotId: string; prompt: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboardFrame.savePrompt, input),
+    setRefs: (input: { projectPath: string; shotId: string; assetIds: string[] }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboardFrame.setRefs, input),
+    draftPrompt: (input: { projectPath: string; shotId: string; idea: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboardFrame.draftPrompt, input),
+    generate: (input: { projectPath: string; shotId: string; count: number }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboardFrame.generate, input),
+    pick: (input: { projectPath: string; shotId: string; path: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboardFrame.pick, input),
+    apply: (input: { projectPath: string; shotId: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboardFrame.apply, input),
+    listEnabled: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.storyboardFrame.listEnabled, input)
   },
   script: {
     import: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>

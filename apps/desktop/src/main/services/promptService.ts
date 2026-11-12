@@ -10,11 +10,19 @@ import {
   ScriptStructuredSchema
 } from '@dc/contracts'
 import type { PromptLevel, SegmentGenre } from '@dc/contracts'
-import { checkConsistency, diffLines, lineAnnotation, renderPrompt, resolveLineKind } from '@dc/core'
+import { checkConsistency, diffLines, renderPrompt } from '@dc/core'
 import type { ConsistencyIssue, DiffLine } from '@dc/core'
 import { commitAll } from './workspaceService'
-import { readNarrator } from './narrator'
-import { episodeFileTag, resolveEpisode, resolveSegmentRef } from './episodeService'
+import { currentProjectId, episodeFileTag, resolveEpisode, resolveSegmentRef } from './episodeService'
+import {
+  boardEnabledShotIds,
+  dialogueText as sharedDialogueText,
+  narratorAliasesOf,
+  remainingShots,
+  segmentShotPlan,
+  shotListText as sharedShotListText
+} from './segmentShots'
+import type { ShotRow } from './segmentShots'
 import type { LlmLike } from './scriptService'
 import { buildVisualRewriteRequest, parseVisualRewrite } from './visualRewrite'
 import { appendLessons, readLessons } from './selfLearnLessons'
@@ -145,18 +153,6 @@ export interface PromptService {
     input: RerunFeedbackInput & { accepted: boolean; promptBefore: string; promptAfter: string }
   ): RerunFeedbackRow
   listFeedback(input: { projectPath: string; limit?: number }): RerunFeedbackRow[]
-}
-
-interface ShotRow {
-  no: number
-  dur_sec: number
-  size: string | null
-  camera: string | null
-  visual: string
-  line: string | null
-  speaker: string | null
-  /** 台词分类：dialogue / vo / inner / action；旧数据为 null */
-  line_kind: string | null
 }
 
 export function createPromptService(deps: {
@@ -379,6 +375,7 @@ export function createPromptService(deps: {
     projectPath: string
     episodeNo: number
     fileTag: string | null
+    projectId: string
     styleId: string
     styleVersion: string
     body: string
@@ -423,10 +420,24 @@ export function createPromptService(deps: {
         input.no === undefined ? '还没有分镜，先到分镜页生成' : `找不到第 ${input.no} 段`
       )
     }
-    const narratorAliases = readNarrator(db)?.aliases ?? []
+    const narratorAliases = narratorAliasesOf(db)
     const styleVersion = String(JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf-8'))['version'] ?? '?')
+    const projectId = currentProjectId(db) ?? ''
+    // 已开启分镜图的镜头已经从本段剥离：渲染时按剩余镜头重算段容器时长，
+    // 让「时长预算/内容窗」和 shotList 与实际整段生成一致。
+    for (const seg of segs) {
+      const plan = segmentShotPlan(db, String(seg['id']), projectId)
+      if (!plan.timing) continue
+      seg['requested_sec'] = plan.timing.requestedSec
+      seg['actual_sec'] = plan.timing.actualSec
+      seg['frames'] = plan.timing.frames
+      seg['content_sec'] = plan.timing.contentSec
+      seg['lead_in_sec'] = plan.timing.leadInSec
+      seg['tail_out_sec'] = plan.timing.tailOutSec
+    }
     return {
       db,
+      projectId,
       projectPath: input.projectPath,
       episodeNo: episode.no,
       fileTag,
@@ -445,30 +456,11 @@ export function createPromptService(deps: {
   }
 
   function shotListText(shots: ShotRow[], narratorAliases: string[]): string {
-    let cursor = 0
-    return shots
-      .map((shot, index) => {
-        const start = cursor
-        cursor += Number(shot.dur_sec)
-        const spoken = shot.line
-          ? `｜${shot.speaker ?? '未知'}${lineAnnotation(resolveLineKind({ speaker: shot.speaker, text: shot.line, kind: shot.line_kind }, narratorAliases))}：<d>${shot.line}</d>`
-          : ''
-        return `${index + 1}. ${start.toFixed(1)}–${cursor.toFixed(1)}s｜${shot.size ?? '中景'}｜${shot.visual}${spoken}｜${shot.camera ?? '固定'}`
-      })
-      .join('\n')
+    return sharedShotListText(shots, narratorAliases)
   }
 
   function dialogueText(shots: ShotRow[], narratorAliases: string[]): string {
-    return (
-      shots
-        .filter((shot) => shot.line)
-        .map((shot) => {
-          // 台词按类标注：对白开口、旁白/心声画外且画面人物不开口，避免模型给旁白配口型
-          const kind = resolveLineKind({ speaker: shot.speaker, text: shot.line, kind: shot.line_kind }, narratorAliases)
-          return `镜${shot.no} ${shot.speaker ?? '未知'}：${shot.line}${lineAnnotation(kind)}`
-        })
-        .join('\n') || '（本段无台词）'
-    )
+    return sharedDialogueText(shots, narratorAliases)
   }
 
   /** 把一段的镜头列表渲染成提示词、落盘并写一条 prompt_rev。 */
@@ -845,10 +837,11 @@ export function createPromptService(deps: {
 
     render(input) {
       const ctx = renderContextOf(input)
+      const enabled = boardEnabledShotIds(ctx.db, ctx.projectId)
       const files: string[] = []
       const segments: { no: number; text: string }[] = []
       for (const seg of ctx.segs) {
-        const shots = shotRowsOf(ctx.db, String(seg['id']))
+        const shots = remainingShots(shotRowsOf(ctx.db, String(seg['id'])), enabled)
         const written = writeSegmentRender(ctx, seg, shots)
         files.push(written.file)
         segments.push({ no: written.no, text: written.text })
@@ -860,11 +853,12 @@ export function createPromptService(deps: {
     async renderWithLlm(input, llmFactory) {
       const ctx = renderContextOf(input)
       const lessons = readLessons(ctx.db)
+      const enabled = boardEnabledShotIds(ctx.db, ctx.projectId)
       const files: string[] = []
       const segments: { no: number; text: string }[] = []
       const warnings: string[] = []
       for (const seg of ctx.segs) {
-        let shots = shotRowsOf(ctx.db, String(seg['id']))
+        let shots = remainingShots(shotRowsOf(ctx.db, String(seg['id'])), enabled)
         const segNo = Number(seg['no'])
         const level = promptLevelOrDefault(seg['prompt_level'] ?? ctx.projectLevel)
         const genre = genreOrDefault(seg['genre'])

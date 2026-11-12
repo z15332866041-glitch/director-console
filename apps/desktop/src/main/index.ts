@@ -37,6 +37,8 @@ import { createReconcileService } from './services/reconcileService'
 import { createAsrService } from './services/asrService'
 import { createStoryboardService } from './services/storyboardService'
 import { registerStoryboardChannels } from './ipc/storyboard'
+import { createStoryboardFrameService } from './services/storyboardFrameService'
+import { registerStoryboardFrameChannels } from './ipc/storyboardFrame'
 import { registerPromptChannels } from './ipc/prompt'
 import { registerSelfLearnChannels } from './ipc/selfLearn'
 import { createSelfLearnService } from './services/selfLearnService'
@@ -707,6 +709,24 @@ ${lessons}`
         } catch {
           return []
         }
+      },
+      // 单镜头生成只带该镜 speaker 的音色；其余角色的参考音不带，避免说错人
+      shotAudioRefsFor: (projectPath, shot, profileId, episodeId) => {
+        try {
+          const allocation = audioAssignService.allocateSegment({
+            projectPath,
+            segmentNo: shot.segmentNo,
+            ...(profileId ? { profileId } : {}),
+            ...(episodeId ? { episodeId } : {})
+          })
+          const speaker = (shot.speaker ?? '').trim()
+          const clips = speaker && speaker !== '未知'
+            ? allocation.clips.filter((clip) => clip.character === speaker)
+            : allocation.clips
+          return clips.map((clip) => clip.path)
+        } catch {
+          return []
+        }
       }
     })
     const batchService = createBatchService({
@@ -814,6 +834,15 @@ ${lessons}`
       createAssetImageGenerationService({ getDb: (p) => projectService.getDb(p), images: imageService }),
       createAssetPhaseService({ getDb: (p) => projectService.getDb(p), images: imageService }),
       createSceneViewsService({ getDb: (p) => projectService.getDb(p), images: imageService })
+    )
+
+    registerStoryboardFrameChannels(
+      createStoryboardFrameService({
+        getDb: (p) => projectService.getDb(p),
+        images: imageService,
+        getProvider: getImageProvider
+      }),
+      getLlm
     )
 
     const characterService = createCharacterService({ getDb: (p) => projectService.getDb(p) })

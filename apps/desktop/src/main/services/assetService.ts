@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'nod
 import { basename, extname, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
+  PHASE_IMAGES_FEATURE,
   appError,
   ScriptStructuredSchema,
   isNightSceneName,
@@ -69,10 +70,30 @@ export interface ManifestRef {
   manual: boolean
 }
 
+/** 图片管理（删除 / 设为标准 / 上传）的结果：始终返回改完之后的完整列表。 */
+export interface AssetImageMutation {
+  assetId: string
+  images: AssetImage[]
+  status: string
+  /** 本次新增或移除的那张图 */
+  image?: AssetImage
+  /** 面向用户的说明（例如「文件仍保留在磁盘」） */
+  message: string
+}
+
 export interface AssetService {
   list(input: { projectPath: string }): AssetInfo[]
   upsert(input: { projectPath: string; kind: AssetKind; name: string; filePath?: string }): AssetInfo
   setPrompt(input: { projectPath: string; assetId: string; prompt: string }): AssetInfo
+  /**
+   * 从资产里移除一张图（软移除）：只改 asset.images，磁盘文件保留，避免误删后无法恢复。
+   * 移除标准图后 latestEntry 自动回退到数组最后一张；移除到空 → status=missing。
+   */
+  removeImage(input: { projectPath: string; assetId: string; path: string }): AssetImageMutation
+  /** 设为标准图：该项 viewRole=main，其余项的 main 清掉（唯一性由这里保证）。 */
+  setMainImage(input: { projectPath: string; assetId: string; path: string }): AssetImageMutation
+  /** 手动上传：复制到 资产/上传/<kind>-<name>-<时间戳>.<ext>，按现有 sha256 逻辑登记并设为标准图。 */
+  uploadImage(input: { projectPath: string; assetId: string; sourcePath: string }): AssetImageMutation
   bind(input: {
     projectPath: string
     segmentNo: number
@@ -502,6 +523,45 @@ function sha256File(file: string): string {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
 
+/** 手动上传只收这几种格式：生图落盘也是 png/jpg，避免把 svg/动图当参考图。 */
+const UPLOAD_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp'])
+
+/** 文件名里去掉路径分隔符与 Windows 非法字符，避免上传时把文件写到奇怪的地方。 */
+function safeFileStem(value: string): string {
+  const cleaned = value
+    .trim()
+    .replace(/[\\/:*?"<>|\s]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+  return cleaned || 'asset'
+}
+
+/**
+ * 把 target 指的那张图设为标准图（viewRole=main），其它项只清掉 main。
+ * 场景四视图的 reverse/top/oblique 是机位语义，不属于「谁当标准图」，必须保留。
+ */
+function markMainImage(images: AssetImage[], target: string): void {
+  for (const item of images) {
+    if (item.path === target) item.viewRole = 'main'
+    else if (item.viewRole === 'main') delete item.viewRole
+  }
+}
+
+/** 删图后把 features.phaseImages 里指向该图的阶段索引清掉，避免阶段封面指向已隐藏的图。 */
+function dropPhaseImageRef(features: Record<string, unknown>, path: string): void {
+  const raw = features[PHASE_IMAGES_FEATURE]
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+  const map = raw as Record<string, unknown>
+  let changed = false
+  for (const key of Object.keys(map)) {
+    if (map[key] === path) {
+      delete map[key]
+      changed = true
+    }
+  }
+  if (changed) features[PHASE_IMAGES_FEATURE] = map
+}
+
 function parseAliases(raw: unknown): string[] {
   if (!raw) return []
   try {
@@ -512,12 +572,17 @@ function parseAliases(raw: unknown): string[] {
   }
 }
 
-/** 资产所有图片按入库顺序展开，最后一张就是最新生成的图。 */
+/** 单张资产的首选图：优先 viewRole=main（用户设的「标准图」），否则数组最后一张。 */
+function preferredImage(asset: { images: AssetImage[] }): AssetImage | null {
+  // 场景四视图是备用机位：默认取图必须回到「主视图」，不能被后生成的对向/俯视顶掉
+  return [...asset.images].reverse().find((img) => img.viewRole === 'main') ?? asset.images[asset.images.length - 1] ?? null
+}
+
+/** 资产所有图片按入库顺序展开，最后一张就是最新生成的图；标准图优先。 */
 function latestEntry(rows: AssetRow[]): ImageEntry | null {
   let latest: ImageEntry | null = null
   for (const asset of rows) {
-    // 场景四视图是备用机位：默认取图必须回到「主视图」，不能被后生成的对向/俯视顶掉
-    const image = [...asset.images].reverse().find((img) => img.viewRole === 'main') ?? asset.images[asset.images.length - 1]
+    const image = preferredImage(asset)
     if (image) latest = { asset, image }
   }
   return latest
@@ -663,7 +728,9 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
         hintPhaseId: hints.get(asset.name)
       })
       for (const warning of picked.warnings) warnings.push(`${label}：${warning}`)
-      return { image: picked.pick?.image ?? null, phase: picked.pick?.phase ?? null }
+      // 没命中任何阶段（无阶段 / 阶段都没图）时，交给「标准图」决定用哪张，而不是死认最后一张
+      const fallback = picked.pick?.phase ? null : preferredImage(asset)
+      return { image: fallback ?? picked.pick?.image ?? null, phase: picked.pick?.phase ?? null }
     }
 
     const refs: ManifestRef[] = []
@@ -687,7 +754,8 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     }
 
     function latest(asset: AssetRow): AssetImage | null {
-      return asset.images[asset.images.length - 1] ?? null
+      // 与 latestEntry 同一套首选规则：手动绑定的角色/画面提到的角色也要认「标准图」
+      return preferredImage(asset)
     }
 
     const cast = segRowCast ? (JSON.parse(segRowCast) as string[]) : []
@@ -950,6 +1018,110 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       db.prepare('UPDATE asset SET features = ? WHERE id = ?').run(JSON.stringify(features), assetId)
       commitAll(projectPath, `[⑤资产] 提示词: ${String(row['kind'])}/${String(row['name'])}`)
       return rowToInfo({ ...row, features: JSON.stringify(features) })
+    },
+
+    removeImage({ projectPath, assetId, path }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db.prepare('SELECT * FROM asset WHERE id = ?').get(assetId) as Record<string, unknown> | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '找不到资产')
+      const images = row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : []
+      const index = images.findIndex((item) => item.path === path)
+      if (index < 0) throw appError('validate', 'NOT_FOUND', '该资产里没有这张图')
+      const removed = images.splice(index, 1)[0]
+      // 软移除：只摘掉登记项，磁盘文件不动（用户可能只是不想要这一版，文件还能手工找回）
+      const status = images.length ? 'ready' : 'missing'
+      const features = { ...parseAssetFeatures(row['features']) }
+      dropPhaseImageRef(features, path)
+      db.prepare('UPDATE asset SET images = ?, features = ?, status = ? WHERE id = ?').run(
+        JSON.stringify(images),
+        JSON.stringify(features),
+        status,
+        assetId
+      )
+      commitAll(
+        projectPath,
+        `[⑤资产] 移除图片: ${String(row['kind'])}/${String(row['name'])}（${path}，文件保留）`
+      )
+      return {
+        assetId,
+        images,
+        status,
+        ...(removed ? { image: removed } : {}),
+        message: `已从资产移除，磁盘文件仍保留：${path}`
+      }
+    },
+
+    setMainImage({ projectPath, assetId, path }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db.prepare('SELECT * FROM asset WHERE id = ?').get(assetId) as Record<string, unknown> | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '找不到资产')
+      const images = row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : []
+      const target = images.find((item) => item.path === path)
+      if (!target) throw appError('validate', 'NOT_FOUND', '该资产里没有这张图')
+      markMainImage(images, path)
+      const status = images.length ? 'ready' : 'missing'
+      db.prepare('UPDATE asset SET images = ?, status = ? WHERE id = ?').run(JSON.stringify(images), status, assetId)
+      commitAll(projectPath, `[⑤资产] 标准图: ${String(row['kind'])}/${String(row['name'])}（${path}）`)
+      return {
+        assetId,
+        images,
+        status,
+        image: target,
+        message: '已把这张图设为「标准图」（其余图不再是标准图）'
+      }
+    },
+
+    uploadImage({ projectPath, assetId, sourcePath }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const row = db.prepare('SELECT * FROM asset WHERE id = ?').get(assetId) as Record<string, unknown> | undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '找不到资产')
+      if (!existsSync(sourcePath)) throw appError('validate', 'NOT_FOUND', `文件不存在：${sourcePath}`)
+      const ext = (extname(sourcePath) || '.png').toLowerCase()
+      if (!UPLOAD_IMAGE_EXTS.has(ext)) {
+        throw appError('validate', 'VALIDATION', '只支持 png/jpg/jpeg/webp 图片')
+      }
+      const kind = String(row['kind'])
+      const name = String(row['name'])
+      const images = row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : []
+      const sha = sha256File(sourcePath)
+      // 同一张图重复上传不新增文件：直接把它设为标准图，避免资产里堆同 sha 的副本
+      const sameHash = images.find((item) => item.sha256 === sha)
+      if (sameHash) {
+        markMainImage(images, sameHash.path)
+        db.prepare('UPDATE asset SET images = ?, status = ? WHERE id = ?').run(JSON.stringify(images), 'ready', assetId)
+        commitAll(projectPath, `[⑤资产] 上传图片: ${kind}/${name}（同一张图，改为标准图）`)
+        return {
+          assetId,
+          images,
+          status: 'ready',
+          image: sameHash,
+          message: `这张图已经在资产里，已设为标准图：${sameHash.path}`
+        }
+      }
+
+      const dir = join(projectPath, '资产', '上传')
+      mkdirSync(dir, { recursive: true })
+      const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)
+      const stem = `${kind}-${safeFileStem(name)}-${stamp}`
+      let target = join(dir, `${stem}${ext}`)
+      for (let seq = 2; existsSync(target); seq++) target = join(dir, `${stem}-${seq}${ext}`)
+      copyFileSync(sourcePath, target)
+      const rel = target.slice(projectPath.length + 1).replace(/\\/g, '/')
+      const entry: AssetImage = { path: rel, sha256: sha, bytes: statSync(target).size, viewRole: 'main' }
+      images.push(entry)
+      markMainImage(images, entry.path)
+      db.prepare('UPDATE asset SET images = ?, status = ? WHERE id = ?').run(JSON.stringify(images), 'ready', assetId)
+      commitAll(projectPath, `[⑤资产] 上传图片: ${kind}/${name} ← ${basename(sourcePath)}`)
+      return {
+        assetId,
+        images,
+        status: 'ready',
+        image: entry,
+        message: `已上传并设为标准图：${rel}（源文件 ${basename(sourcePath)}）`
+      }
     },
 
     bind({ projectPath, segmentNo, episodeId, assetIds }) {

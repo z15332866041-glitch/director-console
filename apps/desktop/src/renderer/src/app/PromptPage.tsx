@@ -12,6 +12,8 @@ import { invalidateSegmentRef, useSegmentRefs } from '../ui/segmentRefs'
 import { modeText } from './refOverride'
 import type { RefOverrideItem } from './refOverride'
 import { RefOverrideDialog } from './RefOverrideDialog'
+import { StoryboardFrameDialog } from './StoryboardFrameDialog'
+import type { StoryboardFrameShot } from './StoryboardFrameDialog'
 import type { AssetLike } from './assetsWall'
 import { lineDiff, previousRev, diffStats } from './promptDiff'
 import type { DiffRow } from './promptDiff'
@@ -111,6 +113,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   const [refRevision, setRefRevision] = useState(0)
   const [refDialogNo, setRefDialogNo] = useState<number | null>(null)
   const [refSaving, setRefSaving] = useState(false)
+  const [boardShot, setBoardShot] = useState<StoryboardFrameShot | null>(null)
   const [selfLearn, setSelfLearn] = useState<{ enabled: boolean; lessons: string[] }>({ enabled: false, lessons: [] })
   const [selfLearnBusy, setSelfLearnBusy] = useState(false)
   const inFlight = useRef<Set<number>>(new Set())
@@ -250,6 +253,21 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       alive = false
     }
   }, [projectPath])
+
+  /** 打开单镜头分镜图弹窗：只带镜头定位信息，具体状态由弹窗自己拉。 */
+  const openBoardDialog = (segNo: number, block: TrackBlock): void => {
+    if (!block.id) {
+      toast.warn('该镜头缺少 id（分镜数据过旧），请到分镜页重新保存一次')
+      return
+    }
+    setBoardShot({
+      shotId: block.id,
+      segmentNo: segNo,
+      shotNo: block.no,
+      size: block.size || null,
+      durSec: block.durSec
+    })
+  }
 
   const openRefDialog = (no: number): void => {
     setRefDialogNo(no)
@@ -938,14 +956,29 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                         return (
                           <span
                             key={b.no}
-                            className="vis-bar-seg"
+                            className={b.boardEnabled ? 'vis-bar-seg has-board' : 'vis-bar-seg'}
                             style={{
                               ...trackStyle(b.leftPct, b.widthPct),
                               background: tone === null ? 'var(--muted)' : colorVar(tone)
                             }}
-                            title={`镜头 ${b.no} · ${b.size || '未填景别'} · ${b.durSec}s${b.line ? ` · ${b.speaker ?? ''}：${b.line}` : ''}`}
+                            title={`镜头 ${b.no} · ${b.size || '未填景别'} · ${b.durSec}s${b.line ? ` · ${b.speaker ?? ''}：${b.line}` : ''}${
+                              b.boardEnabled ? ' · 已开启分镜图（本镜单独生成）' : ''
+                            }`}
                           >
                             {b.widthPct >= 12 ? `镜${b.no}` : ''}
+                            <button
+                              type="button"
+                              className={b.boardEnabled ? 'vis-bar-board on' : 'vis-bar-board'}
+                              data-shot-board={b.no}
+                              aria-label={`镜头 ${b.no} 分镜图${b.boardEnabled ? '（已启用）' : ''}`}
+                              title={b.boardEnabled ? '分镜图已启用，点击编辑' : '生成这镜的分镜图（单独生成）'}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                openBoardDialog(s.no, b)
+                              }}
+                            >
+                              {b.boardEnabled ? '分镜 ✓' : '分镜'}
+                            </button>
                           </span>
                         )
                       })
@@ -1130,6 +1163,15 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
         onSave={(refs) => {
           if (refDialogNo !== null) void saveRefOverride(refDialogNo, refs)
         }}
+      />
+
+      <StoryboardFrameDialog
+        open={boardShot !== null}
+        projectPath={projectPath}
+        shot={boardShot}
+        assets={assetLib}
+        onClose={() => setBoardShot(null)}
+        onChanged={() => void load()}
       />
     </section>
   )

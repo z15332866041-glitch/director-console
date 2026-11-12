@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Project } from '@dc/contracts'
+import type { Project, ShotBoardShotView } from '@dc/contracts'
 import { Button, Input, Select, Tag } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { confirmDialog, toast } from '../ui/feedback'
@@ -130,6 +130,11 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [drawerRefs, setDrawerRefs] = useState<RefItem[]>([])
   const [drawerVersions, setDrawerVersions] = useState<VersionItem[]>([])
   const [drawerLoading, setDrawerLoading] = useState(false)
+
+  const [boardOpen, setBoardOpen] = useState(false)
+  const [boardShots, setBoardShots] = useState<ShotBoardShotView[]>([])
+  const [boardLoading, setBoardLoading] = useState(false)
+  const [boardBusyId, setBoardBusyId] = useState<string | null>(null)
 
   const [busy, setBusy] = useState(false)
   const [name, setName] = useState('')
@@ -763,6 +768,48 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  const loadBoardShots = async (): Promise<void> => {
+    if (!projectPath) return
+    setBoardLoading(true)
+    const r = await window.dc.storyboardFrame.listEnabled({ projectPath, ...epScope })
+    setBoardLoading(false)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    // 只列「已启用分镜图且还没单独出片」的镜头
+    setBoardShots((r.data as ShotBoardShotView[]).filter((shot) => !shot.generated))
+  }
+
+  const openBoardShots = (): void => {
+    setBoardOpen(true)
+    void loadBoardShots()
+  }
+
+  const startShotNow = async (shot: ShotBoardShotView): Promise<void> => {
+    if (!shot.pickedPath) {
+      toast.warn('该镜头还没有确认分镜图：先到提示词页生成并「确认使用」')
+      return
+    }
+    setBoardBusyId(shot.shotId)
+    const r = await window.dc.generation.startShot({
+      projectPath,
+      shotId: shot.shotId,
+      ...(profileId ? { profileId } : {})
+    })
+    setBoardBusyId(null)
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    const version = Number((r.data as { version?: number }).version ?? 0)
+    toast.ok(
+      `已加入队列：第 ${shot.segmentNo} 段镜 ${shot.shotNo}${version ? `（V${version}）` : ''}，产物到 生成/第NN集/分镜/`
+    )
+    void load()
+    void loadBoardShots()
+  }
+
   return (
     <>
       <section className="panel">
@@ -810,6 +857,15 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
             title={selfLearn.enabled ? '自学习优化开启时只支持逐段生成，批量入口已禁用' : undefined}
           >
             建批次生成
+          </Button>
+          <Button
+            type="button"
+            onClick={openBoardShots}
+            disabled={busy}
+            data-shot-board-entry
+            title="列出已开启分镜图、还没单独出片的镜头，按单镜头生成"
+          >
+            生成分镜镜头
           </Button>
           <span className="wall-summary">
             共 {stats.total} 段 · 当前筛选 {filtered.length} 段
@@ -883,6 +939,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                   onGenerate={() => void generateOne(card)}
                   onCancel={() => void cancelOne(card)}
                   missingRefs={(refsCount[card.no] ?? 0) === 0}
+                  strippedShots={card.strippedShots ?? 0}
+                  allStripped={card.allShotsStripped === true}
                 />
               ))}
             </div>
@@ -1144,6 +1202,62 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         ) : null}
       </Drawer>
 
+      <Drawer
+        open={boardOpen}
+        wide
+        title="生成分镜镜头"
+        badge={<Tag tone="warn">待生成 {boardShots.length}</Tag>}
+        onClose={() => setBoardOpen(false)}
+        footer={
+          <Button type="button" variant="ghost" onClick={() => void loadBoardShots()} disabled={boardLoading}>
+            {boardLoading ? '刷新中…' : '刷新列表'}
+          </Button>
+        }
+      >
+        <p className="inline-note">
+          这些镜头已开启分镜图，会从所属段剥离、单独生成；产物落在 生成/第NN集/分镜/段SS-镜X-Vn.mp4。
+        </p>
+        {boardLoading ? (
+          <p className="inline-note">读取中…</p>
+        ) : boardShots.length === 0 ? (
+          <p className="inline-note">
+            没有待生成的分镜镜头：先到提示词页给某个镜头开启分镜图并「确认使用」，或已单独出片。
+          </p>
+        ) : (
+          <ul className="sb-shot-list">
+            {boardShots.map((shot) => (
+              <li key={shot.shotId} className="sb-shot-row" data-board-shot={shot.shotId}>
+                <div className="sb-shot-thumb">
+                  {shot.pickedPath ? (
+                    <img src={mediaUrl(shot.pickedPath)} alt={`第 ${shot.segmentNo} 段镜 ${shot.shotNo} 分镜图`} loading="lazy" />
+                  ) : (
+                    <span className="muted small">未确认</span>
+                  )}
+                </div>
+                <div className="sb-shot-meta">
+                  <strong>
+                    段 {String(shot.segmentNo).padStart(2, '0')} · 镜 {shot.shotNo}
+                  </strong>
+                  <span className="muted">
+                    {shot.size || '未填景别'} · {shot.durSec}s
+                  </span>
+                  <span className="sb-shot-visual">{shot.visual}</span>
+                  {!shot.pickedPath ? <span className="issue-warn">还没有确认分镜图</span> : null}
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={!shot.pickedPath || boardBusyId !== null}
+                  onClick={() => void startShotNow(shot)}
+                >
+                  {boardBusyId === shot.shotId ? '入队中…' : '单独生成'}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Drawer>
+
       <RerunFeedbackDialog
         open={rerunTarget !== null}
         target={rerunTarget}
@@ -1400,7 +1514,9 @@ function SegmentTile({
   onRetry,
   onGenerate,
   onCancel,
-  missingRefs
+  missingRefs,
+  strippedShots,
+  allStripped
 }: {
   card: SegmentCard
   selected: boolean
@@ -1412,6 +1528,8 @@ function SegmentTile({
   onGenerate: () => void
   onCancel: () => void
   missingRefs: boolean
+  strippedShots: number
+  allStripped: boolean
 }): React.JSX.Element {
   const { src, ref } = useFirstFrame(card.file)
   const hint = cardHint(card)
@@ -1459,6 +1577,11 @@ function SegmentTile({
       {card.state === 'running' ? (
         <div className="progress thin">
           <div className="progress-fill" style={{ width: '62%' }} />
+        </div>
+      ) : null}
+      {strippedShots > 0 ? (
+        <div className={allStripped ? 'card-board all' : 'card-board'} data-card-stripped={strippedShots}>
+          本段剥离 {strippedShots} 镜（单独生成）{allStripped ? ' · 整段已不可再生成' : ''}
         </div>
       ) : null}
       <div className="card-foot">

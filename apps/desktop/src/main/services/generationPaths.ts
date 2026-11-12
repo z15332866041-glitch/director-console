@@ -39,6 +39,29 @@ export function generationVideoFile(episodeNo: number, segmentNo: number, versio
   return `${generationSegmentDir(episodeNo, segmentNo)}/${videoFileName(segmentNo, version)}`
 }
 
+/** 分镜镜头单独生成的目录名：生成/第01集/分镜 */
+export const SHOT_BOARD_DIR = '分镜'
+
+/** 项目相对分镜镜头目录：生成/第01集/分镜 */
+export function generationShotDir(episodeNo: number): string {
+  return `${GENERATION_ROOT}/${episodeDirTag(episodeNo)}/${SHOT_BOARD_DIR}`
+}
+
+/** 分镜镜头文件名：段02-镜2-V1.mp4（镜号不补零，与段目录区分） */
+export function shotVideoFileName(segmentNo: number, shotNo: number, version: number): string {
+  return `${segmentDirTag(segmentNo)}-镜${shotNo}-V${version}.mp4`
+}
+
+/** 项目相对分镜镜头视频：生成/第01集/分镜/段02-镜2-V1.mp4 */
+export function generationShotVideoFile(
+  episodeNo: number,
+  segmentNo: number,
+  shotNo: number,
+  version: number
+): string {
+  return `${generationShotDir(episodeNo)}/${shotVideoFileName(segmentNo, shotNo, version)}`
+}
+
 /** v13 之前的项目级段目录：生成/段01（只读兜底，不再写入） */
 export function legacySegmentDir(segmentNo: number): string {
   return `${GENERATION_ROOT}/${segmentDirTag(segmentNo)}`

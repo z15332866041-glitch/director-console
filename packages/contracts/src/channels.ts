@@ -34,6 +34,17 @@ export const IPC = {
     validate: 'dc:storyboard:validate',
     lock: 'dc:storyboard:lock'
   },
+  storyboardFrame: {
+    get: 'dc:storyboardFrame:get',
+    setEnabled: 'dc:storyboardFrame:setEnabled',
+    savePrompt: 'dc:storyboardFrame:savePrompt',
+    setRefs: 'dc:storyboardFrame:setRefs',
+    draftPrompt: 'dc:storyboardFrame:draftPrompt',
+    generate: 'dc:storyboardFrame:generate',
+    pick: 'dc:storyboardFrame:pick',
+    apply: 'dc:storyboardFrame:apply',
+    listEnabled: 'dc:storyboardFrame:listEnabled'
+  },
   selfLearn: {
     getState: 'dc:selfLearn:getState',
     setEnabled: 'dc:selfLearn:setEnabled',
@@ -71,6 +82,9 @@ export const IPC = {
     savePhases: 'dc:asset:savePhases',
     updatePrompt: 'dc:asset:updatePrompt',
     pick: 'dc:asset:pick',
+    removeImage: 'dc:asset:removeImage',
+    setMainImage: 'dc:asset:setMainImage',
+    uploadImage: 'dc:asset:uploadImage',
     manifest: 'dc:asset:manifest',
     consistency: 'dc:asset:consistency',
     exportGap: 'dc:asset:exportGap'
@@ -107,6 +121,7 @@ export const IPC = {
   generation: {
     preflight: 'dc:generation:preflight',
     start: 'dc:generation:start',
+    startShot: 'dc:generation:startShot',
     pause: 'dc:generation:pause',
     cancel: 'dc:generation:cancel',
     list: 'dc:generation:list',

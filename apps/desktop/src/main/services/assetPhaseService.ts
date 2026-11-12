@@ -33,6 +33,10 @@ export interface PhaseGenerationInput {
   references?: string[]
   /** 生成时所在的集：只用于用量台账归属，资产库全剧共享 */
   episodeId?: string
+  /** 显式覆盖画幅（如 4:3）；不传按 imageService 默认 */
+  ratio?: string
+  /** 显式覆盖分辨率（1K/2K/4K）；不传按 imageService 默认 */
+  size?: string
   provider: ImageGenProvider
 }
 
@@ -81,6 +85,10 @@ export interface PhaseTreeInput {
   references?: string[]
   /** 生成时所在的集：只用于用量台账归属 */
   episodeId?: string
+  /** 显式覆盖画幅（如 4:3）；不传按 imageService 默认 */
+  ratio?: string
+  /** 显式覆盖分辨率（1K/2K/4K）；不传按 imageService 默认 */
+  size?: string
   provider: ImageGenProvider
   onProgress?: (progress: PhaseGenerationProgress) => void
 }
@@ -290,6 +298,9 @@ export function createAssetPhaseService(deps: {
     explicit: string[]
     /** 用量台账归属的集；不传 = 无集上下文 */
     episodeId?: string
+    /** 显式覆盖画幅/分辨率；不传按 imageService 默认 */
+    ratio?: string
+    size?: string
     provider: ImageGenProvider
   }): Promise<PhaseGenerationResult> {
     const { db, projectPath, asset } = input
@@ -337,6 +348,8 @@ export function createAssetPhaseService(deps: {
       name: asset.name,
       references,
       phaseId: phase.id,
+      ...(input.ratio ? { ratio: input.ratio } : {}),
+      ...(input.size ? { size: input.size } : {}),
       ...(input.episodeId ? { episodeId: input.episodeId } : {}),
       // 风格已拼进 buildPhaseImagePrompt，避免 imageService 再前置一次
       appendStyle: false,
@@ -370,6 +383,8 @@ export function createAssetPhaseService(deps: {
         asset,
         phaseId: input.phaseId,
         explicit,
+        ...(input.ratio ? { ratio: input.ratio } : {}),
+        ...(input.size ? { size: input.size } : {}),
         ...(input.episodeId ? { episodeId: input.episodeId } : {}),
         provider: input.provider
       })
@@ -410,6 +425,8 @@ export function createAssetPhaseService(deps: {
             asset,
             phaseId: phase.id,
             explicit,
+            ...(input.ratio ? { ratio: input.ratio } : {}),
+            ...(input.size ? { size: input.size } : {}),
             ...(input.episodeId ? { episodeId: input.episodeId } : {}),
             provider: input.provider
           })

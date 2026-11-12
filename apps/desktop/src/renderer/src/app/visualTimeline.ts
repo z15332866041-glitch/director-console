@@ -1,6 +1,8 @@
 /** 分镜时间线 / 提示词时间条的纯布局逻辑：只做数学，不碰 DOM，便于单测。 */
 
 export interface ShotLike {
+  /** shot 表 id：分镜图弹窗按镜头定位 */
+  id?: string
   no: number
   durSec: number
   size?: string | null
@@ -11,6 +13,8 @@ export interface ShotLike {
   /** 台词分类：dialogue 对白 / vo 旁白 / inner 心声 / action 动作 */
   lineKind?: string | null
   sound?: string | null
+  /** true = 该镜已开启分镜图，将从整段生成中剥离 */
+  boardEnabled?: boolean
 }
 
 export interface SegmentLike {
@@ -23,6 +27,8 @@ export interface SegmentLike {
 }
 
 export interface TrackBlock {
+  /** shot 表 id；旧数据/空态可能没有 */
+  id: string
   no: number
   size: string
   camera: string
@@ -33,6 +39,7 @@ export interface TrackBlock {
   line: string | null
   visual: string
   sound: string | null
+  boardEnabled: boolean
 }
 
 /** 时间条里的镜头色：按说话人稳定取色，跨页面（分镜/提示词）同一角色同色。 */
@@ -103,7 +110,9 @@ export function trackLayout(shots: ShotLike[], totalSec: number): TrackBlock[] {
     acc += dur
     const widthPct = round4((dur / base) * 100)
     return {
+      id: s.id ?? '',
       no: s.no,
+      boardEnabled: s.boardEnabled === true,
       size: (s.size ?? '').trim(),
       camera: (s.camera ?? '').trim(),
       durSec: dur,

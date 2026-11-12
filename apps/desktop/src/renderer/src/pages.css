@@ -1673,3 +1673,378 @@ span.phase-caret {
 
 .selflearn-card-body p { margin: 0; }
 .selflearn-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* ---------- 分镜图弹窗（单镜头首帧） ---------- */
+.sb-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--text);
+}
+
+.sb-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sb-switch {
+  margin: 0;
+}
+
+.sb-note {
+  width: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.sb-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sb-assets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 8px;
+  max-height: 248px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.sb-asset {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--panel-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-asset img {
+  display: block;
+  width: 100%;
+  height: 76px;
+  object-fit: cover;
+}
+
+.sb-asset-name {
+  display: block;
+  padding: 3px 6px 0;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-asset-kind {
+  display: block;
+  padding: 0 6px 4px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.sb-asset.on {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+.sb-asset-check {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--panel);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sb-prompt {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+}
+
+.sb-count {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sb-count input[type='range'] {
+  width: 180px;
+  accent-color: var(--accent);
+}
+
+.sb-count b {
+  min-width: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-candidates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+  max-height: 280px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.sb-candidate {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--panel-2);
+  cursor: pointer;
+  aspect-ratio: 16 / 9;
+}
+
+.sb-candidate img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sb-candidate.on {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+.sb-candidate-check {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--panel);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* 段卡片「本段剥离 K 镜」提示 */
+.card-board {
+  padding: 0 8px 4px;
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.card-board.all {
+  color: var(--danger);
+}
+
+/* 生成页「生成分镜镜头」抽屉 */
+.sb-shot-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sb-shot-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}
+
+.sb-shot-thumb {
+  width: 96px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.sb-shot-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sb-shot-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sb-shot-visual {
+  color: var(--text);
+  font-size: 12px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* ---------- 资产图片管理（设为标准 / 删除 / 上传 / 生成）----------
+   文字一律用 --text 配 --panel 白底，跟随主题，不写死颜色 */
+.asset-img-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}
+
+.asset-img-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.asset-img-head .section-title {
+  margin: 0;
+}
+
+.asset-img-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.asset-img-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.asset-img-field .select {
+  min-width: 92px;
+}
+
+.asset-img-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.asset-img {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.asset-img.main {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 1px var(--accent-line) inset;
+}
+
+.asset-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+/* 角标在左上角；hover 出来的操作按钮放右下角，两者互不遮挡 */
+.asset-img-badge {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.asset-img-actions {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.asset-img:hover .asset-img-actions,
+.asset-img:focus-within .asset-img-actions {
+  opacity: 1;
+}
+
+.asset-img-act {
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.asset-img-act:hover:not(:disabled) {
+  border-color: var(--accent-line);
+}
+
+.asset-img-act:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.asset-img-act.on {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.asset-img-act.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}

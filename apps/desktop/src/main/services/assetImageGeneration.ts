@@ -51,6 +51,10 @@ export interface AssetImageGenerationService {
     projectPath: string
     /** 生成时所在的集：只用于用量台账归属 */
     episodeId?: string
+    /** 显式覆盖画幅（如 4:3）；不传按 imageService 默认（场景走项目比例） */
+    ratio?: string
+    /** 显式覆盖分辨率；不传按 imageService 默认（场景 2K） */
+    size?: string
     provider: ImageGenProvider
     onProgress?: (progress: AssetImageProgress) => void
   }): Promise<AssetImageGenerationSummary>
@@ -202,7 +206,7 @@ export function createAssetImageGenerationService(deps: {
       return planMissingAssetImages(db)
     },
 
-    async generateMissing({ projectPath, episodeId, provider, onProgress }) {
+    async generateMissing({ projectPath, episodeId, ratio, size, provider, onProgress }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const { tasks, skipped } = planMissingAssetImages(db)
@@ -226,6 +230,8 @@ export function createAssetImageGenerationService(deps: {
             kind: task.kind,
             name: task.name,
             references,
+            ...(ratio ? { ratio } : {}),
+            ...(size ? { size } : {}),
             ...(episodeId ? { episodeId } : {}),
             provider
           })

@@ -3,8 +3,17 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
-import { assertSegmentScene } from './assetService'
-import { isDefaultEpisode, resolveEpisode, resolveSegmentRef } from './episodeService'
+import { assertSegmentScene, resolveProfileCapability } from './assetService'
+import { currentProjectId, isDefaultEpisode, resolveEpisode, resolveSegmentRef } from './episodeService'
+import {
+  SHOT_BOARD_FIRST_FRAME_LINE,
+  narratorAliasesOf,
+  segmentShotPlan,
+  shotListText,
+  singleShotLine
+} from './segmentShots'
+import type { ShotRow } from './segmentShots'
+import { MAX_IMAGE_REFERENCES } from './imageService'
 import {
   generationSegmentDir,
   legacySegmentDir,
@@ -45,6 +54,8 @@ export type GenerationExecutor = (task: {
   prompt: string
   references: string[]
   audioRefs?: string[]
+  /** 单镜头任务：该镜头的 id / 镜号 / 时长；段任务为 undefined */
+  shot?: { id: string; no: number; durSec: number }
 }) => Promise<
   | { ok: true; file: string; cost?: GenerationCost; elapsedMs?: number }
   | { ok: false; code: string; message: string; retryable?: boolean; cancelled?: boolean }
@@ -62,6 +73,13 @@ export interface GenerationService {
     references?: string[]
   }): GenerationTask
   list(input: { projectPath: string; episodeId?: string }): GenerationTask[]
+  /** 分镜图单镜头生成：参考图顺序 = 已确认分镜图 → 手选资产图，受档案 maxImages 截断。 */
+  startShot(input: {
+    projectPath: string
+    shotId: string
+    prompt?: string
+    profileId?: string
+  }): GenerationTask
   cancel(input: { projectPath: string; id: string }): void
   retry(input: { projectPath: string; id: string }): void
   rerun(input: { projectPath: string; id: string }): GenerationTask
@@ -81,6 +99,113 @@ export interface GenerationService {
 
 
 const REF_KIND_LABEL: Record<string, string> = { scene: '场景', character: '角色', prop: '道具' }
+
+/** 单镜头任务在 request 里带 shotId；段列表/版本历史据此排除，避免串到段卡片。 */
+function isShotRequest(request: Record<string, unknown> | null | undefined): request is Record<string, unknown> {
+  return Boolean(request && typeof request['shotId'] === 'string')
+}
+
+/**
+ * 参考音频按工作流档案能力截断；工作流没有音频槽时降级为「不带参考音色」继续跑。
+ * 段生成与单镜头生成共用，避免两套降级口径。
+ */
+function applyAudioRequest(
+  db: DatabaseSync,
+  request: Record<string, unknown>,
+  clips: string[],
+  profileId?: string
+): void {
+  const requested = clips.length
+  if (profileId) {
+    const p = db.prepare('SELECT capability FROM workflow_profile WHERE id = ?').get(profileId) as
+      | { capability: string | null }
+      | undefined
+    if (!p) throw appError('validate', 'NOT_FOUND', '找不到工作流档案')
+    const cap = p.capability ? (JSON.parse(p.capability) as { audioSlots?: number | unknown[] }) : {}
+    const slots = Array.isArray(cap.audioSlots) ? cap.audioSlots.length : Number(cap.audioSlots ?? 0)
+    const effective = Math.min(requested, slots)
+    if (requested > 0 && slots === 0) request['audioRefs'] = []
+    request['audio'] = {
+      requested,
+      effective,
+      clips: clips.slice(0, effective),
+      degradedReason:
+        requested > 0 && slots === 0
+          ? 'no_audio_slot'
+          : effective < requested
+            ? 'not_enough_audio_slots'
+            : null
+    }
+  } else if (requested > 0) {
+    request['audio'] = {
+      requested,
+      effective: 0,
+      clips: [],
+      degradedReason: 'no_workflow_profile'
+    }
+  }
+}
+
+interface ShotContext {
+  shot: ShotRow
+  segmentId: string
+  segmentNo: number
+  episodeId: string | null
+  projectId: string
+}
+
+function shotContextOf(db: DatabaseSync, shotId: string): ShotContext {
+  const row = db
+    .prepare(
+      `SELECT s.id, s.segment_id, s.no, s.dur_sec, s.size, s.camera, s.visual, s.line, s.speaker,
+              s.line_kind, s.sound, seg.no AS segment_no, seg.episode_id, seg.project_id
+       FROM shot s JOIN segment seg ON seg.id = s.segment_id WHERE s.id = ?`
+    )
+    .get(shotId) as Record<string, unknown> | undefined
+  if (!row) throw appError('validate', 'NOT_FOUND', '找不到该镜头')
+  return {
+    shot: {
+      id: String(row['id']),
+      segment_id: String(row['segment_id']),
+      no: Number(row['no']),
+      dur_sec: Number(row['dur_sec']),
+      size: (row['size'] as string | null) ?? null,
+      camera: (row['camera'] as string | null) ?? null,
+      visual: String(row['visual'] ?? ''),
+      line: (row['line'] as string | null) ?? null,
+      speaker: (row['speaker'] as string | null) ?? null,
+      line_kind: (row['line_kind'] as string | null) ?? null,
+      sound: (row['sound'] as string | null) ?? null
+    },
+    segmentId: String(row['segment_id']),
+    segmentNo: Number(row['segment_no']),
+    episodeId: (row['episode_id'] as string | null) ?? null,
+    projectId: String(row['project_id'])
+  }
+}
+
+function parseIdArray(raw: string | null | undefined): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function parseImagePaths(raw: string | null | undefined): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .map((item) => (item && typeof item === 'object' ? (item as { path?: unknown }).path : undefined))
+      .filter((path): path is string => typeof path === 'string' && path.length > 0)
+  } catch {
+    return []
+  }
+}
 
 /** 把参考图路径映射成「场景「便利店门口」」这种可读职责；找不到资产时用文件名兜底。 */
 interface RefEntry {
@@ -155,6 +280,13 @@ export function createGenerationService(deps: {
   /** 单段生成时自动解析参考图/参考音频；批量生成会显式传入，避免重复解析。 */
   referencesFor?: (projectPath: string, segmentNo: number, profileId?: string, episodeId?: string) => string[]
   audioRefsFor?: (projectPath: string, segmentNo: number, profileId?: string, episodeId?: string) => string[]
+  /** 单镜头音色：按该镜头 speaker 从 audioAssignService 分配结果里挑对应角色的参考音 */
+  shotAudioRefsFor?: (
+    projectPath: string,
+    shot: { segmentNo: number; speaker: string | null },
+    profileId?: string,
+    episodeId?: string
+  ) => string[]
 }): GenerationService {
   function rowToTask(row: Record<string, unknown>): GenerationTask {
     return {
@@ -197,6 +329,11 @@ export function createGenerationService(deps: {
       const ref = resolveSegmentRef(db, segmentNo, episodeId)
       if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
       const seg = { id: ref.id, episode_id: ref.episodeId }
+      // 分镜图剥离：段内镜头全被剥离时整段不可再生成，提示改用单镜头入口
+      const shotPlan = segmentShotPlan(db, seg.id, currentProjectId(db) ?? '')
+      if (shotPlan.total > 0 && shotPlan.remaining === 0) {
+        throw appError('validate', 'VALIDATION', '本段所有镜头已改为分镜图单独生成，请用「生成分镜镜头」')
+      }
       // 场景门禁：每段必须有可用场景图（手动覆盖时按覆盖列表校验），缺图直接拒绝，避免无场景盲生成
       assertSegmentScene(db, projectPath, segmentNo, episodeId, profileId)
       const resolvedRefs = references ?? deps.referencesFor?.(projectPath, segmentNo, profileId, episodeId) ?? []
@@ -208,36 +345,32 @@ export function createGenerationService(deps: {
       const timing = db.prepare('SELECT requested_sec, content_sec FROM segment WHERE id = ?').get(seg.id) as
         | { requested_sec: number; content_sec: number }
         | undefined
+      // 段已剥离的镜头不再进 shotList/时长预算：工时用剩余镜头重算后的容器
+      const effectiveTiming = shotPlan.timing
       const patchedPrompt = patchPromptForRequest(
         db,
         prompt,
         resolvedRefs,
-        { requestedSec: Number(timing?.requested_sec ?? 15), contentSec: Number(timing?.content_sec ?? 14) }
+        {
+          requestedSec: effectiveTiming ? effectiveTiming.requestedSec : Number(timing?.requested_sec ?? 15),
+          contentSec: effectiveTiming ? effectiveTiming.contentSec : Number(timing?.content_sec ?? 14)
+        }
       )
-      const request: Record<string, unknown> = { prompt: patchedPrompt, references: resolvedRefs }
-      const requestedAudio = resolvedAudioRefs.length
-      if (profileId) {
-        const p = db.prepare('SELECT capability FROM workflow_profile WHERE id = ?').get(profileId) as
-          | { capability: string | null }
-          | undefined
-        if (!p) throw appError('validate', 'NOT_FOUND', '找不到工作流档案')
-        const cap = p.capability ? (JSON.parse(p.capability) as { audioSlots?: number | unknown[] }) : {}
-        const slots = Array.isArray(cap.audioSlots) ? cap.audioSlots.length : Number(cap.audioSlots ?? 0)
-        // 工作流没有音频槽时降级为「不带参考音色」继续跑，并在 request.audio 里记原因；
-        // 不再直接拒绝，避免一个工作流把整段卡死。
-        const effective = Math.min(requestedAudio, slots)
-        if (requestedAudio > 0 && slots === 0) {
-          request['audioRefs'] = []
-        }
-        request['audio'] = {
-          requested: requestedAudio,
-          effective,
-          clips: resolvedAudioRefs.slice(0, effective),
-          degradedReason: requestedAudio > 0 && slots === 0 ? 'no_audio_slot' : effective < requestedAudio ? 'not_enough_audio_slots' : null
-        }
-      } else if (requestedAudio > 0) {
-        request['audio'] = { requested: requestedAudio, effective: 0, clips: [], degradedReason: 'no_workflow_profile' }
+      const request: Record<string, unknown> = {
+        prompt: patchedPrompt,
+        references: resolvedRefs,
+        // 生成快照：UI/测试可核对「剥离了几镜、剩余 shotList、重算后的段时长」
+        shotList: shotListText(shotPlan.remainingList, narratorAliasesOf(db)),
+        segmentTiming: effectiveTiming
+          ? {
+              requestedSec: effectiveTiming.requestedSec,
+              contentSec: effectiveTiming.contentSec,
+              frames: effectiveTiming.frames,
+              excludedShots: shotPlan.excluded
+            }
+          : { requestedSec: Number(timing?.requested_sec ?? 15), contentSec: Number(timing?.content_sec ?? 14), excludedShots: 0 }
       }
+      applyAudioRequest(db, request, resolvedAudioRefs, profileId)
       const id = randomUUID()
       const targetEpisodeId: string | null = seg.episode_id ?? resolveEpisode(db)?.id ?? null
       db.prepare(
@@ -246,13 +379,90 @@ export function createGenerationService(deps: {
       return query(db, 'WHERE g.id = ?', [id])[0]!
     },
 
+    startShot({ projectPath, shotId, prompt, profileId }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const ctx = shotContextOf(db, shotId)
+      const board = db
+        .prepare('SELECT picked_path, enabled, ref_asset_ids FROM shot_board WHERE shot_id = ?')
+        .get(shotId) as { picked_path: string | null; enabled: number; ref_asset_ids: string } | undefined
+      if (!board) {
+        throw appError('validate', 'VALIDATION', '该镜头还没有分镜图：请先在提示词页生成并「确认使用」')
+      }
+      if (!board.picked_path) {
+        throw appError('validate', 'VALIDATION', '该镜头还没有确认分镜图：请先生成候选图并点「确认使用」')
+      }
+      if (Number(board.enabled) !== 1) {
+        throw appError('validate', 'VALIDATION', '该镜头的分镜图未启用：请先点「确认使用」再单独生成')
+      }
+      // 参考图顺序：已确认分镜图（首帧主参考）→ 手选场景/人物/道具，受档案 maxImages 截断
+      const references = [String(board.picked_path)]
+      for (const assetId of parseIdArray(board.ref_asset_ids)) {
+        const asset = db
+          .prepare('SELECT id, name, images FROM asset WHERE id = ? AND project_id = ?')
+          .get(assetId, ctx.projectId) as { id: string; name: string; images: string | null } | undefined
+        if (!asset) throw appError('validate', 'NOT_FOUND', `参考资产不存在：${assetId}`)
+        const images = parseImagePaths(asset.images)
+        const first = images[0]
+        if (!first) throw appError('validate', 'VALIDATION', `资产「${asset.name}」还没有可用图片`)
+        if (!references.includes(first)) references.push(first)
+      }
+      const maxImages = profileId
+        ? resolveProfileCapability(db, profileId).maxImages
+        : MAX_IMAGE_REFERENCES
+      const limited = references.slice(0, Math.max(1, maxImages))
+
+      const base = (prompt ?? '').trim() || singleShotLine(ctx.shot, narratorAliasesOf(db))
+      const promptText = `${base}\n${SHOT_BOARD_FIRST_FRAME_LINE}`
+      const durationSec = Number(ctx.shot.dur_sec) || 0
+      const audioClips =
+        deps.shotAudioRefsFor?.(
+          projectPath,
+          { segmentNo: ctx.segmentNo, speaker: ctx.shot.speaker },
+          profileId,
+          ctx.episodeId ?? undefined
+        ) ?? []
+      const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(ctx.segmentId) as {
+        v: number | null
+      }
+      const version = (max.v ?? 0) + 1
+      const request: Record<string, unknown> = {
+        prompt: promptText,
+        references: limited,
+        shotId,
+        shotNo: ctx.shot.no,
+        durationSec,
+        shot: { id: shotId, no: ctx.shot.no, durSec: durationSec }
+      }
+      applyAudioRequest(db, request, audioClips, profileId)
+      const id = randomUUID()
+      db.prepare(
+        'INSERT INTO generation (id, segment_id, episode_id, version, provider, workflow_profile_id, request, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        id,
+        ctx.segmentId,
+        ctx.episodeId,
+        version,
+        'runninghub',
+        profileId ?? null,
+        JSON.stringify(request),
+        'queued'
+      )
+      return query(db, 'WHERE g.id = ?', [id])[0]!
+    },
+
     list({ projectPath, episodeId }) {
       const db = deps.getDb(projectPath)
       if (!db) return []
-      if (!episodeId) return query(db)
-      const episode = resolveEpisode(db, episodeId)
-      if (!episode) return []
-      return query(db, 'WHERE (s.episode_id = ? OR s.episode_id IS NULL)', [episode.id])
+      // 单镜头任务共享 segment_id，但不属于段成片：段卡片/列表只展示整段任务
+      const all = !episodeId
+        ? query(db)
+        : (() => {
+            const episode = resolveEpisode(db, episodeId)
+            if (!episode) return []
+            return query(db, 'WHERE (s.episode_id = ? OR s.episode_id IS NULL)', [episode.id])
+          })()
+      return all.filter((task) => !isShotRequest(task.request))
     },
 
     cancel({ projectPath, id }) {
@@ -308,7 +518,12 @@ export function createGenerationService(deps: {
       }
       // 1) DB 记录的相对路径优先：旧项目指向 生成/段NN/...，新项目指向 生成/第NN集/段NN/...
       const rows = db
-        .prepare("SELECT version, file FROM generation WHERE segment_id = ? AND file IS NOT NULL AND file <> '' ORDER BY version")
+        .prepare(
+          `SELECT version, file FROM generation
+           WHERE segment_id = ? AND file IS NOT NULL AND file <> ''
+             AND (request IS NULL OR request NOT LIKE '%"shotId"%')
+           ORDER BY version`
+        )
         .all(ref.id) as { version: number; file: string }[]
       for (const row of rows) add(row.file, Number(row.version))
       // 2) 本集新目录：DB 行被清掉/文件是外部写入时仍能读回
@@ -341,7 +556,10 @@ export function createGenerationService(deps: {
       const segId = String(row['segment_id'])
       // 重跑按当前配置重新解析参考图：段级手动覆盖（ref_override）改过之后能立即生效
       const oldRequest = row['request'] ? (JSON.parse(String(row['request'])) as Record<string, unknown>) : {}
-      const freshRefs = deps.referencesFor?.(projectPath, segNo.no, profileId, segNo.episode_id ?? undefined)
+      // 单镜头任务重跑必须保留「分镜图第一」的参考图顺序，不能换回整段参考图
+      const freshRefs = isShotRequest(oldRequest)
+        ? undefined
+        : deps.referencesFor?.(projectPath, segNo.no, profileId, segNo.episode_id ?? undefined)
       let request = oldRequest
       if (freshRefs !== undefined) {
         const timing = db.prepare('SELECT requested_sec, content_sec FROM segment WHERE id = ?').get(segId) as
@@ -425,7 +643,14 @@ export function createGenerationService(deps: {
           version: task.version,
           prompt: String(req['prompt'] ?? ''),
           references: (req['references'] as string[] | undefined) ?? [],
-          audioRefs: (req['audio'] as { clips?: string[] } | undefined)?.clips ?? []
+          audioRefs: (req['audio'] as { clips?: string[] } | undefined)?.clips ?? [],
+          ...(isShotRequest(req)
+            ? (() => {
+                const raw = req['shot'] as { id?: unknown; no?: unknown; durSec?: unknown } | undefined
+                if (!raw || typeof raw['id'] !== 'string') return {}
+                return { shot: { id: raw['id'], no: Number(raw['no'] ?? 0), durSec: Number(raw['durSec'] ?? 0) } }
+              })()
+            : {})
         }
       }
 

@@ -8,6 +8,8 @@ import type {
   ScriptExtraction,
   ScriptStructured,
   SecretInfo,
+  ShotBoardShotView,
+  ShotBoardView,
   StorySetting
 } from '@dc/contracts'
 
@@ -146,10 +148,21 @@ export interface AssetImageView {
   kind: string
   name: string
   status: string
-  /** 阶段图带 phaseId；角色设定图 / 普通资产图没有 */
-  images: { path: string; sha256: string; bytes: number; phaseId?: string }[]
+  /** 阶段图带 phaseId；场景四视图带 viewRole（main/reverse/top/oblique）；普通资产图两者都没有 */
+  images: { path: string; sha256: string; bytes: number; phaseId?: string; viewRole?: string }[]
   /** 场景/道具提示词、夜图变体信息等 */
   features?: Record<string, unknown>
+}
+
+/** 图片管理（删除 / 设为标准图 / 上传）的返回：改完之后的完整图片列表。 */
+export interface AssetImageMutationView {
+  assetId: string
+  images: { path: string; sha256: string; bytes: number; phaseId?: string; viewRole?: string }[]
+  status: string
+  /** 本次新增或移除的那张图 */
+  image?: { path: string; sha256: string; bytes: number; phaseId?: string; viewRole?: string }
+  /** 面向用户的说明（删除时提示「磁盘文件仍保留」） */
+  message: string
 }
 
 /** 段级手动参考图覆盖项（segment.ref_override 的一项） */
@@ -593,6 +606,12 @@ export interface DcApi {
       prompt: string
       profileId?: string
     }): Promise<DcResultOrError<unknown>>
+    startShot(input: {
+      projectPath: string
+      shotId: string
+      prompt?: string
+      profileId?: string
+    }): Promise<DcResultOrError<unknown>>
     cancel(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
     retry(input: { projectPath: string; id: string }): Promise<DcResultOrError<void>>
     run(input: { projectPath: string; episodeId?: string }): Promise<
@@ -639,13 +658,32 @@ export interface DcApi {
     list(input: { projectPath: string }): Promise<DcResultOrError<AssetImageView[]>>
     upsert(input: { projectPath: string; kind: string; name: string; filePath?: string }): Promise<DcResultOrError<unknown>>
     updatePrompt(input: { projectPath: string; assetId: string; prompt: string }): Promise<DcResultOrError<AssetImageView>>
-    generateMissing(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<AssetImageGenerationSummary>>
+    /** 从资产移除一张图（软移除：只改登记项，磁盘文件保留）；空列表 → status=missing */
+    removeImage(input: { projectPath: string; assetId: string; path: string }): Promise<
+      DcResultOrError<AssetImageMutationView>
+    >
+    /** 设为标准图（viewRole=main 且唯一） */
+    setMainImage(input: { projectPath: string; assetId: string; path: string }): Promise<
+      DcResultOrError<AssetImageMutationView>
+    >
+    /** 手动上传一张本地图片：复制到 资产/上传/ 并设为标准图；不传 sourcePath 时主进程弹选图框 */
+    uploadImage(input: { projectPath: string; assetId: string; sourcePath?: string }): Promise<
+      DcResultOrError<AssetImageMutationView>
+    >
+    generateMissing(input: {
+      projectPath: string
+      episodeId?: string
+      ratio?: string
+      size?: '1K' | '2K' | '4K'
+    }): Promise<DcResultOrError<AssetImageGenerationSummary>>
     generatePhase(input: {
       projectPath: string
       kind: 'character' | 'scene'
       name: string
       phaseId: string
       references?: string[]
+      ratio?: string
+      size?: '1K' | '2K' | '4K'
       episodeId?: string
     }): Promise<DcResultOrError<AssetPhaseGenerationResult>>
     generatePhaseTree(input: {
@@ -653,6 +691,8 @@ export interface DcApi {
       kind: 'character' | 'scene'
       name: string
       references?: string[]
+      ratio?: string
+      size?: '1K' | '2K' | '4K'
       episodeId?: string
     }): Promise<DcResultOrError<AssetPhaseTreeSummary>>
     generateSceneViews(input: {
@@ -677,6 +717,10 @@ export interface DcApi {
       references?: string[]
       kind?: 'generated' | 'character' | 'scene' | 'prop'
       name?: string
+      /** 显式覆盖画幅（如 4:3）；不传按项目/场景默认 */
+      ratio?: string
+      /** 显式覆盖分辨率 */
+      size?: '1K' | '2K' | '4K'
       episodeId?: string
     }): Promise<
       DcResultOrError<{ assetId: string; path: string; sha256: string; references: number; referencesUsed: string[] }>
@@ -929,6 +973,19 @@ export interface DcApi {
     lock(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<{ version: number; warnings: number; issues: unknown[] }>
     >
+  }
+  storyboardFrame: {
+    get(input: { projectPath: string; shotId: string }): Promise<DcResultOrError<ShotBoardView>>
+    setEnabled(input: { projectPath: string; shotId: string; enabled: boolean }): Promise<DcResultOrError<ShotBoardView>>
+    savePrompt(input: { projectPath: string; shotId: string; prompt: string }): Promise<DcResultOrError<ShotBoardView>>
+    setRefs(input: { projectPath: string; shotId: string; assetIds: string[] }): Promise<DcResultOrError<ShotBoardView>>
+    draftPrompt(input: { projectPath: string; shotId: string; idea: string }): Promise<
+      DcResultOrError<{ prompt: string }>
+    >
+    generate(input: { projectPath: string; shotId: string; count: number }): Promise<DcResultOrError<ShotBoardView>>
+    pick(input: { projectPath: string; shotId: string; path: string }): Promise<DcResultOrError<ShotBoardView>>
+    apply(input: { projectPath: string; shotId: string }): Promise<DcResultOrError<ShotBoardView>>
+    listEnabled(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<ShotBoardShotView[]>>
   }
   script: {
     importPath(input: { projectPath: string; sourcePath: string; episodeId?: string }): Promise<DcResultOrError<ScriptImportResultView>>

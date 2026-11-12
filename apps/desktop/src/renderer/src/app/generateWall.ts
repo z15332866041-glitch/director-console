@@ -6,6 +6,10 @@ export type SegFilter = 'all' | 'running' | 'failed' | 'cancelled' | 'waiting' |
 export interface SegmentLike {
   no: number
   timing: { actualSec: number; contentSec: number }
+  /** 本段被分镜图剥离的镜头数（storyboard.get 返回） */
+  strippedShots?: number
+  /** true = 本段所有镜头都已改为分镜图单独生成 */
+  allShotsStripped?: boolean
   /** storyboard.get 会带镜头；生成页重跑对话框用来自动带出镜头号与秒点 */
   shots?: { no: number; durSec: number }[]
   genre?: string
@@ -41,6 +45,10 @@ export interface SegmentCard {
   elapsedMs?: number | null
   verdict: string | null
   note: string | null
+  /** 本段被分镜图剥离的镜头数；旧卡片/测试构造可省略 */
+  strippedShots?: number
+  /** true = 本段所有镜头都已改为分镜图单独生成 */
+  allShotsStripped?: boolean
 }
 
 export const SEG_FILTERS: { key: SegFilter; label: string }[] = [
@@ -125,7 +133,9 @@ export function buildSegmentCards(input: {
         errorMessage: latest?.errorMessage ?? null,
         elapsedMs: latest?.elapsedMs ?? null,
         verdict,
-        note: approval?.note ?? null
+        note: approval?.note ?? null,
+        strippedShots: Number(seg.strippedShots ?? 0) || 0,
+        allShotsStripped: seg.allShotsStripped === true
       }
     })
     .sort((a, b) => a.no - b.no)
@@ -148,6 +158,7 @@ export function summarize(cards: SegmentCard[]): Record<SegState | 'total', numb
 
 /** 卡片上的一句话状态补充：失败原因或审批结论。 */
 export function cardHint(card: SegmentCard): string {
+  if (card.allShotsStripped === true && card.state === 'idle') return '全部镜头已改为分镜图单独生成'
   if (card.state === 'failed') {
     if (card.verdict === 'reject') return card.note ? `已驳回 · ${card.note}` : '已驳回'
     return card.errorMessage || card.errorCode || '失败'

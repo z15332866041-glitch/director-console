@@ -481,6 +481,31 @@ CREATE INDEX IF NOT EXISTS idx_usage_episode ON usage_log(episode_id, at);
 `
 
 /**
+ * 分镜图（v15）：
+ * - 每个镜头最多一条，默认关闭（enabled = 0）；
+ * - 一张分镜图只用于该镜头单独生成，不改所属段参考图；
+ * - ref_asset_ids 存手动额外挑的场景/人物/道具资产 id（JSON 数组）；
+ * - candidates 存最近 30 张候选（[{ path, createdAt }]），picked_path 是用户确认的那张。
+ */
+const SHOT_BOARD_SQL = `
+CREATE TABLE shot_board (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  shot_id TEXT NOT NULL UNIQUE,
+  segment_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  prompt TEXT,
+  ref_asset_ids TEXT NOT NULL DEFAULT '[]',
+  candidates TEXT NOT NULL DEFAULT '[]',
+  picked_path TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shot_board_project ON shot_board(project_id, segment_id);
+CREATE INDEX IF NOT EXISTS idx_shot_board_enabled ON shot_board(project_id, enabled);
+`
+
+/**
  * 场景推断（v14）：
  * - shot 增加 scene_index：分镜保存时把每镜所属场次落库，旧项目没有该列则为 NULL；
  * - segment.scene 为空但有可推断场景的行一次性回填（分镜 scene_index → 段文本命中场景资产名 → 台词对场景）；
@@ -512,5 +537,6 @@ export const MIGRATIONS: Migration[] = [
     run: (db) => {
       backfillSegmentScenes(db)
     }
-  }
+  },
+  { version: 15, name: 'shot_board', sql: SHOT_BOARD_SQL }
 ]

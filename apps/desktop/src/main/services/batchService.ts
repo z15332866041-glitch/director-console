@@ -4,6 +4,7 @@ import { appError } from '@dc/contracts'
 import type { GenerationService } from './generationService'
 import { assertSegmentScene } from './assetService'
 import { resolveEpisode } from './episodeService'
+import { segmentShotPlan } from './segmentShots'
 
 export interface BatchInfo {
   id: string
@@ -90,9 +91,23 @@ export function createBatchService(deps: {
       }[]
       if (segs.length === 0) throw appError('validate', 'VALIDATION', '该范围没有分段')
 
+      // 分镜图剥离：整段镜头都被剥离的段不能整段生成，批量里正常跳过；
+      // 只跳过、不报错，避免一个镜头把整批卡死。
+      const active = segs.filter((seg) => {
+        const plan = segmentShotPlan(db, seg.id, project.id)
+        return !(plan.total > 0 && plan.remaining === 0)
+      })
+      if (active.length === 0) {
+        throw appError(
+          'validate',
+          'VALIDATION',
+          '所选段的镜头都已改为分镜图单独生成，请用「生成分镜镜头」'
+        )
+      }
+
       // 先整批校验提示词与场景图，避免中途失败留下半批 queued 任务
       const prompts = new Map<number, string>()
-      for (const seg of segs) {
+      for (const seg of active) {
         const rev = db
           .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
           .get(seg.id) as { text: string } | undefined
@@ -102,7 +117,7 @@ export function createBatchService(deps: {
       }
 
       const taskIds: string[] = []
-      for (const seg of segs) {
+      for (const seg of active) {
         const audio = deps.audioRefs?.(projectPath, seg.no, profileId, episode.id) ?? []
         const refs = deps.references?.(projectPath, seg.no, profileId, episode.id) ?? []
         const task = deps.generation.enqueue({

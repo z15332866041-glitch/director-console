@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   episodeDirTag,
   generationSegmentDir,
+  generationShotDir,
+  generationShotVideoFile,
   generationVideoFile,
   legacySegmentDir,
   videoVersionFromName
@@ -19,6 +21,12 @@ describe('generationPaths（按集输出目录）', () => {
     expect(generationSegmentDir(2, 13)).toBe('生成/第02集/段13')
     expect(generationVideoFile(1, 1, 1)).toBe('生成/第01集/段01/段01-V1.mp4')
     expect(generationVideoFile(3, 2, 7)).toBe('生成/第03集/段02/段02-V7.mp4')
+  })
+
+  it('分镜镜头落在 生成/第NN集/分镜/段SS-镜X-Vn.mp4', () => {
+    expect(generationShotDir(1)).toBe('生成/第01集/分镜')
+    expect(generationShotVideoFile(1, 2, 2, 1)).toBe('生成/第01集/分镜/段02-镜2-V1.mp4')
+    expect(generationShotVideoFile(12, 13, 4, 3)).toBe('生成/第12集/分镜/段13-镜4-V3.mp4')
   })
 
   it('旧扁平目录只作为只读兜底', () => {

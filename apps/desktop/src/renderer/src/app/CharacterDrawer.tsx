@@ -9,6 +9,7 @@ import { IMPORTANCE_LABEL, IMPORTANCE_OPTIONS } from '../ui/roleRules'
 import { VOICE_MIN_SEC, VOICE_RECOMMEND_SEC, VOICE_TARGET_SEC, sampleValid } from './characterWall'
 import type { CharacterLike } from './characterWall'
 import type { AssetLike } from './assetsWall'
+import { AssetImagePanel } from './AssetImagePanel'
 import { PhaseSection } from './PhaseSection'
 
 interface SegCast {
@@ -28,12 +29,15 @@ export function CharacterDrawer({
   projectPath,
   row,
   asset,
+  projectAspect,
   onClose,
   onChanged
 }: {
   projectPath: string
   row: CharacterLike
   asset: AssetLike | undefined
+  /** 项目画幅：图片面板的比例下拉默认值 */
+  projectAspect?: string | null
   onClose: () => void
   onChanged: () => void | Promise<void>
 }): React.JSX.Element {
@@ -373,6 +377,18 @@ export function CharacterDrawer({
             {segLoading ? '…' : `被 ${openRefSegs.length} 段引用`} · {images.length} 图
           </p>
 
+          {asset ? (
+            <AssetImagePanel
+              projectPath={projectPath}
+              asset={asset}
+              prompt={appearanceDraft || row.appearance || ''}
+              projectAspect={projectAspect ?? null}
+              {...(episodeId ? { episodeId } : {})}
+              hideGenerate
+              onChanged={onChanged}
+            />
+          ) : null}
+
           <div>
             <div className="section-title">生成角色设定图（竖版 2:3，上特写 / 下三视图）</div>
             <div className="row row-tight">
@@ -381,6 +397,7 @@ export function CharacterDrawer({
                 variant="primary"
                 onClick={() => void generateSheet()}
                 disabled={viewBusy !== null}
+                data-testid="character-sheet-generate"
               >
                 {viewBusy === 'sheet' ? '生成设定图中…' : '生成角色设定图'}
               </Button>

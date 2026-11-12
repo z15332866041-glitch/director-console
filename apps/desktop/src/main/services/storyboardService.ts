@@ -8,7 +8,9 @@ import { planSegments, validateStoryboard } from '@dc/core'
 import type { Issue } from '@dc/core'
 import { buildGenreEvalRequest, buildStoryboardRequest, parseGenreEval, parseStoryboard } from './storyboardPrompt'
 import { commitAll, tag } from './workspaceService'
-import { episodeFileTag, resolveEpisode } from './episodeService'
+import { currentProjectId, episodeFileTag, resolveEpisode } from './episodeService'
+import { boardEnabledShotIds, planShotTiming } from './segmentShots'
+import type { ShotRow } from './segmentShots'
 import type { LlmLike } from './scriptService'
 
 export interface StoryboardResult {
@@ -33,6 +35,8 @@ export interface StoryboardShotRow {
   sound: string | null
   /** 该镜所属剧本场次（1 起）；旧数据没有该列时为 null */
   sceneIndex: number | null
+  /** true = 已开启分镜图，本镜从整段生成中剥离 */
+  boardEnabled: boolean
 }
 
 export interface StoryboardView {
@@ -43,6 +47,10 @@ export interface StoryboardView {
     version: number
     genre: string
     timing: { requestedSec: number; frames: number; actualSec: number; contentSec: number }
+    /** 本段被分镜图剥离的镜头数 */
+    strippedShots: number
+    /** true = 本段所有镜头都已改为分镜图单独生成（整段不可再生成） */
+    allShotsStripped: boolean
     shots: StoryboardShotRow[]
   }[]
 }
@@ -174,11 +182,17 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             .prepare('SELECT * FROM segment WHERE (episode_id = ? OR episode_id IS NULL) ORDER BY no')
             .all(episode.id) as Record<string, unknown>[])
         : []
+      const projectId = currentProjectId(db) ?? ''
+      const boardEnabled = boardEnabledShotIds(db, projectId)
       return {
         segments: segs.map((g) => {
           const shots = db
             .prepare('SELECT * FROM shot WHERE segment_id = ? ORDER BY no')
             .all(String(g['id'])) as Record<string, unknown>[]
+          // 分镜图剥离后，段时长按剩余镜头重算；全部剥离时保留原值供分镜页展示，
+          // 生成入口会单独拒绝并提示用「生成分镜镜头」。
+          const plan = planShotTiming(shots as unknown as ShotRow[], boardEnabled)
+          const timing = plan.timing
           return {
             no: Number(g['no']),
             scene: (g['scene'] as string | null) ?? null,
@@ -186,11 +200,13 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
             version: Number(g['current_version']),
             genre: genreOrDefault(g['genre']),
             timing: {
-              requestedSec: Number(g['requested_sec']),
-              frames: Number(g['frames']),
-              actualSec: Number(g['actual_sec']),
-              contentSec: Number(g['content_sec'])
+              requestedSec: timing ? timing.requestedSec : Number(g['requested_sec']),
+              frames: timing ? timing.frames : Number(g['frames']),
+              actualSec: timing ? timing.actualSec : Number(g['actual_sec']),
+              contentSec: timing ? timing.contentSec : Number(g['content_sec'])
             },
+            strippedShots: plan.excluded,
+            allShotsStripped: plan.total > 0 && plan.remaining === 0,
             shots: shots.map((s) => ({
               id: String(s['id']),
               segmentNo: Number(g['no']),
@@ -203,7 +219,8 @@ export function createStoryboardService(deps: { getDb: (path: string) => Databas
               speaker: (s['speaker'] as string | null) ?? null,
               lineKind: (s['line_kind'] as string | null) ?? null,
               sound: (s['sound'] as string | null) ?? null,
-              sceneIndex: s['scene_index'] === null || s['scene_index'] === undefined ? null : Number(s['scene_index'])
+              sceneIndex: s['scene_index'] === null || s['scene_index'] === undefined ? null : Number(s['scene_index']),
+              boardEnabled: boardEnabled.has(String(s['id']))
             }))
           }
         })

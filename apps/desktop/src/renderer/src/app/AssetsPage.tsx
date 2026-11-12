@@ -25,6 +25,7 @@ import { coverImageOf, promptSummary } from './assetPhases'
 import { PhaseSection } from './PhaseSection'
 import { SceneViewsSection } from './SceneViewsSection'
 import { CharacterDrawer } from './CharacterDrawer'
+import { AssetImagePanel } from './AssetImagePanel'
 import { npcWithoutSheet, sortCharacters } from './characterWall'
 import type { CharacterLike } from './characterWall'
 import { useEpisode } from './EpisodeContext'
@@ -803,6 +804,7 @@ export function AssetsPage({
             projectPath={projectPath}
             row={openCharacter}
             asset={openCard.asset}
+            projectAspect={project.aspect}
             onClose={() => setOpenId(null)}
             onChanged={load}
           />
@@ -811,6 +813,10 @@ export function AssetsPage({
             card={openCard}
             usage={usage}
             busy={busy}
+            projectPath={projectPath}
+            projectAspect={project.aspect}
+            {...(episodeId ? { episodeId } : {})}
+            onChanged={load}
             onClose={() => setOpenId(null)}
             onBind={(toSegment) => void bindAsset(openCard.asset.id, toSegment)}
             onUnbind={(fromSegment) => void unbindAsset(openCard.asset.id, fromSegment)}
@@ -850,6 +856,7 @@ export function AssetsPage({
           projectPath={projectPath}
           row={narrator}
           asset={undefined}
+          projectAspect={project.aspect}
           onClose={() => setNarratorOpen(false)}
           onChanged={load}
         />
@@ -922,6 +929,10 @@ function AssetLightbox({
   card,
   usage,
   busy,
+  projectPath,
+  projectAspect,
+  episodeId,
+  onChanged,
   onClose,
   onBind,
   onUnbind,
@@ -931,6 +942,11 @@ function AssetLightbox({
   card: AssetCard
   usage: AssetUsage | null
   busy: boolean
+  projectPath: string
+  /** 项目画幅：图片面板的比例下拉默认值 */
+  projectAspect?: string | null
+  episodeId?: string
+  onChanged: () => void | Promise<void>
   onClose: () => void
   onBind: (segmentNo: number) => void
   onUnbind: (segmentNo: number) => void
@@ -984,6 +1000,15 @@ function AssetLightbox({
             {current ? <span className="muted">{formatBytes(current.bytes)}</span> : null}
             {current ? <span className="muted ellipsis" title={current.path}>{baseName(current.path)}</span> : null}
           </div>
+
+          <AssetImagePanel
+            projectPath={projectPath}
+            asset={card.asset}
+            prompt={promptDraft}
+            projectAspect={projectAspect ?? null}
+            {...(episodeId ? { episodeId } : {})}
+            onChanged={onChanged}
+          />
 
           {phaseSection}
 

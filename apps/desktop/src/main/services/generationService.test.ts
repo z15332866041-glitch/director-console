@@ -202,4 +202,123 @@ describe('generationService', () => {
     expect(() => gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })).toThrowError(/缺场景图/)
     projects.close({ path: project.path })
   })
+
+  it('剥离分镜图镜头后：段 shotList 少一镜、段时长缩短', async () => {
+    const { projects, project } = await setup()
+    const db = projects.getDb(project.path)!
+    const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+    const seg = db.prepare('SELECT id FROM segment WHERE no = 1').get() as { id: string }
+    db.prepare(
+      'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('shot-b', seg.id, 2, 3.5, '近景', '推', '小明推门', null, null, null, null)
+
+    const board = createStoryboardService({ getDb: (p) => projects.getDb(p) })
+    const before = board.get({ projectPath: project.path }).segments[0]!
+    const now = new Date().toISOString()
+    db.prepare(
+      'INSERT INTO shot_board (id, project_id, shot_id, segment_id, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run('b-shot-b', pid, 'shot-b', seg.id, 1, now, now)
+
+    const after = board.get({ projectPath: project.path }).segments[0]!
+    expect(after.strippedShots).toBe(1)
+    expect(after.timing.contentSec).toBeLessThan(before.timing.contentSec)
+    expect(after.timing.requestedSec).toBeLessThan(before.timing.requestedSec)
+    expect(after.shots.find((shot) => shot.id === 'shot-b')?.boardEnabled).toBe(true)
+    expect(after.shots).toHaveLength(2)
+
+    const genWithRefs = createGenerationService({
+      getDb: (p) => projects.getDb(p),
+      referencesFor: () => ['资产/scene/客厅.png']
+    })
+    const task = genWithRefs.enqueue({ projectPath: project.path, segmentNo: 1, prompt: '整段提示词' })
+    expect(String(task.request?.['shotList'] ?? '')).not.toContain('小明推门')
+    expect((task.request?.['segmentTiming'] as { contentSec: number }).contentSec).toBeLessThan(
+      before.timing.contentSec
+    )
+    expect((task.request?.['segmentTiming'] as { excludedShots: number }).excludedShots).toBe(1)
+    // 段的参考图不受影响：仍按整段场景解析
+    expect(task.request?.['references']).toEqual(['资产/scene/客厅.png'])
+    projects.close({ path: project.path })
+  })
+
+  it('段内全部镜头被剥离时拒绝整段生成，并给中文提示', async () => {
+    const { projects, project, gen } = await setup()
+    const db = projects.getDb(project.path)!
+    const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+    const seg = db.prepare('SELECT id FROM segment WHERE no = 1').get() as { id: string }
+    const shots = db.prepare('SELECT id FROM shot WHERE segment_id = ?').all(seg.id) as { id: string }[]
+    const now = new Date().toISOString()
+    for (const [index, shot] of shots.entries()) {
+      db.prepare(
+        'INSERT INTO shot_board (id, project_id, shot_id, segment_id, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(`b-all-${index}`, pid, shot.id, seg.id, 1, now, now)
+    }
+    expect(() => gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })).toThrowError(
+      /本段所有镜头已改为分镜图单独生成，请用「生成分镜镜头」/
+    )
+    projects.close({ path: project.path })
+  })
+
+  it('startShot：参考图顺序为分镜图优先，提示词带首帧说明', async () => {
+    const { projects, project, gen } = await setup()
+    const db = projects.getDb(project.path)!
+    const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+    const seg = db.prepare('SELECT id FROM segment WHERE no = 1').get() as { id: string }
+    const shot = db.prepare('SELECT id, no, dur_sec FROM shot WHERE segment_id = ? ORDER BY no LIMIT 1').get(seg.id) as {
+      id: string
+      no: number
+      dur_sec: number
+    }
+    const propPath = '资产/prop/搪瓷缸.png'
+    db.prepare(
+      'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      'asset-prop',
+      pid,
+      'prop',
+      '搪瓷缸',
+      '[]',
+      JSON.stringify([{ path: propPath, sha256: '0'.repeat(64), bytes: 5 }]),
+      JSON.stringify({ prompt: '搪瓷缸' }),
+      'ready'
+    )
+    const picked = '资产/分镜/pick-shot.png'
+    const now = new Date().toISOString()
+    db.prepare(
+      `INSERT INTO shot_board (id, project_id, shot_id, segment_id, enabled, prompt, ref_asset_ids, candidates, picked_path, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      'b-start-shot',
+      pid,
+      shot.id,
+      seg.id,
+      1,
+      '午后客厅',
+      JSON.stringify(['asset-prop']),
+      JSON.stringify([{ path: picked, createdAt: now }]),
+      picked,
+      now,
+      now
+    )
+
+    const task = gen.startShot({ projectPath: project.path, shotId: shot.id })
+    expect(task.request?.['references']).toEqual([picked, propPath])
+    expect(String(task.request?.['prompt'] ?? '')).toContain('首帧为 @图片1 的分镜图，画面从这一帧开始延续')
+    expect(String(task.request?.['prompt'] ?? '')).toContain('0.0–')
+    expect(task.request?.['durationSec']).toBe(Number(shot.dur_sec))
+    // 单镜头任务不出现在段任务列表里
+    expect(gen.list({ projectPath: project.path })).toHaveLength(0)
+    // 单镜头任务仍可被队列消费，并按集/镜号落盘由执行器负责
+    const run = await gen.runQueue({
+      projectPath: project.path,
+      executor: async (args) => {
+        expect(args.shot?.id).toBe(shot.id)
+        expect(args.shot?.no).toBe(shot.no)
+        return { ok: true, file: '生成/第01集/分镜/段01-镜1-V1.mp4' }
+      }
+    })
+    expect(run.processed).toBe(1)
+    expect(gen.list({ projectPath: project.path })).toHaveLength(0)
+    projects.close({ path: project.path })
+  })
 })

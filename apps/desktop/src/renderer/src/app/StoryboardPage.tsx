@@ -457,7 +457,12 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
                       </span>
                     ))}
                   </div>
-                  <div className="vis-track" style={{ '--frame-aspect': frameAspect(project?.aspect) } as React.CSSProperties}>
+                  <div
+                    className="vis-track"
+                    data-testid="storyboard-track"
+                    data-frame-aspect={frameAspect(project?.aspect)}
+                    style={{ '--frame-aspect': frameAspect(project?.aspect) } as React.CSSProperties}
+                  >
                     {blocks.length === 0 ? (
                       <div className="vis-track-empty">本段还没有镜头 — 用「＋ 镜头」或先生成一批</div>
                     ) : (
@@ -471,6 +476,7 @@ export function StoryboardPage({ project }: { project: Project | null }): React.
                             key={b.no}
                             type="button"
                             className={editIdx !== null && editIdx === idx ? 'vis-shot sel' : 'vis-shot'}
+                            data-testid="storyboard-shot"
                             style={trackStyle(b.leftPct, b.widthPct)}
                             onClick={() => openShot(seg.no, b.no)}
                             title={`第 ${seg.no} 段 · 镜头 ${b.no} · ${shotSizeLabel(b.size)} · ${b.durSec}s${b.line ? ` · ${b.speaker ?? ''}：${b.line}` : ''}`}

@@ -25,6 +25,25 @@ export function registerGenerationChannels(
       return task
     }
   )
+  // 分镜图单镜头生成：参考图 = 已确认分镜图 → 手选资产，产物落到 生成/第NN集/分镜/
+  register(
+    IPC.generation.startShot,
+    project.extend({
+      shotId: z.string().min(1),
+      prompt: z.string().min(1).optional(),
+      profileId: z.string().optional()
+    }),
+    (input) => {
+      const task = svc.startShot(input)
+      audit?.record({
+        projectPath: input.projectPath,
+        action: 'generation.startShot',
+        target: `shot:${input.shotId}`,
+        payload: { version: task.version }
+      })
+      return task
+    }
+  )
   register(IPC.generation.cancel, project.extend({ id: z.string().min(1) }), (input) => {
       svc.cancel(input)
       audit?.record({ projectPath: input.projectPath, action: 'generation.cancel', target: input.id })
