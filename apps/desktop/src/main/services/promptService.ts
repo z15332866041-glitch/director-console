@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   appError,
-  buildPerformanceGuide,
   genreOrDefault,
   PROMPT_LEVEL_LABELS,
   promptLevelOrDefault,
@@ -489,10 +488,7 @@ export function createPromptService(deps: {
       throw appError('validate', 'VALIDATION', `模板缺少变量：${rendered.missing.join(', ')}`)
     }
 
-    // 档位与文戏/武戏规则注入正文：simple/emotion/detailed + action 追加武戏段
-    const level = promptLevelOrDefault(seg['prompt_level'] ?? ctx.projectLevel)
-    const genre = genreOrDefault(seg['genre'])
-    const text = `${rendered.text.trimEnd()}\n\n${buildPerformanceGuide({ level, genre })}\n`
+    const text = `${rendered.text.trimEnd()}\n`
     const segNo = Number(seg['no'])
     const file = promptFile(ctx.projectPath, ctx.fileTag, segNo)
     writeFileSync(file, text, 'utf-8')

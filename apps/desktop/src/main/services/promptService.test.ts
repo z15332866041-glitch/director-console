@@ -57,7 +57,7 @@ describe('promptService', () => {
     const r = svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
     expect(r.segments.length).toBeGreaterThan(0)
     const text = r.segments[0]!.text
-    expect(text).toContain('时长：请求')
+    expect(text).toContain('0.0–5.0s')
     expect(text).toContain('小明起身')
     expect(text).not.toContain('{{')
     expect(existsSync(r.files[0]!)).toBe(true)
@@ -187,53 +187,21 @@ describe('promptService', () => {
     projects.close({ path: project.path })
   })
 
-  it('三档规则注入差异：简约 / 情绪 / 细致（段级可覆盖项目默认）', async () => {
+  it('三档只影响动作重写，不再往正文追加规则段', async () => {
     const { projects, project } = await setup()
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
-
-    const simple = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
-    expect(simple).toContain('【表演档位】简约')
-    expect(simple).toContain('只写必要动作')
-    expect(simple).not.toContain('面部微表情')
+    const simple = svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    expect(simple.segments[0]!.text).not.toContain('【表演档位】')
+    expect(svc.list({ projectPath: project.path })[0]!.effectiveLevel).toBe('simple')
 
     svc.setLevel({ projectPath: project.path, level: 'emotion' })
-    const emotion = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
-    expect(emotion).toContain('【表演档位】情绪')
-    expect(emotion).toContain('面部微表情')
-    expect(emotion).toContain('禁止「伤心」「开心」「生气」')
     expect(svc.list({ projectPath: project.path })[0]!.effectiveLevel).toBe('emotion')
 
-    // 段级覆盖优先于项目默认
     svc.setLevel({ projectPath: project.path, no: 1, level: 'detailed' })
-    const detailed = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
-    expect(detailed).toContain('【表演档位】细致')
-    expect(detailed).toContain('动作工序（先……再……）')
-    expect(detailed).toContain('最多 2–3 个关键动作')
+    expect(svc.list({ projectPath: project.path })[0]!.effectiveLevel).toBe('detailed')
 
-    // 清空段级覆盖后回到项目默认
     svc.setLevel({ projectPath: project.path, no: 1, level: null })
-    const back = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
-    expect(back).toContain('【表演档位】情绪')
-    projects.close({ path: project.path })
-  })
-
-  it('武戏段注入蓄力/发力/接触/反馈规则，文戏不注入', async () => {
-    const { projects, project } = await setup()
-    const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
-
-    svc.setGenre({ projectPath: project.path, no: 1, genre: 'action' })
-    const action = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
-    for (const keyword of ['【武戏动作】', '蓄力', '发力', '接触点', '反馈', '禁止「激烈打斗」']) {
-      expect(action).toContain(keyword)
-    }
-    expect(svc.list({ projectPath: project.path })[0]!.genre).toBe('action')
-
-    svc.setGenre({ projectPath: project.path, no: 1, genre: 'drama' })
-    const drama = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
-    expect(drama).not.toContain('【武戏动作】')
-    expect(drama).not.toContain('蓄力')
-    expect(drama).not.toContain('接触点')
-    expect(drama).not.toContain('声音滞后')
+    expect(svc.list({ projectPath: project.path })[0]!.effectiveLevel).toBe('emotion')
     projects.close({ path: project.path })
   })
 
@@ -242,10 +210,7 @@ describe('promptService', () => {
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
     svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
     const before = svc.list({ projectPath: project.path })[0]!
-    const after = before.text.replace(
-      '只写必要动作，一个动作交代清楚就收；不铺陈微表情与表演细节。',
-      '只写必要动作：抬手挡一下，立刻收住。'
-    )
+    const after = before.text.replace('小明起身', '小明抬手挡一下')
     expect(after).not.toBe(before.text)
     const llm = {
       completeJson: async (): Promise<{ ok: false; error: ReturnType<typeof appError> }> => ({
