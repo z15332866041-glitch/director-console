@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project, ShotBoardShotView } from '@dc/contracts'
 import { Button, Input, Select, Tag } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
@@ -14,6 +14,7 @@ import { useEpisode } from './EpisodeContext'
 import {
   buildSegmentCards,
   cardHint,
+  formatElapsed,
   filterSegmentCards,
   SEG_FILTERS,
   STATE_BADGE,
@@ -131,6 +132,10 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [drawerVersions, setDrawerVersions] = useState<VersionItem[]>([])
   const [drawerLoading, setDrawerLoading] = useState(false)
 
+  /** 每个运行中任务的计时起点（ms）。存 localStorage，刷新后不丢，避免计时归零。 */
+  const startedAtRef = useRef<Record<string, number>>({})
+  const [nowTick, setNowTick] = useState(() => Date.now())
+
   const [boardOpen, setBoardOpen] = useState(false)
   const [boardShots, setBoardShots] = useState<ShotBoardShotView[]>([])
   const [boardLoading, setBoardLoading] = useState(false)
@@ -209,7 +214,32 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       ).then((entries) => setRefsCount(Object.fromEntries(entries)))
     }
     // generation.list 实际返回带 errorMessage 的任务行，共享声明里只列了 errorCode
-    if (gen.ok) setTasks(gen.data as unknown as GenTaskLike[])
+    if (gen.ok) {
+      const rows = gen.data as unknown as GenTaskLike[]
+      setTasks(rows)
+      // 维护运行中任务的计时起点：新出现的任务记 now（减去已跑时长），结束的立刻清掉
+      const KEY = 'dc-gen-started'
+      let store: Record<string, number> = {}
+      try {
+        store = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, number>
+      } catch {
+        store = {}
+      }
+      const running = new Set(rows.filter((t) => String(t.state) === 'running' || String(t.state) === 'queued').map((t) => String(t.id)))
+      for (const id of Object.keys(store)) if (!running.has(id)) delete store[id]
+      for (const t of rows) {
+        const id = String(t.id)
+        if (!running.has(id) || store[id]) continue
+        const done = Number(t.elapsedMs ?? 0)
+        store[id] = Date.now() - (Number.isFinite(done) ? done : 0)
+      }
+      startedAtRef.current = store
+      try {
+        localStorage.setItem(KEY, JSON.stringify(store))
+      } catch {
+        // localStorage 不可用时只影响刷新后的计时，不影响生成
+      }
+    }
     if (appr.ok) setApprovals(appr.data as unknown as ApprovalLike[])
     if (pr.ok) setPrompts(Object.fromEntries(pr.data.map((x) => [x.no, x.text])))
     if (wf.ok) {
@@ -390,6 +420,14 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  /** 有运行中/排队任务时每秒刷新一次计时显示 */
+  useEffect(() => {
+    const anyLive = tasks.some((t) => String(t.state) === 'running' || String(t.state) === 'queued')
+    if (!anyLive) return
+    const timer = window.setInterval(() => setNowTick(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [tasks])
+
   const generateOne = async (card: SegmentCard): Promise<void> => {
     const text = prompts[card.no]
     if (!text) {
@@ -476,8 +514,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (r.ok) {
       toast.ok(`第 ${target.segmentNo} 段已按${input.mode === 'ai' ? ' AI 修改稿' : '原提示词'}加入队列`)
       void load()
-      // 自学习模式：单段入队后直接跑队列，出片即自动复盘
-      if (selfLearn.enabled) await runQueue()
+      // 单段生成入队后立即开跑：否则任务只会停在「排队中」，RunningHub 后台看不到任务
+      await runQueue()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -495,7 +533,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       if (r.ok) {
         toast.ok(`已创建第 ${card.no} 段 v${r.data.version}`)
         void load()
-        if (selfLearn.enabled) await runQueue()
+        await runQueue()
       } else toast.error(`${r.error.code}: ${r.error.message}`)
       return
     }
@@ -514,7 +552,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (r.ok) {
       toast.ok(`第 ${card.no} 段已加入队列`)
       void load()
-      if (selfLearn.enabled) await runQueue()
+      await runQueue()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -938,6 +976,11 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                   onRetry={() => void retryOne(card)}
                   onGenerate={() => void generateOne(card)}
                   onCancel={() => void cancelOne(card)}
+                  liveElapsedMs={
+                    card.state === 'running' && card.taskId && startedAtRef.current[card.taskId]
+                      ? nowTick - startedAtRef.current[card.taskId]!
+                      : null
+                  }
                   missingRefs={(refsCount[card.no] ?? 0) === 0}
                   strippedShots={card.strippedShots ?? 0}
                   allStripped={card.allShotsStripped === true}
@@ -1516,7 +1559,8 @@ function SegmentTile({
   onCancel,
   missingRefs,
   strippedShots,
-  allStripped
+  allStripped,
+  liveElapsedMs
 }: {
   card: SegmentCard
   selected: boolean
@@ -1530,9 +1574,10 @@ function SegmentTile({
   missingRefs: boolean
   strippedShots: number
   allStripped: boolean
+  liveElapsedMs: number | null
 }): React.JSX.Element {
   const { src, ref } = useFirstFrame(card.file)
-  const hint = cardHint(card)
+  const hint = cardHint(card, liveElapsedMs)
   return (
     <div
       className={selected ? 'card sel' : 'card'}

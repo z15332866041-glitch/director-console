@@ -955,6 +955,8 @@ function AssetLightbox({
 }): React.JSX.Element {
   const [index, setIndex] = useState(0)
   const [target, setTarget] = useState('1')
+  /** 当前大图自身宽高比：预览框按它撑开，不再强行 1:1 */
+  const [mediaAspect, setMediaAspect] = useState<string | null>(null)
   const initialPrompt = typeof card.asset.features?.['prompt'] === 'string' ? (card.asset.features['prompt'] as string) : ''
   const [promptDraft, setPromptDraft] = useState(initialPrompt)
   const images = card.asset.images
@@ -978,9 +980,21 @@ function AssetLightbox({
         aria-label={`资产 ${card.asset.name}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="lightbox-media">
+        <div
+          className="lightbox-media"
+          style={mediaAspect ? { aspectRatio: mediaAspect } : undefined}
+        >
           {current ? (
-            <img src={mediaUrl(current.path)} alt={`${card.asset.name} 第 ${index + 1} 张`} />
+            <img
+              src={mediaUrl(current.path)}
+              alt={`${card.asset.name} 第 ${index + 1} 张`}
+              onLoad={(e) => {
+                const el = e.currentTarget
+                if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                  setMediaAspect(`${el.naturalWidth} / ${el.naturalHeight}`)
+                }
+              }}
+            />
           ) : (
             <div className="lightbox-empty">这张资产还没有图片</div>
           )}

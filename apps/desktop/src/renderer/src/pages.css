@@ -169,7 +169,7 @@
 .lightbox-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 75;
   background: var(--scrim);
   display: grid;
   place-items: center;
@@ -179,6 +179,7 @@
 .lightbox {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 330px;
+  align-items: center;
   width: min(1180px, 100%);
   max-height: 88vh;
   overflow: hidden;
@@ -188,12 +189,16 @@
   box-shadow: var(--shadow-lift);
 }
 
+/* 预览框按图片自身比例走，不再强行 1:1；空底改白色，图居中 */
 .lightbox-media {
-  background: #000;
+  background: #fff;
   display: grid;
   place-items: center;
   min-width: 0;
-  min-height: 240px;
+  margin: 16px;
+  max-height: 86vh;
+  overflow: hidden;
+  border-radius: 8px;
 }
 
 /* 场景/人物细节里带阶段树：右侧信息列加宽 */
@@ -202,16 +207,19 @@
 }
 
 .lightbox-media img {
-  max-width: 100%;
-  max-height: 86vh;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   display: block;
 }
 
 .lightbox-empty {
-  color: #9aa4b2;
+  color: var(--muted);
   font-size: 12px;
   padding: 40px;
+  background: #fff;
+  width: 100%;
+  text-align: center;
 }
 
 .lightbox-side {

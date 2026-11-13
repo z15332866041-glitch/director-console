@@ -45,6 +45,8 @@ export interface SegmentCard {
   elapsedMs?: number | null
   verdict: string | null
   note: string | null
+  /** true = 最新任务只是排队，还没提交到供应商（和「生成中」区分开） */
+  queued?: boolean
   /** 本段被分镜图剥离的镜头数；旧卡片/测试构造可省略 */
   strippedShots?: number
   /** true = 本段所有镜头都已改为分镜图单独生成 */
@@ -132,6 +134,7 @@ export function buildSegmentCards(input: {
         errorCode: latest?.errorCode ?? null,
         errorMessage: latest?.errorMessage ?? null,
         elapsedMs: latest?.elapsedMs ?? null,
+        queued: String(latest?.state ?? '') === 'queued',
         verdict,
         note: approval?.note ?? null,
         strippedShots: Number(seg.strippedShots ?? 0) || 0,
@@ -156,14 +159,32 @@ export function summarize(cards: SegmentCard[]): Record<SegState | 'total', numb
   return out
 }
 
-/** 卡片上的一句话状态补充：失败原因或审批结论。 */
-export function cardHint(card: SegmentCard): string {
+/** 毫秒 → mm:ss（超过 1 小时显示 h:mm:ss） */
+export function formatElapsed(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '00:00'
+  const total = Math.floor(ms / 1000)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const sec = total % 60
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`
+}
+
+/** 卡片上的一句话状态补充：失败原因或审批结论。running 时可传实时耗时。 */
+export function cardHint(card: SegmentCard, liveElapsedMs?: number | null): string {
   if (card.allShotsStripped === true && card.state === 'idle') return '全部镜头已改为分镜图单独生成'
   if (card.state === 'failed') {
     if (card.verdict === 'reject') return card.note ? `已驳回 · ${card.note}` : '已驳回'
     return card.errorMessage || card.errorCode || '失败'
   }
-  if (card.state === 'running') return '生成中…'
+  if (card.state === 'running') {
+    if (card.queued === true) {
+      const ms = liveElapsedMs ?? null
+      return ms === null || ms === undefined ? '排队中 · 等待开始' : `排队中 · 已等 ${formatElapsed(ms)}`
+    }
+    const ms = liveElapsedMs ?? card.elapsedMs ?? null
+    return ms === null || ms === undefined ? '生成中…' : `生成中 · 已跑 ${formatElapsed(ms)}`
+  }
   if (card.state === 'cancelled') return '已中断（远程任务无法退款）'
   if (card.state === 'idle') return '还没有生成任务'
   if (card.state === 'waiting') return '出片待审批'
