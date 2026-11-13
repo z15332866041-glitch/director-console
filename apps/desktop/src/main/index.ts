@@ -397,7 +397,51 @@ if (!gotLock) {
     })()
     const scriptService = createScriptService({ getDb: (p) => projectService.getDb(p) })
     const storyboardService = createStoryboardService({ getDb: (p) => projectService.getDb(p) })
-    const promptService = createPromptService({ getDb: (p) => projectService.getDb(p), templatesDir })
+    const promptService = createPromptService({
+      getDb: (p) => projectService.getDb(p),
+      templatesDir,
+      // 按 manifest 顺序（场景→角色→道具）给提示词提供参考图；assetService 在下方创建，闭包内调用时已就绪
+      referencesFor: (input) => {
+        try {
+          const manifest = assetService.manifest({
+            projectPath: input.projectPath,
+            segmentNo: input.segmentNo,
+            ...(input.episodeId ? { episodeId: input.episodeId } : {})
+          })
+          const assets = assetService.list({ projectPath: input.projectPath })
+          const byPath = new Map<string, { kind: string; features: Record<string, unknown> }>()
+          for (const asset of assets) {
+            for (const image of asset.images) byPath.set(image.path, { kind: asset.kind, features: asset.features })
+          }
+          return manifest.refs
+            .filter((ref) => ref.exists)
+            .map((ref) => {
+              const hit = byPath.get(ref.path)
+              return {
+                order: ref.order,
+                kind: hit?.kind ?? 'other',
+                name: ref.name,
+                features: hit?.features ?? {}
+              }
+            })
+        } catch {
+          return []
+        }
+      },
+      audioRefsFor: (input) => {
+        try {
+          return audioAssignService
+            .allocateSegment({
+              projectPath: input.projectPath,
+              segmentNo: input.segmentNo,
+              ...(input.episodeId ? { episodeId: input.episodeId } : {})
+            })
+            .clips.map((clip) => ({ characterName: clip.character }))
+        } catch {
+          return []
+        }
+      }
+    })
     registerEpisodeChannels(createEpisodeService({ getDb: (p) => projectService.getDb(p) }))
     registerScriptChannels(
       scriptService,

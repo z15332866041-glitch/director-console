@@ -237,9 +237,13 @@ function refEntries(db: DatabaseSync, refs: string[]): RefEntry[] {
   })
 }
 /**
- * 生成前把参考图职责、时长预算写进提示词正文。
- * 模板里的 @图片1/@图片2 是占位说明；参考图实际顺序是 场景 → 角色 → 道具，
- * 不按真实清单替换，模型会把人/景/物对应错，甚至凭空补人。
+ * 生成前按真实参考图顺序补齐提示词正文。
+ *
+ * 新版 MiniMax-H3 六段式模板不再有「参考图清单 / 参考图职责」两行，因此这里
+ * 只做两件事：
+ * 1. 替换 `{{refLegend}}` 渲染出的 `@图片N = 类别「名称」` 行（找不到就跳过）；
+ * 2. 若正文仍有时长预算行，顺带替换（新版模板通常没有，找不到也跳过）。
+ * 任何一步找不到目标都不会抛错，避免入队流程被旧/新模板差异打断。
  */
 export function patchPromptForRequest(
   db: DatabaseSync,
@@ -249,27 +253,38 @@ export function patchPromptForRequest(
 ): string {
   if (refs.length === 0) return prompt
   const entries = refEntries(db, refs)
-  const legend = entries.map((e) => {
+  const legendLines = entries.map((e) => {
     const label = REF_KIND_LABEL[e.kind] ?? '资产'
     return `${e.ref} = ${label}「${e.name}」`
   })
-  const pick = (kind: string): RefEntry[] => entries.filter((e) => e.kind === kind)
-  const scenes = pick('scene')
-  const people = pick('character')
-  const props = pick('prop')
-  const duty: string[] = []
-  if (scenes.length) duty.push(`${scenes.map((e) => e.ref).join('、')} 为环境底图`)
-  if (people.length) duty.push(`${people.map((e) => e.ref).join('、')} 为人物（${people.map((e) => e.name).join('、')}）`)
-  if (props.length) duty.push(`${props.map((e) => e.ref).join('、')} 为道具（${props.map((e) => e.name).join('、')}）`)
-  const dutyLine = `- 参考图职责：${duty.join('；')}。`
 
+  // 1) 替换 @图片N = ... 的连续区块；没有则不插入。
+  const lines = prompt.split('\n')
+  const legendIndexes = lines
+    .map((line, index) => (/^@图片\d+\s*=\s*/.test(line) ? index : -1))
+    .filter((index) => index >= 0)
   let out = prompt
-  const listLine = `- 参考图清单：${legend.join('；')}（编号与上传顺序一一对应）`
-  out = out.replace(/^- 参考图清单：.*$/m, listLine)
-  if (!out.includes('- 参考图清单：')) out = `${out}\n${listLine}`
-  out = out.replace(/^- 参考图职责：.*$/m, dutyLine)
-  if (!out.includes('- 参考图职责：')) out = out.replace(/(^- 参考图清单：.*$)/m, `$1\n${dutyLine}`)
+  if (legendIndexes.length > 0) {
+    const first = legendIndexes[0]!
+    const legendSet = new Set(legendIndexes)
+    const rebuilt: string[] = []
+    let inserted = false
+    for (let i = 0; i < lines.length; i++) {
+      if (legendSet.has(i)) {
+        if (!inserted) {
+          rebuilt.push(...legendLines)
+          inserted = true
+        }
+        continue
+      }
+      rebuilt.push(lines[i]!)
+    }
+    out = rebuilt.join('\n')
+    // 保底：若重建后第一条 legend 没在 first 位置（防御空行差异），此处不影响语义
+    void first
+  }
 
+  // 2) 可选：仍有旧版时长预算行时更新。
   const budget = `- 时长预算：请求 ${segment.requestedSec}s，有效内容窗 ${segment.contentSec.toFixed(2)}s（前余量 0.5s 静止起幅 + 后余量 0.5s 停稳）；镜头不压缩，装不下整镜后移。`
   out = out.replace(/^- 时长预算：.*$/m, budget)
   return out

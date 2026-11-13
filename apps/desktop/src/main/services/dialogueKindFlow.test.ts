@@ -81,13 +81,16 @@ describe('台词三分类真机链路', () => {
     const lineOf = (block: string, label: string): string =>
       block.split(/\r?\n/).find((l) => l.includes(label)) ?? ''
     // 旁白段：标画外、画面人物不开口，且不写口型幅度
-    expect(seg1).toContain('（旁白 · 画外 · 画面人物不开口）')
+    expect(seg1).toContain('画外')
+    expect(seg1).toContain('<d>[Chinese] 二〇二一年三月十三号，他在这家便利店借过两千一百块钱</d>')
     expect(lineOf(seg1, '两千一百块钱')).not.toContain('口型幅度')
-    // 主角心声：标内心独白，本人不开口
-    expect(seg2).toContain('（内心独白 · 画外 · 不说话不开口）')
+    // 主角心声：标内心独白（画外），本人不开口
+    expect(seg2).toContain('画外')
+    expect(seg2).toContain('<d>[Chinese] 我不能再等了</d>')
     expect(lineOf(seg2, '我不能再等了')).not.toContain('口型幅度')
     // 配角心声：同样不开口
-    expect(seg3).toContain('（内心独白 · 画外 · 不说话不开口）')
+    expect(seg3).toContain('画外')
+    expect(seg3).toContain('<d>[Chinese] 这孩子，终究还是回来了</d>')
     expect(lineOf(seg3, '终究还是回来了')).not.toContain('口型幅度')
 
     const assign = createAudioAssignService({ getDb: (p) => projects.getDb(p) })

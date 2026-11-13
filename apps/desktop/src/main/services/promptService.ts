@@ -26,6 +26,7 @@ import type { ShotRow } from './segmentShots'
 import type { LlmLike } from './scriptService'
 import { buildVisualRewriteRequest, parseVisualRewrite } from './visualRewrite'
 import { appendLessons, readLessons } from './selfLearnLessons'
+import { cameraThreePiece } from './cameraMotion'
 
 export interface StyleInfo {
   id: string
@@ -155,9 +156,85 @@ export interface PromptService {
   listFeedback(input: { projectPath: string; limit?: number }): RerunFeedbackRow[]
 }
 
+/** 参考图（按 manifest 顺序）：kind 用于决定 Subject 行与保留标记。 */
+export interface PromptRefInfo {
+  order: number
+  kind: string
+  name: string
+  features: Record<string, unknown>
+}
+
+/** 参与本段的参考音色（按检索顺序给 <Audio m> 编号）。 */
+export interface PromptAudioRef {
+  characterName: string
+}
+
+const BLACKLIST_WORDS = ['电影', '电视剧', '短剧', '预告片'] as const
+
+/**
+ * 生成结果黑名单过滤：把「电影 / 电视剧 / 短剧 / 预告片」替换成「写实质感」，
+ * 但跳过 <d>...</d> 内的台词原文（台词内容不得被改写）。
+ */
+export function applyBlacklist(text: string): string {
+  // 用捕获组保留台词片段，只对非台词片段做替换
+  return text
+    .split(/(<d>[\s\S]*?<\/d>)/g)
+    .map((part) => {
+      if (part.startsWith('<d>')) return part
+      let out = part
+      for (const word of BLACKLIST_WORDS) out = out.split(word).join('写实质感')
+      return out
+    })
+    .join('')
+}
+
+function refKindLabel(kind: string): string {
+  if (kind === 'scene') return '场景'
+  if (kind === 'character') return '角色'
+  if (kind === 'prop') return '道具'
+  return '资产'
+}
+
+function normalizeRefKind(kind: string | undefined): 'scene' | 'character' | 'prop' | 'other' {
+  return kind === 'scene' || kind === 'character' || kind === 'prop' ? kind : 'other'
+}
+
+/** 去掉句尾标点，避免拼接时出现「。。」。 */
+function trimSentence(value: string | null | undefined): string {
+  return String(value ?? '')
+    .trim()
+    .replace(/[。．.；;，,、\s]+$/g, '')
+    .trim()
+}
+
+/** 起止秒：整数不带小数，其余保留至多三位。 */
+function fmtSec(value: number): string {
+  const n = Number.isFinite(value) ? value : 0
+  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(3)))
+}
+
+/** 切点时间码：4 -> 00:04.000，7.5 -> 00:07.500。 */
+function fmtTimecode(sec: number): string {
+  const total = Math.max(0, Number.isFinite(sec) ? sec : 0)
+  const minutes = Math.floor(total / 60)
+  const seconds = total - minutes * 60
+  return `${String(minutes).padStart(2, '0')}:${seconds.toFixed(3).padStart(6, '0')}`
+}
+
+/** 台词语气：从台词分类推导，用于 `(S1) {语气}说`。 */
+function toneOf(lineKind: string | null | undefined): string {
+  if (lineKind === 'vo') return '画外平静地'
+  if (lineKind === 'inner') return '画外低声'
+  return '平静'
+}
+
 export function createPromptService(deps: {
   getDb: (path: string) => DatabaseSync | null
   templatesDir: string
+  /** 按 manifest 顺序给出本段参考图（场景→角色→道具）；不传时从库内做最小兜底。 */
+  referencesFor?: (input: { projectPath: string; segmentNo: number; episodeId?: string }) => PromptRefInfo[]
+  /** 本段参与的音色参考，按 <Audio m> 顺序返回角色名。 */
+  audioRefsFor?: (input: { projectPath: string; segmentNo: number; episodeId?: string }) => PromptAudioRef[]
 }): PromptService {
   function styleDir(styleId: string): string {
     if (!/^[a-z0-9.-]+$/i.test(styleId)) throw appError('validate', 'VALIDATION', '模板 id 非法')
@@ -285,6 +362,15 @@ export function createPromptService(deps: {
         throw appError('validate', 'VALIDATION', `AI 修改删改了台词「${dialogue}」，已拒绝；请调整反馈后重试。`)
       }
     }
+    // 新版六段式用 <d>[Chinese] 台词</d> 承载台词：逐句核对原文仍在，避免顺手删台词。
+    const dialoguePattern = /<d>(?:\[[^\]]*\])?\s*([\s\S]*?)<\/d>/g
+    let captured: RegExpExecArray | null
+    while ((captured = dialoguePattern.exec(before))) {
+      const dialogue = captured[1]!.trim()
+      if (dialogue && !after.includes(dialogue)) {
+        throw appError('validate', 'VALIDATION', `AI 修改删改了台词「${dialogue}」，已拒绝；请调整反馈后重试。`)
+      }
+    }
   }
 
   function insertFeedback(
@@ -373,6 +459,7 @@ export function createPromptService(deps: {
   interface RenderContext {
     db: DatabaseSync
     projectPath: string
+    episodeId: string
     episodeNo: number
     fileTag: string | null
     projectId: string
@@ -439,6 +526,7 @@ export function createPromptService(deps: {
       db,
       projectId,
       projectPath: input.projectPath,
+      episodeId: episode.id,
       episodeNo: episode.no,
       fileTag,
       styleId: input.styleId,
@@ -463,8 +551,252 @@ export function createPromptService(deps: {
     return sharedDialogueText(shots, narratorAliases)
   }
 
+  function parseFeatures(raw: unknown): Record<string, unknown> {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>
+    if (typeof raw === 'string') {
+      try {
+        const value = JSON.parse(raw) as unknown
+        return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+      } catch {
+        return {}
+      }
+    }
+    return {}
+  }
+
+  /** 无 referencesFor 注入时的最小兜底：场景 + 台词说话人（不猜道具）。 */
+  function fallbackRefs(ctx: RenderContext, seg: Record<string, unknown>, shots: ShotRow[]): PromptRefInfo[] {
+    const out: PromptRefInfo[] = []
+    const featuresOf = (kind: string, name: string): Record<string, unknown> | undefined => {
+      const row = ctx.db
+        .prepare('SELECT features FROM asset WHERE kind = ? AND name = ? ORDER BY rowid LIMIT 1')
+        .get(kind, name) as { features: string } | undefined
+      return row ? parseFeatures(row.features) : undefined
+    }
+    const sceneName = String(seg['scene'] ?? '').trim()
+    if (sceneName) {
+      const features = featuresOf('scene', sceneName)
+      if (features) out.push({ order: out.length + 1, kind: 'scene', name: sceneName, features })
+    }
+    const seen = new Set<string>()
+    for (const shot of shots) {
+      const name = (shot.speaker ?? '').trim()
+      if (!name || name === '未知' || name === '旁白' || seen.has(name)) continue
+      const features = featuresOf('character', name)
+      if (!features) continue
+      seen.add(name)
+      out.push({ order: out.length + 1, kind: 'character', name, features })
+    }
+    return out
+  }
+
+  /** 无 audioRefsFor 注入时的兜底：按镜头顺序取有音色样本的说话人。 */
+  function fallbackAudio(ctx: RenderContext, shots: ShotRow[]): PromptAudioRef[] {
+    let voiced = new Set<string>()
+    try {
+      const rows = ctx.db
+        .prepare('SELECT character_id FROM voice_profile WHERE sample_path IS NOT NULL')
+        .all() as { character_id: string }[]
+      voiced = new Set(rows.map((row) => String(row.character_id)))
+    } catch {
+      voiced = new Set()
+    }
+    const seen = new Set<string>()
+    const out: PromptAudioRef[] = []
+    for (const shot of shots) {
+      const name = (shot.speaker ?? '').trim()
+      if (!name || name === '未知' || name === '旁白' || seen.has(name) || !voiced.has(name)) continue
+      seen.add(name)
+      out.push({ characterName: name })
+    }
+    return out
+  }
+
+  function characterAppearanceOf(ctx: RenderContext, name: string): string {
+    try {
+      const row = ctx.db.prepare('SELECT appearance FROM character WHERE name = ? LIMIT 1').get(name) as
+        | { appearance: string | null }
+        | undefined
+      return trimSentence(row?.appearance ?? '')
+    } catch {
+      return ''
+    }
+  }
+
+  function promptTextOf(features: Record<string, unknown>): string {
+    const value = features['prompt']
+    return typeof value === 'string' ? trimSentence(value) : ''
+  }
+
+  /** 段内第 1 镜是否全景/建立镜：是则场景图同时充当 Shot 1 构图锚点。 */
+  function isEstablishingShot(shot: ShotRow | undefined): boolean {
+    if (!shot) return false
+    if (/全景|远景|大全/.test(String(shot.size ?? ''))) return true
+    return /全景|空镜|环境|建立/.test(String(shot.visual ?? ''))
+  }
+
+  /** 生成 MiniMax-H3 六段式提示词的六个槽位变量。 */
+  function buildSixSegmentVars(
+    ctx: RenderContext,
+    seg: Record<string, unknown>,
+    shots: ShotRow[]
+  ): Record<string, string> {
+    const refInput = { projectPath: ctx.projectPath, segmentNo: Number(seg['no']), episodeId: ctx.episodeId }
+    let refs: PromptRefInfo[]
+    if (deps.referencesFor) {
+      try {
+        refs = deps.referencesFor(refInput)
+      } catch {
+        refs = fallbackRefs(ctx, seg, shots)
+      }
+    } else {
+      refs = fallbackRefs(ctx, seg, shots)
+    }
+    refs = refs.map((ref, index) => ({ ...ref, kind: normalizeRefKind(ref.kind), order: index + 1 }))
+
+    let audioNames: string[]
+    if (deps.audioRefsFor) {
+      try {
+        audioNames = deps.audioRefsFor(refInput).map((item) => item.characterName)
+      } catch {
+        audioNames = fallbackAudio(ctx, shots).map((item) => item.characterName)
+      }
+    } else {
+      audioNames = fallbackAudio(ctx, shots).map((item) => item.characterName)
+    }
+    const audioOrder = new Map<string, number>()
+    for (const name of audioNames) {
+      const key = name.trim()
+      if (key && !audioOrder.has(key)) audioOrder.set(key, audioOrder.size + 1)
+    }
+
+    const characters = refs.filter((ref) => ref.kind === 'character')
+    const sceneRef = refs.find((ref) => ref.kind === 'scene') ?? null
+    const props = refs.filter((ref) => ref.kind === 'prop')
+
+    // 说话人编号：先按 manifest 里角色顺序 S1/S2…，台词里出现的新说话人顺延补号，整段稳定。
+    const speakerNo = new Map<string, number>()
+    let speakerCounter = 0
+    const ensureSpeaker = (name: string): number => {
+      const key = name.trim()
+      const existing = speakerNo.get(key)
+      if (existing !== undefined) return existing
+      const next = ++speakerCounter
+      speakerNo.set(key, next)
+      return next
+    }
+    for (const character of characters) ensureSpeaker(character.name)
+    for (const shot of shots) {
+      const name = (shot.speaker ?? '').trim()
+      if (name && name !== '未知') ensureSpeaker(name)
+    }
+
+    const refLegend = refs.map((ref) => `@图片${ref.order} = ${refKindLabel(ref.kind)}「${ref.name}」`).join('\n')
+
+    const subjectLines: string[] = []
+    let subjectIndex = 0
+    for (const character of characters) {
+      subjectIndex++
+      const speaker = ensureSpeaker(character.name)
+      const appearance =
+        characterAppearanceOf(ctx, character.name) || promptTextOf(character.features) || '外形以参考图为准'
+      subjectLines.push(
+        `<Subject ${subjectIndex}> ${character.name}（S${speaker}），${appearance}。脸、发型、服装全部来自 <Picture ${character.order}>。`
+      )
+      const audioNo = audioOrder.get(character.name.trim())
+      if (audioNo) {
+        subjectLines.push(`<Audio ${audioNo}> (S${speaker}) 的音色参考，声线完全复制该音频。`)
+      }
+    }
+    if (sceneRef) {
+      subjectIndex++
+      const layout = promptTextOf(sceneRef.features) || '场景布局与陈设以参考图为准'
+      subjectLines.push(`<Subject ${subjectIndex}> ${sceneRef.name}：${layout}。来自 <Picture ${sceneRef.order}>。`)
+      if (isEstablishingShot(shots[0])) {
+        subjectLines.push(`<Picture ${sceneRef.order}> 同时作为 [Shot 1] 的构图锚点，首帧复刻该构图。`)
+      }
+    }
+    for (const prop of props) {
+      subjectIndex++
+      const usage = promptTextOf(prop.features) || '按参考图使用'
+      subjectLines.push(`<Subject ${subjectIndex}> ${prop.name}，来自 <Picture ${prop.order}>；${usage}。`)
+    }
+    const subjectDefinitions = subjectLines.join('\n')
+
+    // summary：时长 + 镜数 + 切数 + 三段式概述（每镜取首句/首分句概括，不写台词）+ 节奏。
+    const shotCount = shots.length
+    const cutCount = Math.max(0, shotCount - 1)
+    const durationSec = Number(seg['requested_sec'] ?? 0)
+    const overview = shots
+      .map((shot) => {
+        const visual = trimSentence(shot.visual)
+        const firstClause = visual.split(/[；;。]/)[0]?.trim() || visual
+        return firstClause.length > 60 ? firstClause.slice(0, 60) : firstClause
+      })
+      .filter((item) => item)
+      .join('，')
+    const genre = String(seg['genre'] ?? 'drama')
+    const rhythm = genre === 'action' ? 'fast' : 'normal'
+    const summary = `${fmtSec(durationSec)}秒${shotCount}镜${cutCount}切。${overview ? `${overview}。` : ''}每镜开头动作立即开始，不留空镜；硬切，禁止叠化；节奏${rhythm}。`
+
+    // retention_analysis：视觉用 fully_preserved，音频用 fully_copy（两套标记不混用）。
+    const retentionParts: string[] = []
+    for (const ref of refs) {
+      if (ref.kind === 'character') retentionParts.push(`<Picture ${ref.order}> 的脸与服装 fully_preserved；`)
+      else if (ref.kind === 'scene')
+        retentionParts.push(`<Picture ${ref.order}> 的物件布局 fully_preserved；场景布局 fully_preserved；`)
+      else retentionParts.push(`<Picture ${ref.order}> 的外观 fully_preserved；`)
+    }
+    for (const character of characters) {
+      const audioNo = audioOrder.get(character.name.trim())
+      if (audioNo) retentionParts.push(`<Audio ${audioNo}> 音色 fully_copy；`)
+    }
+    for (const character of characters) {
+      if (audioOrder.has(character.name.trim())) continue
+      const speaker = ensureSpeaker(character.name)
+      const gender = /女/.test(characterAppearanceOf(ctx, character.name) || promptTextOf(character.features)) ? '女' : '男'
+      retentionParts.push(`(S${speaker}) 无参考音频，用自然成年${gender}声，片内保持一致。`)
+    }
+    const retentionAnalysis = retentionParts.join('')
+
+    // shotList：每镜一行；第 2 镜起加硬切时间码。
+    let cursor = 0
+    const shotLines = shots.map((shot, index) => {
+      const duration = Number(shot.dur_sec) || 0
+      const start = cursor
+      const end = cursor + duration
+      cursor = end
+      const prefix = index === 0 ? `[Shot ${index + 1}] ` : `At ${fmtTimecode(start)} 硬切 [Shot ${index + 1}] `
+      const size = shot.size ?? '中景'
+      let line = `${prefix}${fmtSec(start)}–${fmtSec(end)}s ${size}：${trimSentence(shot.visual)}。镜头 ${cameraThreePiece(shot.camera)}。`
+      if (shot.line) {
+        const speakerName = (shot.speaker ?? '').trim() || '旁白'
+        const speaker = ensureSpeaker(speakerName)
+        const audioNo = audioOrder.get(speakerName)
+        const audioPart = audioNo ? `以 <Audio ${audioNo}> 的音色、` : ''
+        line += `约${fmtSec(start)}s (S${speaker}) ${audioPart}${toneOf(shot.line_kind)}说 <d>[Chinese] ${shot.line}</d>`
+      }
+      return line
+    })
+    const shotList = shotLines.join('\n')
+
+    const sounds = [...new Set(shots.map((shot) => (shot.sound ?? '').trim()).filter((item) => item))]
+    const soundscape = sounds.length ? `${sounds.join('、')}。` : '室内安静，衣物摩擦声。'
+
+    return {
+      refLegend,
+      subjectDefinitions,
+      summary,
+      retentionAnalysis,
+      shotList,
+      soundscape,
+      music: '无。'
+    }
+  }
+
   /** 把一段的镜头列表渲染成提示词、落盘并写一条 prompt_rev。 */
   function writeSegmentRender(ctx: RenderContext, seg: Record<string, unknown>, shots: ShotRow[]): { file: string; no: number; text: string } {
+    const isSixSegment = ctx.body.includes('{{subjectDefinitions}}')
     const rendered = renderPrompt(ctx.body, {
       aspect: ctx.aspect,
       refImages: '（生成时按实际参考图清单填入）',
@@ -474,13 +806,16 @@ export function createPromptService(deps: {
       tailOutSec: String(seg['tail_out_sec'] ?? 0.5),
       shotList: shotListText(shots, ctx.narratorAliases),
       dialogueLines: dialogueText(shots, ctx.narratorAliases),
-      styleNotes: ''
+      styleNotes: '',
+      ...(isSixSegment ? buildSixSegmentVars(ctx, seg, shots) : {})
     })
     if (rendered.missing.length) {
       throw appError('validate', 'VALIDATION', `模板缺少变量：${rendered.missing.join(', ')}`)
     }
 
-    const text = `${rendered.text.trimEnd()}\n`
+    // 新版六段式才做黑名单过滤，避免影响其他模板既有输出。
+    const finalText = isSixSegment ? applyBlacklist(rendered.text) : rendered.text
+    const text = `${finalText.trimEnd()}\n`
     const segNo = Number(seg['no'])
     const file = promptFile(ctx.projectPath, ctx.fileTag, segNo)
     writeFileSync(file, text, 'utf-8')

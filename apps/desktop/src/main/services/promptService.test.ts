@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { createScriptService } from './scriptService'
 import { createStoryboardService } from './storyboardService'
-import { createPromptService } from './promptService'
+import { createPromptService, applyBlacklist } from './promptService'
 import { appError } from '@dc/contracts'
 import type { LlmRequest, Result } from '@dc/contracts'
 
@@ -57,7 +57,7 @@ describe('promptService', () => {
     const r = svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
     expect(r.segments.length).toBeGreaterThan(0)
     const text = r.segments[0]!.text
-    expect(text).toContain('0.0–5.0s')
+    expect(text).toContain('0–5s')
     expect(text).toContain('小明起身')
     expect(text).not.toContain('{{')
     expect(existsSync(r.files[0]!)).toBe(true)
@@ -83,14 +83,15 @@ describe('promptService', () => {
     const r = svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
     const text = r.segments[0]!.text
 
-    expect(text).toContain('（开口 · 口型匹配）')
-    expect(text).toContain('（旁白 · 画外 · 画面人物不开口）')
-    expect(text).toContain('（内心独白 · 画外 · 不说话不开口）')
+    expect(text).toContain('<d>[Chinese] 走。</d>')
+    expect(text).toContain('<d>[Chinese] 五年后</d>')
+    expect(text).toContain('<d>[Chinese] 我不能再等了</d>')
 
     const lineOf = (label: string): string => text.split('\n').find((l) => l.includes(label)) ?? ''
-    expect(lineOf('五年后')).toContain('（旁白 · 画外 · 画面人物不开口）')
-    expect(lineOf('我不能再等了')).toContain('（内心独白 · 画外 · 不说话不开口）')
-    expect(lineOf('走。')).toContain('（开口 · 口型匹配）')
+    expect(lineOf('走。')).toMatch(/\(S\d+\)/)
+    expect(lineOf('走。')).not.toContain('画外')
+    expect(lineOf('五年后')).toContain('画外')
+    expect(lineOf('我不能再等了')).toContain('画外')
     // 旁白/心声都不能再写口型幅度
     for (const label of ['五年后', '那天的雨很大', '我不能再等了', '（心声）他早就变了']) {
       expect(lineOf(label)).not.toContain('口型幅度')
@@ -321,7 +322,7 @@ describe('promptService', () => {
     const svc = createPromptService({ getDb: (p) => projects.getDb(p), templatesDir })
     svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
     const before = svc.list({ projectPath: project.path })[0]!
-    const after = before.text.replace(/（开口 · 口型匹配）：<d>走。<\/d>/, '')
+    const after = before.text.replace(/<d>\[Chinese\] 走。<\/d>/, '')
     expect(after).not.toBe(before.text)
     const llm = {
       completeJson: async (): Promise<{ ok: false; error: ReturnType<typeof appError> }> => ({
@@ -430,5 +431,97 @@ describe('promptService', () => {
     svc.deleteRev({ projectPath: project.path, no: 1, rev: 1 })
     expect(() => svc.deleteRev({ projectPath: project.path, no: 1, rev: 3 })).toThrowError(/不能删到 0 版/)
     projects.close({ path: project.path })
+  })
+})
+
+describe('minimax-h3 六段式渲染', () => {
+  const CONSTRAINT = '画面中没有任何字幕、台词字幕、标题、水印、logo；不新增任何文字元素；场景原有招牌、价签、包装文字保持参考图原样，不特写；对白只出声，不显示字幕。No subtitles, no captions, no on-screen text, no watermark.'
+
+  function prepare(projects: ReturnType<typeof createProjectService>, project: { path: string }) {
+    const db = projects.getDb(project.path) as import('node:sqlite').DatabaseSync
+    const seg = db.prepare('SELECT id FROM segment ORDER BY no LIMIT 1').get() as { id: string }
+    db.prepare(
+      "UPDATE shot SET dur_sec = 4, size = '近景', camera = '推', visual = '小明起身', line = '走。', speaker = '小明', line_kind = 'dialogue', sound = '脚步轻响' WHERE segment_id = ? AND no = 1"
+    ).run(seg.id)
+    const insert = db.prepare(
+      'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    insert.run('s2', seg.id, 2, 3, '近景', '缓慢推近', '像短剧一样转身', '这是短剧台词', '小红', 'dialogue', '纸袋窸窣声')
+    insert.run('s3', seg.id, 3, 3, '中景', '正面固定', '小明停在原地', null, null, null, '室内安静')
+    return db
+  }
+
+  function serviceWithRefs(projects: ReturnType<typeof createProjectService>) {
+    return createPromptService({
+      getDb: (p) => projects.getDb(p),
+      templatesDir,
+      referencesFor: () => [
+        { order: 1, kind: 'scene', name: '客厅', features: { prompt: '旧布艺沙发、木质茶几与两只泡面碗' } },
+        { order: 2, kind: 'character', name: '小明', features: { prompt: '三十岁男性，短寸头，深灰旧夹克' } }
+      ],
+      audioRefsFor: () => [{ characterName: '小明' }]
+    })
+  }
+
+  it('第一行就是约束块原文', async () => {
+    const { projects, project } = await setup()
+    prepare(projects, project)
+    const svc = serviceWithRefs(projects)
+    const r = svc.render({ projectPath: project.path, styleId: 'minimax-h3' })
+    const firstLine = r.segments[0]!.text.split('\n')[0]!
+    expect(firstLine).toBe(CONSTRAINT)
+    projects.close({ path: project.path })
+  })
+
+  it('六段齐全且顺序正确，含 Picture/Subject/(S1)', async () => {
+    const { projects, project } = await setup()
+    prepare(projects, project)
+    const svc = serviceWithRefs(projects)
+    const text = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
+    const labels = ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music: 无。']
+    let last = -1
+    for (const label of labels) {
+      const at = text.indexOf(label)
+      expect(at, `缺少段 ${label}`).toBeGreaterThan(-1)
+      expect(at, `段顺序错 ${label}`).toBeGreaterThan(last)
+      last = at
+    }
+    expect(text).toContain('<Picture 1>')
+    expect(text).toContain('<Picture 2>')
+    expect(text).toContain('<Subject 1>')
+    expect(text).toContain('(S1)')
+    projects.close({ path: project.path })
+  })
+
+  it('第 2 镜起有硬切时间码，含三件套与固定镜', async () => {
+    const { projects, project } = await setup()
+    prepare(projects, project)
+    const svc = serviceWithRefs(projects)
+    const text = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
+    const shotLines = text.split('\n').filter((l) => l.includes('[Shot '))
+    expect(shotLines).toHaveLength(3)
+    expect(shotLines[1]!.startsWith('At 00:04.000 硬切 [Shot 2]')).toBe(true)
+    expect(shotLines[2]!.startsWith('At 00:07.000 硬切 [Shot 3]')).toBe(true)
+    expect(text).toContain('with medium amplitude at medium speed')
+    expect(text).toContain('fixed camera')
+    projects.close({ path: project.path })
+  })
+
+  it('黑名单替换 visual 里的「短剧」，但不动 <d> 台词', async () => {
+    const { projects, project } = await setup()
+    prepare(projects, project)
+    const svc = serviceWithRefs(projects)
+    const text = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
+    // 台词原文保留
+    expect(text).toContain('<d>[Chinese] 这是短剧台词</d>')
+    // visual 中的「短剧」被替换
+    expect(text).not.toContain('像短剧一样转身')
+    expect(text).toContain('像写实质感一样转身')
+    projects.close({ path: project.path })
+  })
+
+  it('applyBlacklist 覆盖四个词且跳过台词', () => {
+    expect(applyBlacklist('电影 电视剧 短剧 预告片')).toBe('写实质感 写实质感 写实质感 写实质感')
+    expect(applyBlacklist('<d>[Chinese] 这是短剧</d> 短剧画面')).toBe('<d>[Chinese] 这是短剧</d> 写实质感画面')
   })
 })

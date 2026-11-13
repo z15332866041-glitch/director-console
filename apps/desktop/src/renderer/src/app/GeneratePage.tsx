@@ -14,7 +14,6 @@ import { useEpisode } from './EpisodeContext'
 import {
   buildSegmentCards,
   cardHint,
-  formatElapsed,
   filterSegmentCards,
   SEG_FILTERS,
   STATE_BADGE,
