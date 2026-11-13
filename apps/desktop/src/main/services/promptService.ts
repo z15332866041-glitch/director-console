@@ -736,7 +736,7 @@ export function createPromptService(deps: {
       .filter((item) => item)
       .join('，')
     const genre = String(seg['genre'] ?? 'drama')
-    const rhythm = genre === 'action' ? 'fast' : 'normal'
+    const rhythm = genre === 'action' ? '偏快' : '正常'
     const summary = `${fmtSec(durationSec)}秒${shotCount}镜${cutCount}切。${overview ? `${overview}。` : ''}每镜开头动作立即开始，不留空镜；硬切，禁止叠化；节奏${rhythm}。`
 
     // retention_analysis：视觉用 fully_preserved，音频用 fully_copy（两套标记不混用）。

@@ -374,6 +374,46 @@ describe('assetService', () => {
     projects.close({ path: project.path })
   })
 
+  it('重要度排序：场景 → 人物（主角优先）→ 道具；道具永远排最后', async () => {
+    const { projects, project, assets } = await setup()
+    const db = dbOf(projects, project)
+    const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+    const addChar = (name: string, importance: string): void => {
+      db.prepare('INSERT INTO character (id, project_id, name, aliases, importance) VALUES (?, ?, ?, ?, ?)').run(
+        `c-${name}`,
+        pid,
+        name,
+        '[]',
+        importance
+      )
+    }
+    seedAsset(projects, project, 'scene', '客厅')
+    setScene(projects, project, '客厅')
+    seedAsset(projects, project, 'prop', '手电')
+    seedAsset(projects, project, 'prop', '牛皮纸袋')
+    seedAsset(projects, project, 'character', '保安')
+    seedAsset(projects, project, 'character', '赵建飞')
+    addChar('保安', 'npc')
+    addChar('赵建飞', 'lead')
+    addShot(projects, project, '保安', 2)
+    addShot(projects, project, '赵建飞', 3)
+    // 提示词里道具出现得更早，但排序不能因此压过人物
+    setPrompt(projects, project, '手电和牛皮纸袋在桌上，赵建飞与保安对视。')
+
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
+    const kinds = m.refs.map((r) => (r.source ?? '').split(':')[0]!.replace('手动', 'manual'))
+    expect(kinds[0]).toBe('场景')
+    expect(m.refs[0]!.name).toBe('客厅')
+    // 主角排在 npc 之前
+    const charNames = m.refs.filter((r) => (r.source ?? '').startsWith('角色:')).map((r) => r.name)
+    expect(charNames[0]).toBe('赵建飞')
+    // 所有道具都排在所有人物之后
+    const firstPropIdx = kinds.findIndex((k) => k === '道具')
+    const lastCharIdx = kinds.map((k, i) => (k === '角色' ? i : -1)).reduce((a, b) => Math.max(a, b), -1)
+    expect(firstPropIdx).toBeGreaterThan(lastCharIdx)
+    projects.close({ path: project.path })
+  })
+
   it('Seedance 2.5 档案允许 30 张参考图', async () => {
     const { projects, project, assets } = await setup()
     const db = dbOf(projects, project)
