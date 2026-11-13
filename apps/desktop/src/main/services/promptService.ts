@@ -727,19 +727,33 @@ export function createPromptService(deps: {
     const shotCount = shots.length
     const cutCount = Math.max(0, shotCount - 1)
     const durationSec = Number(seg['requested_sec'] ?? 0)
-    const overview = shots
+    const clauses = shots
       .map((shot) => {
         const visual = trimSentence(shot.visual)
         const firstClause = visual.split(/[；;。]/)[0]?.trim() || visual
-        return firstClause.length > 60 ? firstClause.slice(0, 60) : firstClause
+        return firstClause.length > 40 ? firstClause.slice(0, 40) : firstClause
       })
       .filter((item) => item)
-      .join('，')
+    // 三段式：进场建立 / 发展对话 / 转折收尾；镜少时按数量均分，不硬凑
+    const cut1 = Math.ceil(clauses.length / 3)
+    const cut2 = Math.ceil((clauses.length * 2) / 3)
+    const groups =
+      clauses.length <= 1
+        ? [clauses]
+        : clauses.length === 2
+          ? [[clauses[0]!], [clauses[1]!]]
+          : [clauses.slice(0, cut1), clauses.slice(cut1, cut2), clauses.slice(cut2)]
+    const stageWords = ['一段', '二段', '三段']
+    const overview = groups
+      .filter((g) => g.length > 0)
+      .map((g, i) => `${stageWords[i] ?? ''}${g.join('，')}`)
+      .join('；')
     const genre = String(seg['genre'] ?? 'drama')
     const rhythm = genre === 'action' ? '偏快' : '正常'
-    const summary = `${fmtSec(durationSec)}秒${shotCount}镜${cutCount}切。${overview ? `${overview}。` : ''}每镜开头动作立即开始，不留空镜；硬切，禁止叠化；节奏${rhythm}。`
+    const stageCount = overview.includes('二段') ? '三段' : '一段'
+    const summary = `${fmtSec(durationSec)}秒${stageCount}${shotCount}镜${cutCount}切。${overview ? `${overview}。` : ''}每镜开头动作立即开始，不留空镜；硬切，禁止叠化；节奏${rhythm}。`
 
-    // retention_analysis：视觉用 fully_preserved，音频用 fully_copy（两套标记不混用）。
+    // retention_analysis：与实测模板一致，视觉/音色都写 fully_preserved。
     const retentionParts: string[] = []
     for (const ref of refs) {
       if (ref.kind === 'character') retentionParts.push(`<Picture ${ref.order}> 的脸与服装 fully_preserved；`)
@@ -749,7 +763,7 @@ export function createPromptService(deps: {
     }
     for (const character of characters) {
       const audioNo = audioOrder.get(character.name.trim())
-      if (audioNo) retentionParts.push(`<Audio ${audioNo}> 音色 fully_copy；`)
+      if (audioNo) retentionParts.push(`<Audio ${audioNo}> 音色 fully_preserved；`)
     }
     for (const character of characters) {
       if (audioOrder.has(character.name.trim())) continue
@@ -768,7 +782,8 @@ export function createPromptService(deps: {
       cursor = end
       const prefix = index === 0 ? `[Shot ${index + 1}] ` : `At ${fmtTimecode(start)} 硬切 [Shot ${index + 1}] `
       const size = shot.size ?? '中景'
-      let line = `${prefix}${fmtSec(start)}–${fmtSec(end)}s ${size}：${trimSentence(shot.visual)}。镜头 ${cameraThreePiece(shot.camera)}。`
+      const anchor = index === 0 && sceneRef && isEstablishingShot(shot) ? `复刻 <Picture ${sceneRef.order}> 构图，` : ''
+      let line = `${prefix}${fmtSec(start)}–${fmtSec(end)}s ${size}：${anchor}${trimSentence(shot.visual)}。镜头 ${cameraThreePiece(shot.camera)}。`
       if (shot.line) {
         const speakerName = (shot.speaker ?? '').trim() || '旁白'
         const speaker = ensureSpeaker(speakerName)

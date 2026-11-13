@@ -427,8 +427,34 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     return () => window.clearInterval(timer)
   }, [tasks])
 
+  /**
+   * 旧模板提示词（含「> 来源：」或「## 素材定义」等说明段）会被模型当台词念出来。
+   * 生成前检测到就按当前模板重新渲染一次，避免再出乱码语音。
+   */
+  const ensureFreshPrompt = async (no: number): Promise<string> => {
+    const current = prompts[no] ?? ''
+    const stale = /(^|\n)\s*>\s*来源：|##\s*素材定义|##\s*保留关系/.test(current)
+    if (!stale) return current
+    const list = await window.dc.prompt.list({ projectPath, ...epScope })
+    const row = list.ok ? list.data.find((item) => item.no === no) : undefined
+    const styleId = row?.styleId ?? 'minimax-h3'
+    const rendered = await window.dc.prompt.render({ projectPath, ...epScope, styleId, no })
+    if (!rendered.ok) {
+      toast.error(`旧提示词重新渲染失败：${rendered.error.code}: ${rendered.error.message}`)
+      return current
+    }
+    const fresh = await window.dc.prompt.list({ projectPath, ...epScope })
+    const text = fresh.ok ? (fresh.data.find((item) => item.no === no)?.text ?? '') : ''
+    if (text) {
+      setPrompts((prev) => ({ ...prev, [no]: text }))
+      toast.info(`第 ${no} 段提示词是旧模板，已按新六段式重新渲染`)
+      return text
+    }
+    return current
+  }
+
   const generateOne = async (card: SegmentCard): Promise<void> => {
-    const text = prompts[card.no]
+    const text = await ensureFreshPrompt(card.no)
     if (!text) {
       toast.warn('该段还没有提示词，先到「提示词」页渲染')
       return
@@ -536,7 +562,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       } else toast.error(`${r.error.code}: ${r.error.message}`)
       return
     }
-    const text = prompts[card.no]
+    const text = await ensureFreshPrompt(card.no)
     if (!text) {
       toast.warn('该段还没有提示词，先到「提示词」页渲染')
       return

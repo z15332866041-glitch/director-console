@@ -1,5 +1,3 @@
-> 来源：Doubao Seedance 2.5 提示词指南 https://docs.volcengine.com/docs/ark/seedance-2-5-prompt-guide ｜ 模板版本 2026-11
-
 ## 参考素材映射
 
 - 画幅 {{aspect}}；参考图按上传顺序写成“图片1”“图片2”，不使用 @ 语法，编号与上传顺序一致。

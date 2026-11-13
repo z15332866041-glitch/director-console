@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, Menu, dialog, net, protocol, safeStorage, session, shell } from 'electron'
 import { appError } from '@dc/contracts'
 import { existsSync , readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import { join, isAbsolute, extname } from 'node:path'
 import { initLogger, log } from './log/logger'
 import { registerAppChannels } from './ipc/register'
@@ -817,7 +818,17 @@ ${lessons}`
         const ext = abs.split('.').pop()?.toLowerCase() ?? ''
         const mime =
           ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : ext === 'mp4' ? 'video/mp4' : ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg' : 'application/octet-stream'
-        return new Response(readFileSync(abs), { headers: { 'content-type': mime } })
+        // 视频/音频按 Range 请求时交给 file:// 加载器（天然支持 206），避免整文件返回导致预览卡顿；
+        // 图片等普通请求仍走原来的 readFileSync，行为不变。
+        const range = req.headers.get('range')
+        if (range) {
+          const upstream = await net.fetch(pathToFileURL(abs).toString(), { headers: { range } })
+          const headers = new Headers(upstream.headers)
+          headers.set('content-type', mime)
+          headers.set('accept-ranges', 'bytes')
+          return new Response(upstream.body, { status: upstream.status, headers })
+        }
+        return new Response(readFileSync(abs), { headers: { 'content-type': mime, 'accept-ranges': 'bytes' } })
       } catch (e) {
         return new Response(String(e), { status: 500 })
       }
