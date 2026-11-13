@@ -387,6 +387,7 @@ export function createStoryboardFrameService(deps: {
             kind: 'generated',
             name: `分镜-段${String(info.segmentNo).padStart(2, '0')}-镜${info.shotNo}`,
             subdir: '分镜',
+            size: '2K',
             ratio,
             provider
           })

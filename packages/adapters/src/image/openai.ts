@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, extname } from 'node:path'
 import { appError, err, ok } from '@dc/contracts'
 import type { Result } from '@dc/contracts'
 
@@ -37,6 +37,13 @@ interface BuiltRequest {
 export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
   const fetchImpl = opts.fetchImpl ?? fetch
 
+  /** 参考图转 Data URI：Agnes 图生图只认 URL 或 Data URI Base64 */
+  function dataUri(filePath: string): string {
+    const ext = extname(filePath).toLowerCase()
+    const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png'
+    return `data:${mime};base64,${readFileSync(filePath).toString('base64')}`
+  }
+
   /**
    * 拼请求体。size 与 ratio 至少给一个：
    * - 默认按精确尺寸发（size）；
@@ -45,6 +52,23 @@ export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
   function buildRequest(refs: string[], prompt: string, size: string | undefined, ratio: string | undefined): BuiltRequest {
     const base = opts.baseUrl.replace(/\/$/, '')
     const headers: Record<string, string> = { authorization: `Bearer ${opts.apiKey}`, ...(opts.headers ?? {}) }
+    // Agnes（含 apihub 网关）的图生图不是 /images/edits，而是 /images/generations + image 数组：
+    // https://www.agnes-ai.cn/zh-Hans/docs/agnes-image-25-flash （image 为图生图/多图合成必填，支持 Data URI）
+    if (refs.length > 0 && /agnes-ai\.(com|cn)/.test(base)) {
+      headers['content-type'] = 'application/json'
+      return {
+        url: `${base}/images/generations`,
+        body: JSON.stringify({
+          model: opts.model,
+          prompt,
+          ...(size ? { size } : {}),
+          ...(ratio ? { ratio } : {}),
+          image: refs.slice(0, 9).map((ref) => dataUri(ref)),
+          extra_body: { response_format: 'b64_json' }
+        }),
+        headers
+      }
+    }
     if (refs.length > 0) {
       const form = new FormData()
       form.append('model', opts.model)
@@ -80,11 +104,6 @@ export function createOpenAiImage(opts: OpenAiImageOptions): ImageProvider {
       const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 120_000)
       try {
         const refs = req.references ?? []
-        if (refs.length > 0 && /apihub\.agnes-ai\.com/.test(opts.baseUrl)) {
-          return err(
-            appError('validate', 'VALIDATION', 'Agnes 网关不支持图生图：请在设置切换为「Agnes（原生）」并填写 agnes-ai.cn 的 Key')
-          )
-        }
         const explicitSize = Boolean(req.size)
         let request = buildRequest(refs, req.prompt, req.size ?? opts.size ?? '1024x1024', req.ratio)
         let res = await fetchImpl(request.url, {

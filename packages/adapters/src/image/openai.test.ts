@@ -47,6 +47,31 @@ describe('openai image adapter', () => {
     expect(images).toBe(1)
   })
 
+  it('sends Agnes gateway refs to /images/generations with image data URIs (not /images/edits)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dc-img-agnes-'))
+    const ref = join(dir, 'a.png')
+    writeFileSync(ref, Buffer.from([1, 2, 3]))
+    let url = ''
+    let body: Record<string, unknown> = {}
+    const provider = createOpenAiImage({
+      baseUrl: 'https://apihub.agnes-ai.com/v1',
+      apiKey: 'k',
+      model: 'agnes-image-2.1-flash',
+      fetchImpl: (async (u: string, init?: RequestInit) => {
+        url = u
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return json({ data: [{ b64_json: Buffer.from('img').toString('base64') }] })
+      }) as unknown as typeof fetch
+    })
+    const r = await provider.generate({ prompt: '同一角色坐在门口', references: [ref], size: '2K', ratio: '16:9' })
+    expect(r.ok).toBe(true)
+    expect(url.endsWith('/images/generations')).toBe(true)
+    expect(Array.isArray(body['image'])).toBe(true)
+    expect(String((body['image'] as string[])[0])).toMatch(/^data:image\/png;base64,/)
+    expect(body['ratio']).toBe('16:9')
+    expect(body['extra_body']).toMatchObject({ response_format: 'b64_json' })
+  })
+
   it('falls back to the ratio parameter when the exact size is rejected', async () => {
     let calls = 0
     const bodies: Record<string, unknown>[] = []
