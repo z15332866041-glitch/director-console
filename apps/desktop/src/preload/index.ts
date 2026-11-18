@@ -246,6 +246,12 @@ const api = {
       prompt: string
       profileId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.generation.start, input),
+    /** 重跑前判断提示词是否改过（和上一版成片用的那份比） */
+    promptDrift: (input: {
+      projectPath: string
+      episodeId?: string
+      segmentNo: number
+    }): Promise<DcResult<unknown>> => invoke(IPC.generation.promptDrift, input),
     /** 分镜图单镜头生成：参考图 = 已确认分镜图 → 手选资产 */
     startShot: (input: {
       projectPath: string

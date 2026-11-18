@@ -75,6 +75,14 @@ export type GenerationExecutor = (task: {
     }
 >
 
+/** 提示词指纹：忽略空白与「@图片N = …」上传清单行（这两类每次生成都会按真实 manifest 重写，不算用户改动）。 */
+function promptFingerprint(text: string): string {
+  return text
+    .replace(/^@图片\d+ = .*$/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export interface GenerationService {
   enqueue(input: {
     projectPath: string
@@ -99,6 +107,18 @@ export interface GenerationService {
   rerun(input: { projectPath: string; id: string }): GenerationTask
   recover(input: { projectPath: string }): { interrupted: number }
   versions(input: { projectPath: string; episodeId?: string; segmentNo: number }): { file: string; version: number; bytes: number }[]
+  /**
+   * 重跑前判断提示词有没有改过：和「上一版成片实际用的那份」比。
+   * 没改过 → 直接重跑多半还是类似结果，UI 先提示去提示词页改，用户仍可继续。
+   */
+  promptDrift(input: { projectPath: string; episodeId?: string; segmentNo: number }): {
+    /** true = 提示词已改过（可直接重跑）；false = 与上一版相同 */
+    changed: boolean
+    /** 本段是否已有过生成任务；没有则无从比较，按「改了」处理 */
+    hasPrevious: boolean
+    lastVersion: number | null
+    currentRev: number | null
+  }
   runQueue(input: {
     projectPath: string
     /** 只跑该集排队的任务；不传 = 全项目队列（旧行为） */
@@ -387,8 +407,15 @@ export function createGenerationService(deps: {
           contentSec: effectiveTiming ? effectiveTiming.contentSec : Number(timing?.content_sec ?? 14)
         }
       )
+      // 记录本次用的是哪一版提示词：重跑前据此判断「提示词改过没有」，比正文比较可靠
+      const revRow = db
+        .prepare('SELECT rev, text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
+        .get(seg.id) as { rev: number; text: string } | undefined
+      const promptRev =
+        revRow && promptFingerprint(String(revRow.text)) === promptFingerprint(prompt) ? Number(revRow.rev) : null
       const request: Record<string, unknown> = {
         prompt: patchedPrompt,
+        ...(promptRev !== null ? { promptRev } : {}),
         references: resolvedRefs,
         // 生成快照：UI/测试可核对「剥离了几镜、剩余 shotList、重算后的段时长」
         shotList: shotListText(shotPlan.remainingList, narratorAliasesOf(db)),
@@ -516,6 +543,28 @@ export function createGenerationService(deps: {
         throw appError('validate', 'VALIDATION', '只有失败/取消的任务可重试')
       }
       db.prepare("UPDATE generation SET state = 'queued', error_code = NULL WHERE id = ?").run(id)
+    },
+
+    promptDrift({ projectPath, episodeId, segmentNo }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const ref = resolveSegmentRef(db, segmentNo, episodeId)
+      if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
+      const revRow = db.prepare('SELECT rev, text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1').get(ref.id) as
+        | { rev: number; text: string }
+        | undefined
+      const genRow = db
+        .prepare('SELECT version, request FROM generation WHERE segment_id = ? ORDER BY version DESC LIMIT 1')
+        .get(ref.id) as { version: number; request: string | null } | undefined
+      const currentRev = revRow ? Number(revRow.rev) : null
+      if (!genRow) {
+        return { changed: true, hasPrevious: false, lastVersion: null, currentRev }
+      }
+      const used = genRow.request ? (JSON.parse(String(genRow.request)) as Record<string, unknown>) : {}
+      // 只比正文内容，不比 rev 编号：点「重新渲染」不编辑也会新增 rev，用编号比会误判成「改过了」。
+      // 指纹忽略 @图片 清单行（每次按真实 manifest 重写）与空白差异。
+      const changed = promptFingerprint(String(revRow?.text ?? '')) !== promptFingerprint(String(used['prompt'] ?? ''))
+      return { changed, hasPrevious: true, lastVersion: Number(genRow.version), currentRev }
     },
 
     versions({ projectPath, episodeId, segmentNo }) {

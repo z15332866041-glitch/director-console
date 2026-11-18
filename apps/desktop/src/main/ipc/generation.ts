@@ -12,6 +12,12 @@ export function registerGenerationChannels(
   audit?: AuditService
 ): void {
   register(IPC.generation.list, project, ({ projectPath, episodeId }) => svc.list({ projectPath, episodeId }))
+  // 重跑前先问一句：本段提示词相对「上一版成片用的那份」改过没有
+  register(
+    IPC.generation.promptDrift,
+    project.extend({ segmentNo: z.number().int().positive() }),
+    ({ projectPath, episodeId, segmentNo }) => svc.promptDrift({ projectPath, ...(episodeId ? { episodeId } : {}), segmentNo })
+  )
   register(
     IPC.generation.start,
     project.extend({

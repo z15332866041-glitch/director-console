@@ -586,6 +586,10 @@ export interface DcApi {
     resume(input: { projectPath: string; id: string }): Promise<DcResultOrError<unknown>>
   }
   generation: {
+    /** 重跑前判断提示词改过没有：与上一版成片实际用的那份比 */
+    promptDrift(input: { projectPath: string; episodeId?: string; segmentNo: number }): Promise<
+      DcResultOrError<{ changed: boolean; hasPrevious: boolean; lastVersion: number | null; currentRev: number | null }>
+    >
     list(input: { projectPath: string; episodeId?: string }): Promise<
       DcResultOrError<
         {

@@ -342,4 +342,60 @@ describe('generationService', () => {
     expect(gen.list({ projectPath: project.path })).toHaveLength(0)
     projects.close({ path: project.path })
   })
+
+  it('promptDrift：没有历史任务时不提示「没改过」', async () => {
+    const { projects, project, gen } = await setup()
+    const d = gen.promptDrift({ projectPath: project.path, segmentNo: 1 })
+    expect(d.hasPrevious).toBe(false)
+    expect(d.changed).toBe(true)
+    projects.close({ path: project.path })
+  })
+
+  it('promptDrift：提示词与上一版相同 → changed=false（提示先去改）；改过 → true', async () => {
+    const { projects, project, gen } = await setup()
+    const db = projects.getDb(project.path)!
+    const segId = (db.prepare('SELECT id FROM segment WHERE no = 1').get() as { id: string }).id
+    const insertRev = (rev: number, text: string): void => {
+      db.prepare(
+        'INSERT INTO prompt_rev (id, segment_id, rev, text, skill_id, style_id, style_version, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(`rev-${rev}`, segId, rev, text, 'k', 'minimax-h3', '2026-11', 'render')
+    }
+
+    insertRev(1, '第一版正文')
+    gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: '第一版正文' })
+    expect(gen.promptDrift({ projectPath: project.path, segmentNo: 1 })).toMatchObject({
+      hasPrevious: true,
+      changed: false,
+      lastVersion: 1,
+      currentRev: 1
+    })
+
+    // 只「重新渲染」不编辑：内容没变，仍应判为「没改过」（rev 编号变了不算改动）
+    insertRev(2, '第一版正文')
+    expect(gen.promptDrift({ projectPath: project.path, segmentNo: 1 })).toMatchObject({ changed: false, currentRev: 2 })
+
+    // 真的改了正文 → 判为已改，可直接重跑
+    insertRev(3, '第二版正文（已改）')
+    expect(gen.promptDrift({ projectPath: project.path, segmentNo: 1 })).toMatchObject({ changed: true, currentRev: 3 })
+    projects.close({ path: project.path })
+  })
+
+  it('promptDrift：旧任务没记 promptRev 时按正文指纹比较（忽略 @图片 清单行差异）', async () => {
+    const { projects, project, gen } = await setup()
+    const db = projects.getDb(project.path)!
+    const segId = (db.prepare('SELECT id FROM segment WHERE no = 1').get() as { id: string }).id
+    db.prepare(
+      'INSERT INTO prompt_rev (id, segment_id, rev, text, skill_id, style_id, style_version, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('rev-1', segId, 1, '约束块\n\n@图片1 = 场景「客厅」\n正文A', 'k', 'minimax-h3', '2026-11', 'render')
+    const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: '约束块\n\n@图片1 = 场景「客厅」\n正文A' })
+    // 模拟旧版任务：request 里没有 promptRev，且 @图片 行被真实 manifest 重写过
+    db.prepare('UPDATE generation SET request = ? WHERE id = ?').run(
+      JSON.stringify({ prompt: '约束块\n\n@图片1 = 场景「客厅」（实测清单）\n正文A' }),
+      t.id
+    )
+    expect(gen.promptDrift({ projectPath: project.path, segmentNo: 1 }).changed).toBe(false)
+    db.prepare('UPDATE generation SET request = ? WHERE id = ?').run(JSON.stringify({ prompt: '约束块\n\n正文A 变了' }), t.id)
+    expect(gen.promptDrift({ projectPath: project.path, segmentNo: 1 }).changed).toBe(true)
+    projects.close({ path: project.path })
+  })
 })

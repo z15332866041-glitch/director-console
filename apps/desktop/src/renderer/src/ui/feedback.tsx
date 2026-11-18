@@ -144,15 +144,25 @@ export function Modal({
 interface ConfirmRequest {
   title: string
   message: string
+  /** 主按钮文案，默认「确认」 */
+  confirmText?: string
+  /** 次按钮文案，默认「取消」 */
+  cancelText?: string
+  /** 主按钮是否用危险色，默认 true；纯提示类确认传 false */
+  danger?: boolean
   resolve: (v: boolean) => void
 }
 
 let confirmState: ConfirmRequest | null = null
 const confirmListeners = new Set<(v: ConfirmRequest | null) => void>()
 
-export function confirmDialog(title: string, message: string): Promise<boolean> {
+export function confirmDialog(
+  title: string,
+  message: string,
+  opts?: { confirmText?: string; cancelText?: string; danger?: boolean }
+): Promise<boolean> {
   return new Promise((resolve) => {
-    confirmState = { title, message, resolve }
+    confirmState = { title, message, ...(opts ?? {}), resolve }
     for (const l of confirmListeners) l(confirmState)
   })
 }
@@ -180,10 +190,14 @@ export function ConfirmHost(): React.JSX.Element {
       footer={
         <>
           <button type="button" className="btn" onClick={() => finish(false)}>
-            取消
+            {req?.cancelText ?? '取消'}
           </button>
-          <button type="button" className="btn btn-danger" onClick={() => finish(true)}>
-            确认
+          <button
+            type="button"
+            className={req?.danger === false ? 'btn btn-primary' : 'btn btn-danger'}
+            onClick={() => finish(true)}
+          >
+            {req?.confirmText ?? '确认'}
           </button>
         </>
       }

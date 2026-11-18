@@ -568,6 +568,26 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       const go = await confirmDialog('本段没有参考图', '没有人设图/场景图，生成结果可能跑偏。仍然继续？')
       if (!go) return
     }
+    // 有上一版成片时先确认提示词改过没有：没改就提示先去改，用户仍可继续重跑
+    if (card.taskId) {
+      const drift = await window.dc.generation.promptDrift({
+        projectPath,
+        ...epScope,
+        segmentNo: card.no
+      })
+      if (drift.ok && drift.data.hasPrevious && !drift.data.changed) {
+        const last = drift.data.lastVersion
+        const go = await confirmDialog(
+          '提示词没改过',
+          `第 ${card.no} 段的提示词和上一版成片${last ? `（V${last}）` : ''}用的是同一份，直接重跑多半还是类似结果。建议先去「提示词」页改动，改完再回来重跑。`,
+          { confirmText: '继续重跑', cancelText: '先去改提示词', danger: false }
+        )
+        if (!go) {
+          location.hash = '#/prompt'
+          return
+        }
+      }
+    }
     const r = await window.dc.generation.start({
       projectPath,
       ...epScope,

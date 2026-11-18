@@ -130,6 +130,7 @@ export const IPC = {
     rerun: 'dc:generation:rerun',
     recover: 'dc:generation:recover',
     versions: 'dc:generation:versions',
+    promptDrift: 'dc:generation:promptDrift',
     openPath: 'dc:generation:openPath'
   },
   approval: {
