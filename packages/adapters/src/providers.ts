@@ -4,7 +4,7 @@ import { createOpenAiImage } from './image/openai'
 import { createAgnesImage } from './image/agnes'
 import type { ImageProvider } from './image/openai'
 import { createRunningHubClient } from './runninghub/client'
-import type { RunningHubClient } from './runninghub/client'
+import type { RunningHubClient, RunningHubOptions } from './runninghub/client'
 import { createMinimaxAudio } from './audio/minimax'
 import type { MinimaxAudioClient } from './audio/minimax'
 
@@ -229,6 +229,8 @@ export interface VideoAdapterOptions {
   apiKey: string
   headers?: Record<string, string>
   fetchImpl?: typeof fetch
+  /** 上游原始响应回调：把 code/msg/failedReason/taskId 落到日志，避免生成失败时无从排查 */
+  onRaw?: RunningHubOptions['onRaw']
 }
 
 export interface AudioAdapterOptions {

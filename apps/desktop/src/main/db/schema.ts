@@ -516,6 +516,17 @@ const SCENE_INFERENCE_SQL = `
 ALTER TABLE shot ADD COLUMN scene_index INTEGER;
 `
 
+/**
+ * 生成失败可追溯（v16）：
+ * - remote_task_id：RunningHub 返回的平台任务号。失败时也要留痕，否则后台按「生成记录」查不到，
+ *   因为 API 提交的任务不在网页手动生成记录里，只有 taskId 才能在 API 任务列表里定位。
+ * - raw_error：上游原始响应（code/msg/failedReason），替代「任务失败」四个字。
+ */
+const GENERATION_DIAGNOSTICS_SQL = `
+ALTER TABLE generation ADD COLUMN remote_task_id TEXT;
+ALTER TABLE generation ADD COLUMN raw_error TEXT;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'init', sql: INIT_SQL },
   { version: 2, name: 'usage_log', sql: USAGE_SQL },
@@ -538,5 +549,6 @@ export const MIGRATIONS: Migration[] = [
       backfillSegmentScenes(db)
     }
   },
-  { version: 15, name: 'shot_board', sql: SHOT_BOARD_SQL }
+  { version: 15, name: 'shot_board', sql: SHOT_BOARD_SQL },
+  { version: 16, name: 'generation_diagnostics', sql: GENERATION_DIAGNOSTICS_SQL }
 ]

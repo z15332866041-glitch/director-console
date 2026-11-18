@@ -36,6 +36,10 @@ export interface GenerationTask {
   errorMessage?: string | null
   elapsedMs?: number | null
   request: Record<string, unknown> | null
+  /** RunningHub 平台任务号（失败时也要有，才能去后台 API 任务列表定位） */
+  remoteTaskId?: string | null
+  /** 上游原始响应（code/msg/failedReason/taskId 的 JSON） */
+  rawError?: string | null
 }
 
 export interface GenerationCost {
@@ -57,8 +61,18 @@ export type GenerationExecutor = (task: {
   /** 单镜头任务：该镜头的 id / 镜号 / 时长；段任务为 undefined */
   shot?: { id: string; no: number; durSec: number }
 }) => Promise<
-  | { ok: true; file: string; cost?: GenerationCost; elapsedMs?: number }
-  | { ok: false; code: string; message: string; retryable?: boolean; cancelled?: boolean }
+  | { ok: true; file: string; cost?: GenerationCost; elapsedMs?: number; remoteTaskId?: string }
+  | {
+      ok: false
+      code: string
+      message: string
+      retryable?: boolean
+      cancelled?: boolean
+      /** 平台任务号：失败时也要落库，否则后台没有可检索的生成记录 */
+      remoteTaskId?: string
+      /** 上游原始响应，写入 generation.raw_error */
+      rawError?: string
+    }
 >
 
 export interface GenerationService {
@@ -317,6 +331,8 @@ export function createGenerationService(deps: {
       errorMessage: (row['error_message'] as string | null) ?? null,
       elapsedMs: row['elapsed_ms'] === null || row['elapsed_ms'] === undefined ? null : Number(row['elapsed_ms']),
       errorCode: (row['error_code'] as string | null) ?? null,
+      remoteTaskId: (row['remote_task_id'] as string | null) ?? null,
+      rawError: (row['raw_error'] as string | null) ?? null,
       request: row['request'] ? (JSON.parse(String(row['request'])) as Record<string, unknown>) : null
     }
   }
@@ -639,10 +655,10 @@ export function createGenerationService(deps: {
       // 带条件的 claim：取消可能发生在 pick 与 claim 之间，只允许 queued → running
       const claim = db.prepare("UPDATE generation SET state = 'running' WHERE id = ? AND state = 'queued'")
       const done = db.prepare(
-        "UPDATE generation SET state = 'done', file = ?, cost = ?, elapsed_ms = ? WHERE id = ? AND state = 'running'"
+        "UPDATE generation SET state = 'done', file = ?, cost = ?, elapsed_ms = ?, remote_task_id = COALESCE(?, remote_task_id) WHERE id = ? AND state = 'running'"
       )
       const fail = db.prepare(
-        "UPDATE generation SET state = 'failed', error_code = ?, error_message = ? WHERE id = ? AND state = 'running'"
+        "UPDATE generation SET state = 'failed', error_code = ?, error_message = ?, remote_task_id = COALESCE(?, remote_task_id), raw_error = ? WHERE id = ? AND state = 'running'"
       )
       const cancelStmt = db.prepare("UPDATE generation SET state = 'cancelled' WHERE id = ?")
       const stateStmt = db.prepare('SELECT state FROM generation WHERE id = ?')
@@ -699,11 +715,11 @@ export function createGenerationService(deps: {
             continue
           }
           if (result.ok) {
-            const written = done.run(result.file, result.cost ? JSON.stringify(result.cost) : null, result.elapsedMs ?? null, task.id)
+            const written = done.run(result.file, result.cost ? JSON.stringify(result.cost) : null, result.elapsedMs ?? null, result.remoteTaskId ?? null, task.id)
             if (Number(written.changes ?? 0) === 0 && isCancelled(task.id)) cancelled++
           } else {
             failed++
-            fail.run(result.code, result.message, task.id)
+            fail.run(result.code, result.message, result.remoteTaskId ?? null, result.rawError ?? null, task.id)
           }
         }
       }

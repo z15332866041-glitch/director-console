@@ -486,7 +486,31 @@ if (!gotLock) {
         baseUrl: cfg.videoBaseUrl,
         apiKey,
         headers: cfg.videoHeaders,
-        fetchImpl: net.fetch as unknown as typeof fetch
+        fetchImpl: net.fetch as unknown as typeof fetch,
+        // 逐字记录上游原始响应：失败时不再只剩「任务失败」，taskId/code/msg/failedReason 都留痕。
+        // 只保留排障必需字段，丢掉带签名的下载/WS URL，避免日志里泄露临时凭证。
+        onRaw: (evt) => {
+          const body = evt.body
+          let safe: unknown = body
+          if (body && typeof body === 'object' && !Array.isArray(body)) {
+            const b = body as Record<string, unknown>
+            safe = {
+              code: b['code'] ?? b['errorCode'] ?? null,
+              msg: b['msg'] ?? b['errorMessage'] ?? null,
+              status: b['status'] ?? null,
+              taskId: b['taskId'] ?? null,
+              errorMessages: b['errorMessages'] ?? null,
+              failedReason: b['failedReason'] ?? (b['data'] && typeof b['data'] === 'object' && !Array.isArray(b['data']) ? (b['data'] as Record<string, unknown>)['failedReason'] ?? null : null)
+            }
+          } else if (typeof body === 'string') {
+            safe = body.slice(0, 300)
+          }
+          log(evt.httpStatus >= 400 ? 'warn' : 'info', `RunningHub 上游响应: ${evt.step}`, {
+            httpStatus: evt.httpStatus,
+            path: evt.path,
+            body: safe
+          })
+        }
       })
     }
     registerAppFileChannels()

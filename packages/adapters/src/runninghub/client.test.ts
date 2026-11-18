@@ -90,6 +90,43 @@ describe('runninghub client', () => {
     if (!r.ok) expect(r.error.code).toBe('OOM')
   })
 
+  it('失败时保留上游原始码/消息，不再退化成「任务失败」', async () => {
+    let n = 0
+    const rawEvents: unknown[] = []
+    const c = createRunningHubClient({
+      ...base,
+      onRaw: (e) => rawEvents.push(e),
+      fetchImpl: (async () => {
+        n++
+        if (n === 1) return json({ code: 0, data: 'FAILED' })
+        // 平台把真实原因放在顶层 code/msg，而 data 里没有 failedReason（旧实现会吞掉）
+        return json({ code: 812, msg: '节点执行失败：LoadAudio 文件缺失', data: null })
+      }) as unknown as typeof fetch
+    })
+    const r = await c.waitFor('task-xyz', { intervalMs: 1, timeoutMs: 1000 })
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error.code).toBe('PROVIDER_ERROR')
+      expect(r.error.message).toContain('LoadAudio')
+      expect(r.error.cause).toContain('task-xyz')
+      expect(r.error.cause).toContain('812')
+    }
+    expect(rawEvents.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('createTask 失败时把原始响应放进 cause', async () => {
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async () => json({ taskId: '', status: 'FAILED', errorCode: '900', errorMessage: '工作流校验未通过', failedReason: { exception_message: 'node 33 length invalid' } })) as unknown as typeof fetch
+    })
+    const r = await c.createTask({ workflowId: 'w', nodeInfoList: [] })
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error.message).toContain('900')
+      expect(r.error.cause).toContain('node 33 length invalid')
+    }
+  })
+
   it('polls until success and reads outputs', async () => {
     let n = 0
     const c = createRunningHubClient({

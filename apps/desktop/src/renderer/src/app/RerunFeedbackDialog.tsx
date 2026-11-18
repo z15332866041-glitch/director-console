@@ -164,11 +164,7 @@ export function RerunFeedbackDialog({
 
   const runDirect = async (): Promise<void> => {
     if (!target) return
-    if (!canSubmit) {
-      toast.warn('先勾一个不满意项，或写清希望改成什么')
-      return
-    }
-    // 直接重抽不改提示词：由调用方执行重跑并在拿到新旧正文后落库反馈
+    // 直接重抽不强制填反馈：没填就按「未注明」落库，不挡重跑
     setError('')
     await onConfirmed({ mode: 'direct', text: '', feedbackId: '', feedback: payload() })
   }
@@ -200,7 +196,7 @@ export function RerunFeedbackDialog({
           </>
         ) : (
           <>
-            <Button type="button" variant="ghost" onClick={() => void runDirect()} disabled={busy !== null || !canSubmit}>
+            <Button type="button" variant="ghost" onClick={() => void runDirect()} disabled={busy !== null}>
               {busy === 'direct' ? '提交中…' : '不改提示词，直接重抽'}
             </Button>
             <Button type="button" variant="primary" onClick={() => void runAi()} disabled={busy !== null || !canSubmit}>

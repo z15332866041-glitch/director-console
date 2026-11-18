@@ -24,6 +24,10 @@ export interface GenTaskLike {
   errorCode: string | null
   errorMessage?: string | null
   elapsedMs?: number | null
+  /** RunningHub 平台任务号（可在后台 API 任务列表检索） */
+  remoteTaskId?: string | null
+  /** 上游原始失败响应 */
+  rawError?: string | null
 }
 
 export interface ApprovalLike {
@@ -42,6 +46,10 @@ export interface SegmentCard {
   taskId: string | null
   errorCode: string | null
   errorMessage: string | null
+  /** RunningHub 平台任务号 */
+  remoteTaskId?: string | null
+  /** 上游原始失败响应 */
+  rawError?: string | null
   elapsedMs?: number | null
   verdict: string | null
   note: string | null
@@ -133,6 +141,8 @@ export function buildSegmentCards(input: {
         taskId: latest?.id ?? null,
         errorCode: latest?.errorCode ?? null,
         errorMessage: latest?.errorMessage ?? null,
+        remoteTaskId: latest?.remoteTaskId ?? null,
+        rawError: latest?.rawError ?? null,
         elapsedMs: latest?.elapsedMs ?? null,
         queued: String(latest?.state ?? '') === 'queued',
         verdict,

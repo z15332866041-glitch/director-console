@@ -83,6 +83,27 @@ describe('generationService', () => {
     projects.close({ path: project.path })
   })
 
+  it('失败时把平台任务号与上游原始响应落库', async () => {
+    const { projects, project, gen } = await setup()
+    gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    const r = await gen.runQueue({
+      projectPath: project.path,
+      executor: async () => ({
+        ok: false,
+        code: 'PROVIDER_ERROR',
+        message: '平台返回错误',
+        remoteTaskId: '2122235635057250305',
+        rawError: '{"taskId":"2122235635057250305","code":805,"msg":"node failed"}'
+      })
+    })
+    expect(r.failed).toBe(1)
+    const row = gen.list({ projectPath: project.path })[0]
+    expect(row?.state).toBe('failed')
+    expect(row?.remoteTaskId).toBe('2122235635057250305')
+    expect(row?.rawError).toContain('node failed')
+    projects.close({ path: project.path })
+  })
+
   it('retries retryable failures with backoff', async () => {
     const { projects, project, gen } = await setup()
     gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })

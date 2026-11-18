@@ -308,7 +308,29 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
 
     if (isCancelled()) return cancelledResult
     const created = await deps.client.createTask({ workflowId: profile.workflow_id, nodeInfoList })
-    if (!created.ok) return { ok: false, code: created.error.code, message: created.error.message, retryable: created.error.retryable }
+    if (!created.ok) {
+      return {
+        ok: false,
+        code: created.error.code,
+        message: created.error.message,
+        retryable: created.error.retryable,
+        rawError: created.error.cause ?? created.error.message
+      }
+    }
+    // 任务一旦提交就把平台任务号写进日志：即使后续轮询/下载崩溃，也能凭它在
+    // RunningHub 后台「API 任务」里定位（API 提交的任务不出现在网页「生成记录」列表）。
+    const remoteTaskId = created.data
+    log('info', 'RunningHub 任务已提交', {
+      remoteTaskId,
+      segmentNo: task.segmentNo,
+      workflowId: profile.workflow_id,
+      nodeInfoCount: nodeInfoList.length
+    })
+    /** 把上游原始响应（含 taskId/code/msg/failedReason）随失败结果带回，供 generation.raw_error 落库 */
+    const diag = (error: { message: string; cause?: string }): { remoteTaskId: string; rawError: string } => ({
+      remoteTaskId,
+      rawError: error.cause ?? error.message
+    })
 
     // 等待期间每 2s 查一次取消标记：中断时调用 RunningHub cancel，取消成功不扣费
     let pollTimer: NodeJS.Timeout | null = null
@@ -331,13 +353,13 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       await deps.client.cancel(created.data)
       return cancelledResult
     }
-    if (!done.ok) return { ok: false, code: done.error.code, message: done.error.message, retryable: done.error.retryable }
+    if (!done.ok) return { ok: false, code: done.error.code, message: done.error.message, retryable: done.error.retryable, ...diag(done.error) }
     if (done.data.status === 'failed') {
       const msg = done.data.error ?? 'RunningHub 任务失败'
-      return { ok: false, code: msg === 'OOM' ? 'OOM' : 'PROVIDER_ERROR', message: msg === 'OOM' ? '显存不足（OOM），未自动降级；请减少参考图/降低分辨率/缩短时长' : msg, retryable: false }
+      return { ok: false, code: msg === 'OOM' ? 'OOM' : 'PROVIDER_ERROR', message: msg === 'OOM' ? '显存不足（OOM），未自动降级；请减少参考图/降低分辨率/缩短时长' : msg, retryable: false, ...diag({ message: msg, cause: JSON.stringify({ taskId: remoteTaskId, code: done.data.code, msg: done.data.msg, raw: done.data.raw }) }) }
     }
     const fileUrl = done.data.fileUrl
-    if (!fileUrl) return { ok: false, code: 'PROVIDER_ERROR', message: 'RunningHub 未返回文件地址' }
+    if (!fileUrl) return { ok: false, code: 'PROVIDER_ERROR', message: 'RunningHub 未返回文件地址', ...diag({ message: 'RunningHub 未返回文件地址', cause: JSON.stringify({ taskId: remoteTaskId, status: done.data.status, raw: done.data.raw }) }) }
 
     const bytes = await (deps.download ?? defaultDownload)(fileUrl)
     const sha = createHash('sha256').update(bytes).digest('hex')
@@ -382,7 +404,7 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       ...(typeof durationMeta['targetSec'] === 'number' ? { durationSec: durationMeta['targetSec'] as number } : {}),
       ...(typeof done.data.costCoins === 'number' ? { costCoins: done.data.costCoins } : {})
     })
-    return { ok: true, file: rel }
+    return { ok: true, file: rel, remoteTaskId }
   }
 }
 

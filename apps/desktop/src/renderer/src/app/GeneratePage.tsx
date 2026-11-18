@@ -134,6 +134,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   /** 每个运行中任务的计时起点（ms）。存 localStorage，刷新后不丢，避免计时归零。 */
   const startedAtRef = useRef<Record<string, number>>({})
   const [nowTick, setNowTick] = useState(() => Date.now())
+  /** load() 的最新引用：供轮询 effect 稳定调用，不把 load 塞进依赖导致定时器反复重建。 */
+  const loadRef = useRef<() => Promise<void>>(async () => {})
 
   const [boardOpen, setBoardOpen] = useState(false)
   const [boardShots, setBoardShots] = useState<ShotBoardShotView[]>([])
@@ -276,6 +278,9 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (b.ok) setBatches(b.data)
     if (a.ok) setAudits(a.data)
   }
+
+  // 每次渲染后把最新的 load 挂到 ref，供轮询 effect 无重建地调用
+  loadRef.current = load
 
   useEffect(() => {
     void load()
@@ -428,6 +433,90 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   }, [tasks])
 
   /**
+   * 生成期间轮询任务状态（3s 一次）+ 窗口重新聚焦时补一次。
+   *
+   * 修的 bug：生成视频要跑几分钟，runQueue() 里 `await generation.run(...)` 只在 IPC
+   * 返回后才 `load()` 一次。若这次 IPC 响应没回到渲染进程、或生成期间切走页面导致
+   * 组件重挂载，界面会永远停在「生成中」计时——即便后端早已 done、视频已落盘。
+   * 这里用服务端列表做兜底：轮询只拉 generation.list，检测到运行态消失就整体 load()，
+   * 保证产物/费用/审批等一并刷新。
+   */
+  useEffect(() => {
+    if (!projectPath) return
+    const p = projectPath
+    const scope = episodeId ? { episodeId } : {}
+    let alive = true
+    let inFlight = false
+    let hadLive = false
+
+    const applyRows = (rows: GenTaskLike[]): void => {
+      if (!alive) return
+      setTasks(rows)
+      // 同步维护计时起点：只保留仍在运行/排队的任务，结束的清掉
+      const KEY = 'dc-gen-started'
+      let store: Record<string, number> = {}
+      try {
+        store = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, number>
+      } catch {
+        store = {}
+      }
+      const running = new Set(
+        rows.filter((t) => String(t.state) === 'running' || String(t.state) === 'queued').map((t) => String(t.id))
+      )
+      for (const id of Object.keys(store)) if (!running.has(id)) delete store[id]
+      for (const t of rows) {
+        const id = String(t.id)
+        if (!running.has(id) || store[id]) continue
+        const done = Number(t.elapsedMs ?? 0)
+        store[id] = Date.now() - (Number.isFinite(done) ? done : 0)
+      }
+      startedAtRef.current = store
+      try {
+        localStorage.setItem(KEY, JSON.stringify(store))
+      } catch {
+        // localStorage 不可用时只影响刷新后的计时
+      }
+    }
+
+    const poll = async (): Promise<void> => {
+      if (!alive || inFlight) return
+      inFlight = true
+      try {
+        const r = await window.dc.generation.list({ projectPath: p, ...scope })
+        if (!alive) return
+        if (r.ok) {
+          const rows = r.data as unknown as GenTaskLike[]
+          const live = rows.some((t) => String(t.state) === 'running' || String(t.state) === 'queued')
+          applyRows(rows)
+          // 由「有运行态」变「无运行态」= 任务刚落定：整体刷新，拿回视频、费用、审批
+          if (hadLive && !live) void loadRef.current()
+          hadLive = live
+        }
+      } catch {
+        // 单次轮询失败不打断后续轮询
+      } finally {
+        inFlight = false
+      }
+    }
+
+    // 首次立即对齐一次，拿到真实的「是否本来就有运行态」
+    void poll()
+    const timer = window.setInterval(() => void poll(), 3000)
+    const onFocus = (): void => void poll()
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') void poll()
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [projectPath, episodeId])
+
+  /**
    * 旧模板提示词（含「> 来源：」或「## 素材定义」等说明段）会被模型当台词念出来。
    * 生成前检测到就按当前模板重新渲染一次，避免再出乱码语音。
    */
@@ -453,15 +542,15 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     return current
   }
 
+  /**
+   * 生成 / 重跑：点击即跑，不弹反馈框。
+   * 一律用「当前最新提示词」，所以想改内容去提示词页改完，回来点重跑即可。
+   * 需要记录不满意项的场景走 openRerunDialog（抽屉里的「反馈后重跑」）。
+   */
   const generateOne = async (card: SegmentCard): Promise<void> => {
     const text = await ensureFreshPrompt(card.no)
     if (!text) {
       toast.warn('该段还没有提示词，先到「提示词」页渲染')
-      return
-    }
-    // 已经有成片时是「重跑」：先收反馈；参考图缺失只在首次生成时提醒
-    if (card.taskId) {
-      openRerunDialog(card)
       return
     }
     const m = await window.dc.asset.manifest({
@@ -479,7 +568,25 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       const go = await confirmDialog('本段没有参考图', '没有人设图/场景图，生成结果可能跑偏。仍然继续？')
       if (!go) return
     }
-    await rerunOne(card)
+    const r = await window.dc.generation.start({
+      projectPath,
+      ...epScope,
+      segmentNo: card.no,
+      prompt: text,
+      ...(profileId ? { profileId } : {})
+    })
+    if (!r.ok) {
+      toast.error(`${r.error.code}: ${r.error.message}`)
+      return
+    }
+    const version = Number((r.data as { version?: number }).version ?? 0)
+    toast.ok(
+      card.taskId
+        ? `第 ${card.no} 段已按最新提示词重跑${version ? `（V${version}）` : ''}`
+        : `第 ${card.no} 段已加入队列`
+    )
+    void load()
+    await runQueue()
   }
 
   const openRerunDialog = (card: SegmentCard): void => {
@@ -549,35 +656,6 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (r.ok) {
       toast.ok(`第 ${card.no} 段已通过`)
       void load()
-    } else toast.error(`${r.error.code}: ${r.error.message}`)
-  }
-
-  const rerunOne = async (card: SegmentCard): Promise<void> => {
-    if (card.taskId) {
-      const r = await window.dc.generation.rerun({ projectPath, id: card.taskId })
-      if (r.ok) {
-        toast.ok(`已创建第 ${card.no} 段 v${r.data.version}`)
-        void load()
-        await runQueue()
-      } else toast.error(`${r.error.code}: ${r.error.message}`)
-      return
-    }
-    const text = await ensureFreshPrompt(card.no)
-    if (!text) {
-      toast.warn('该段还没有提示词，先到「提示词」页渲染')
-      return
-    }
-    const r = await window.dc.generation.start({
-      projectPath,
-      ...epScope,
-      segmentNo: card.no,
-      prompt: text,
-      ...(profileId ? { profileId } : {})
-    })
-    if (r.ok) {
-      toast.ok(`第 ${card.no} 段已加入队列`)
-      void load()
-      await runQueue()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
@@ -1048,8 +1126,18 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                   中断
                 </Button>
               ) : null}
-              <Button type="button" onClick={() => openRerunDialog(openCard)}>
-                重跑
+              <Button
+                type="button"
+                onClick={() => {
+                  setOpenNo(null)
+                  void generateOne(openCard)
+                }}
+                disabled={openCard.state === 'running'}
+              >
+                直接重跑
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => openRerunDialog(openCard)}>
+                反馈后重跑
               </Button>
               {selfLearn.enabled ? (
                 <Button
@@ -1126,6 +1214,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               <dd>{openCard.elapsedMs ? `${(openCard.elapsedMs / 1000).toFixed(1)}s` : '—'}</dd>
               <dt>任务号</dt>
               <dd title={openCard.taskId ?? ''}>{openCard.taskId ? openCard.taskId.slice(0, 18) : '—'}</dd>
+              <dt>平台任务号</dt>
+              <dd title={openCard.remoteTaskId ?? ''}>{openCard.remoteTaskId ?? '—'}</dd>
               <dt>花费</dt>
               <dd>{costBySeg[openCard.no] ? `${costBySeg[openCard.no]} ${costUnit}`.trim() : '—'}</dd>
               <dt>失败原因</dt>
@@ -1139,6 +1229,12 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                   '—'
                 )}
               </dd>
+              {openCard.state === 'failed' && openCard.rawError ? (
+                <>
+                  <dt>上游原始响应</dt>
+                  <dd><pre className="inline-note" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxHeight: 160, overflow: 'auto' }}>{openCard.rawError}</pre></dd>
+                </>
+              ) : null}
             </dl>
             <div>
               <div className="section-title">版本历史（{drawerVersions.length}）</div>
