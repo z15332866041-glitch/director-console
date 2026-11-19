@@ -289,6 +289,8 @@ export interface DcApi {
     getVersion(): Promise<DcResultOrError<string>>
     isDev(): Promise<DcResultOrError<boolean>>
     openExternal(input: { url: string }): Promise<DcResultOrError<void>>
+    /** 在资源管理器里定位文件；传目录则直接打开该目录 */
+    revealPath(input: { projectPath: string; relPath: string }): Promise<DcResultOrError<void>>
   }
   project: {
     create(input: { name: string; path: string; aspect?: string; fps?: number }): Promise<DcResultOrError<{ project: Project; warnings: string[] }>>

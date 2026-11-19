@@ -78,6 +78,28 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
     if (!filtered.some((c) => c.no === selectedNo)) setSelectedNo(filtered[0]?.no ?? null)
   }, [filtered, selectedNo])
 
+  /** 在资源管理器里定位成片 / 打开本集成片目录 */
+  const revealClip = async (file: string | null): Promise<void> => {
+    if (!file) {
+      toast.warn('这一段还没有成片')
+      return
+    }
+    const r = await window.dc.app.revealPath({ projectPath, relPath: file })
+    if (!r.ok) toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
+  const openEpisodeFolder = async (): Promise<void> => {
+    const epNo = scope.currentEpisode?.no ?? 1
+    const rel = `生成/第${String(epNo).padStart(2, '0')}集`
+    const r = await window.dc.app.revealPath({ projectPath, relPath: rel })
+    if (r.ok) return
+    if (r.error.code === 'NOT_FOUND') {
+      toast.warn(`还没有成片目录：${rel}（先去「生成」页跑一段）`)
+      return
+    }
+    toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const submit = async (segmentNo: number, verdict: 'pass' | 'reject'): Promise<void> => {
     if (!projectPath) return
     const note = (notes[segmentNo] ?? '').trim()
@@ -186,6 +208,15 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
         />
         <Button type="button" variant="ghost" onClick={() => void batchPass()} disabled={busy}>
           整批通过
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => void openEpisodeFolder()}
+          data-open-folder
+          title="在资源管理器里打开本集成片目录（生成/第NN集）"
+        >
+          打开成片文件夹
         </Button>
         <span className="wall-summary">
           共 {stats.total} 段：通过 {stats.passed} · 驳回 {stats.rejected} · 待审 {stats.pending}
@@ -297,6 +328,16 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
                     onClick={() => void submit(selected.no, 'reject')}
                   >
                     驳回 <kbd className="kbd">R</kbd>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={!selected.file}
+                    onClick={() => void revealClip(selected.file)}
+                    data-open-folder
+                    title="在资源管理器里定位这条成片"
+                  >
+                    打开文件夹
                   </Button>
                 </div>
                 <p className="inline-note keyhint">

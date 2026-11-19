@@ -836,6 +836,25 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (!r.ok) toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  /** 在资源管理器里打开（文件则定位、目录则直接打开） */
+  const revealPath = async (relPath: string, missingHint?: string): Promise<void> => {
+    const r = await window.dc.app.revealPath({ projectPath, relPath })
+    if (!r.ok) toast.error(missingHint ?? `${r.error.code}: ${r.error.message}`)
+  }
+
+  /** 本集成片目录：生成/第NN集（没有文件时提示先去生成） */
+  const openEpisodeFolder = async (): Promise<void> => {
+    const epNo = scope.currentEpisode?.no ?? 1
+    const rel = `生成/第${String(epNo).padStart(2, '0')}集`
+    const r = await window.dc.app.revealPath({ projectPath, relPath: rel })
+    if (r.ok) return
+    if (r.error.code === 'NOT_FOUND') {
+      toast.warn(`还没有成片目录：${rel}（先跑一段生成）`)
+      return
+    }
+    toast.error(`${r.error.code}: ${r.error.message}`)
+  }
+
   const saveCost = async (): Promise<void> => {
     const r = await window.dc.cost.setEstimate({ projectPath, perTask: Number(perTask), budget: Number(budget) })
     if (r.ok) {
@@ -1028,6 +1047,15 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           >
             生成分镜镜头
           </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => void openEpisodeFolder()}
+            data-open-folder
+            title="在资源管理器里打开本集成片目录（生成/第NN集）"
+          >
+            打开成片文件夹
+          </Button>
           <span className="wall-summary">
             共 {stats.total} 段 · 当前筛选 {filtered.length} 段
           </span>
@@ -1176,6 +1204,16 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                 disabled={!openCard.file}
               >
                 打开视频
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => openCard.file && void revealPath(openCard.file)}
+                disabled={!openCard.file}
+                data-open-folder
+                title="在资源管理器里定位这条成片"
+              >
+                打开文件夹
               </Button>
             </>
           ) : null

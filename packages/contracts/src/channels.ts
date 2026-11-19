@@ -222,7 +222,8 @@ export const IPC = {
   app: {
     version: 'dc:app:version',
     isDev: 'dc:app:isDev',
-    openExternal: 'dc:app:openExternal'
+    openExternal: 'dc:app:openExternal',
+    revealPath: 'dc:app:revealPath'
   }
 } as const
 

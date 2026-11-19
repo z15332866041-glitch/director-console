@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { assertSegmentScene, resolveProfileCapability } from './assetService'
 import { currentProjectId, isDefaultEpisode, resolveEpisode, resolveSegmentRef } from './episodeService'
+import { recycleSupersededVersions } from './generationRecycle'
 import {
   SHOT_BOARD_FIRST_FRAME_LINE,
   narratorAliasesOf,
@@ -766,6 +767,14 @@ export function createGenerationService(deps: {
           if (result.ok) {
             const written = done.run(result.file, result.cost ? JSON.stringify(result.cost) : null, result.elapsedMs ?? null, result.remoteTaskId ?? null, task.id)
             if (Number(written.changes ?? 0) === 0 && isCancelled(task.id)) cancelled++
+            else {
+              // 目录保持整齐：本段（本镜头）只留在原目录，之前重跑的旧成片移进回收站（不删除）
+              try {
+                recycleSupersededVersions({ db, projectPath, keepGenerationId: task.id, keepFile: result.file })
+              } catch {
+                /* 回收失败不影响生成结果 */
+              }
+            }
           } else {
             failed++
             fail.run(result.code, result.message, result.remoteTaskId ?? null, result.rawError ?? null, task.id)

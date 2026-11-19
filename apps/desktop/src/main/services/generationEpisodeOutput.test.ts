@@ -153,7 +153,7 @@ describe('按集输出目录（生成/第NN集/段NN）', () => {
     projects.close({ path: project.path })
   })
 
-  it('重跑写新版本号，落在同一集目录；旧文件保留', async () => {
+  it('重跑写新版本号，落在同一集目录；旧版移进回收站（段目录只留最新一版）', async () => {
     const { projects, project, db, ep1, profile, gen } = setupThreeEpisodes()
     const client = fakeClient(Buffer.from([1]), { files: 0 })
     const exec = createRunningHubExecutor(project.path, {
@@ -179,8 +179,12 @@ describe('按集输出目录（生成/第NN集/段NN）', () => {
       .all() as { version: number; file: string }[]
     expect(files.map((f) => f.version)).toEqual([1, 2])
     expect(files[1]?.file).toBe('生成/第01集/段01/段01-V2.mp4')
-    expect(existsSync(join(project.path, '生成/第01集/段01/段01-V1.mp4'))).toBe(true)
+    // 最新一版留在段目录；旧版移到回收站并同步 DB 路径（不删除）
+    expect(files[0]?.file).toBe('回收站/生成/第01集/段01/段01-V1.mp4')
+    expect(existsSync(join(project.path, '生成/第01集/段01/段01-V1.mp4'))).toBe(false)
     expect(existsSync(join(project.path, '生成/第01集/段01/段01-V2.mp4'))).toBe(true)
+    expect(existsSync(join(project.path, '回收站/生成/第01集/段01/段01-V1.mp4'))).toBe(true)
+    // 版本列表仍能看到两版（走 DB 路径，不是扫段目录）
     expect(gen.versions({ projectPath: project.path, episodeId: ep1.id, segmentNo: 1 }).map((v) => v.version)).toEqual([
       1, 2
     ])

@@ -25,7 +25,10 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<DcResult<
 const api = {
   app: {
     getVersion: (): Promise<DcResult<string>> => invoke(IPC.app.version),
-    isDev: (): Promise<DcResult<boolean>> => invoke(IPC.app.isDev)
+    isDev: (): Promise<DcResult<boolean>> => invoke(IPC.app.isDev),
+    /** 在资源管理器里定位文件；传目录则直接打开该目录 */
+    revealPath: (input: { projectPath: string; relPath: string }): Promise<DcResult<unknown>> =>
+      invoke(IPC.app.revealPath, input)
   },
   project: {
     create: (input: { name: string; path: string; aspect?: string; fps?: number }): Promise<DcResult<unknown>> =>
