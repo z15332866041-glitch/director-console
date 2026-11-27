@@ -92,7 +92,7 @@ export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): R
         <Button type="button" onClick={() => void create()} disabled={busy}>
           新建项目
         </Button>
-        <Button type="button" variant="ghost" onClick={() => void importProject()} disabled={busy} data-import-project>
+        <Button type="button" onClick={() => void importProject()} disabled={busy} data-import-project>
           导入项目
         </Button>
       </div>
