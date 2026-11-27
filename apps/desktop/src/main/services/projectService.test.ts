@@ -111,4 +111,15 @@ describe('projectService', () => {
     writeFileSync(join(dir, 'a.txt'), 'x', 'utf-8')
     expect(() => svc.create({ name: '撞库', path: dir })).toThrowError(/导入项目/)
   })
+
+  it('最近项目按目录去重：同一项目用 / 和 \\ 两种写法打开只留一条', () => {
+    const svc = makeService()
+    const root = mkdtempSync(join(tmpdir(), 'dc-proj-dedupe-'))
+    const dir = join(root, 'proj')
+    const project = svc.create({ name: '去重', path: dir }).project
+    const withSlash = project.path.replace(/\\/g, '/')
+    svc.open({ path: withSlash })
+    const list = svc.listRecent()
+    expect(list.filter((r) => r.name === '去重')).toHaveLength(1)
+  })
 })

@@ -35,11 +35,20 @@ export interface ProjectService {
 export function createProjectService(opts: { recentFile: string }): ProjectService {
   const dbs = new Map<string, DatabaseSync>()
 
+  /**
+   * 最近项目去重键：同一目录可能以 `D:/a/b` 与 `D:\a\b`、大小写不同等形式写入，
+   * 直接比字符串会在列表里出现同一个项目两条（新建时记一次、打开时再记一次就会撞）。
+   */
+  function recentKey(path: string): string {
+    return resolve(path).replace(/\\/g, '/').toLowerCase()
+  }
+
   function recordRecent(p: Project): void {
     const list = readRecent()
+    const key = recentKey(p.path)
     const next: RecentProject[] = [
-      { id: p.id, name: p.name, path: p.path, lastOpenedAt: new Date().toISOString(), missing: false },
-      ...list.filter((x) => x.path !== p.path)
+      { id: p.id, name: p.name, path: resolve(p.path), lastOpenedAt: new Date().toISOString(), missing: false },
+      ...list.filter((x) => recentKey(x.path) !== key)
     ].slice(0, 10)
     writeFileSync(opts.recentFile, JSON.stringify(next, null, 2), 'utf-8')
   }
@@ -170,7 +179,16 @@ export function createProjectService(opts: { recentFile: string }): ProjectServi
     },
 
     listRecent() {
-      return readRecent().map((r) => ({
+      // 历史遗留的重复项（同一目录不同写法）在这里合并，保留最近打开的一条
+      const seen = new Set<string>()
+      const deduped: RecentProject[] = []
+      for (const r of readRecent()) {
+        const key = recentKey(r.path)
+        if (seen.has(key)) continue
+        seen.add(key)
+        deduped.push(r)
+      }
+      return deduped.map((r) => ({
         ...r,
         missing: !existsSync(join(r.path, DB_DIR, DB_FILE))
       }))
