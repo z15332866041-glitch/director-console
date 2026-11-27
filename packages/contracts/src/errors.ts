@@ -20,6 +20,7 @@ export type ErrorCode =
   | 'NO_ASSET_MATCH'
   | 'GRANT_DENIED'
   | 'PROVIDER_CAPABILITY'
+  | 'NO_WORKFLOW_PROFILE'
   | 'MISSING_SCENE'
   | 'MISSING_REF_FILE'
   | 'OVERRIDE_INVALID'
@@ -58,6 +59,7 @@ export const ERROR_HINTS: Record<ErrorCode, string[]> = {
   NO_ASSET_MATCH: ['在资产库补充别名', '手动指定资产'],
   GRANT_DENIED: ['先创建单次或批次授权', '检查预算上限与有效期'],
   PROVIDER_CAPABILITY: ['换用支持该能力的供应商', '减少请求参数'],
+  NO_WORKFLOW_PROFILE: ['到「生成」页底部「工作流档案与导入」导入工作流', '或打开一个已配置档案的项目'],
   MISSING_SCENE: ['到资产页生成或绑定该场景的场景图', '分镜页确认每段场景'],
   MISSING_REF_FILE: ['重新选图（原图文件已被删除）', '到资产页重新生成该图'],
   OVERRIDE_INVALID: ['到提示词页重新选手动参考图', '确认所选资产仍有图片'],

@@ -381,15 +381,34 @@ export function createGenerationService(deps: {
       const ref = resolveSegmentRef(db, segmentNo, episodeId)
       if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
       const seg = { id: ref.id, episode_id: ref.episodeId }
+      // 工作流档案前置校验：没有档案时任务必然提交不到 RunningHub（后台看不到记录），
+      // 现在在入队前就明确拦下，而不是让用户对着「失败」猜。
+      // 没显式指定但项目里只有一个档案 → 自动用它，避免「下拉没选」误伤。
+      let effectiveProfileId = profileId
+      if (!effectiveProfileId) {
+        const only = db.prepare('SELECT id FROM workflow_profile').all() as { id: string }[]
+        if (only.length === 1) effectiveProfileId = only[0]!.id
+        else if (only.length === 0) {
+          throw appError(
+            'validate',
+            'NO_WORKFLOW_PROFILE',
+            '本项目还没有工作流档案，无法提交到 RunningHub。请在「生成」页底部「工作流档案与导入」里导入工作流后再生成。'
+          )
+        } else {
+          throw appError('validate', 'NO_WORKFLOW_PROFILE', '请先选择要用哪个工作流档案（本项目有多个档案）')
+        }
+      }
+      const existsProfile = db.prepare('SELECT 1 FROM workflow_profile WHERE id = ?').get(effectiveProfileId)
+      if (!existsProfile) throw appError('validate', 'NOT_FOUND', '工作流档案不存在，请重新选择')
       // 分镜图剥离：段内镜头全被剥离时整段不可再生成，提示改用单镜头入口
       const shotPlan = segmentShotPlan(db, seg.id, currentProjectId(db) ?? '')
       if (shotPlan.total > 0 && shotPlan.remaining === 0) {
         throw appError('validate', 'VALIDATION', '本段所有镜头已改为分镜图单独生成，请用「生成分镜镜头」')
       }
       // 场景门禁：每段必须有可用场景图（手动覆盖时按覆盖列表校验），缺图直接拒绝，避免无场景盲生成
-      assertSegmentScene(db, projectPath, segmentNo, episodeId, profileId)
-      const resolvedRefs = references ?? deps.referencesFor?.(projectPath, segmentNo, profileId, episodeId) ?? []
-      const resolvedAudioRefs = audioRefs ?? deps.audioRefsFor?.(projectPath, segmentNo, profileId, episodeId) ?? []
+      assertSegmentScene(db, projectPath, segmentNo, episodeId, effectiveProfileId)
+      const resolvedRefs = references ?? deps.referencesFor?.(projectPath, segmentNo, effectiveProfileId, episodeId) ?? []
+      const resolvedAudioRefs = audioRefs ?? deps.audioRefsFor?.(projectPath, segmentNo, effectiveProfileId, episodeId) ?? []
       const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(seg.id) as {
         v: number | null
       }
@@ -429,12 +448,12 @@ export function createGenerationService(deps: {
             }
           : { requestedSec: Number(timing?.requested_sec ?? 15), contentSec: Number(timing?.content_sec ?? 14), excludedShots: 0 }
       }
-      applyAudioRequest(db, request, resolvedAudioRefs, profileId)
+      applyAudioRequest(db, request, resolvedAudioRefs, effectiveProfileId)
       const id = randomUUID()
       const targetEpisodeId: string | null = seg.episode_id ?? resolveEpisode(db)?.id ?? null
       db.prepare(
         'INSERT INTO generation (id, segment_id, episode_id, version, provider, workflow_profile_id, request, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-      ).run(id, seg.id, targetEpisodeId, version, 'runninghub', profileId ?? null, JSON.stringify(request), 'queued')
+      ).run(id, seg.id, targetEpisodeId, version, 'runninghub', effectiveProfileId ?? null, JSON.stringify(request), 'queued')
       return query(db, 'WHERE g.id = ?', [id])[0]!
     },
 

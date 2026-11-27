@@ -510,6 +510,18 @@ textarea.prompt-editor:focus {
   padding: 2px 0 12px;
 }
 
+/* 生成页顶部缺档案提示：功能性文字，黑字白底 + 细边框，不用彩色块 */
+.wall-warn {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #111417;
+  background: #fff;
+  border: 1px solid #d9dde3;
+  border-left: 3px solid #c9971b;
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+
 /* 角色库顶部：项目级故事设定一行，点击就地编辑 */
 .story-setting {
   position: relative;

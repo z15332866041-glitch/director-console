@@ -11,6 +11,12 @@ function setup(prompts = true) {
   const root = mkdtempSync(join(tmpdir(), 'dc-batch-'))
   const projects = createProjectService({ recentFile: join(root, 'recent.json') })
   const project = projects.create({ name: '剧', path: join(root, 'proj') }).project
+  const db0 = projects.getDb(project.path)!
+  // 真实项目至少有 1 条工作流档案；没有档案 enqueue 会被前置校验拦下（另有专门用例覆盖）
+  db0.prepare(
+    "INSERT INTO workflow_profile (id, name, provider, workflow_id, slot_policy, mapping) VALUES ('wf-test', 'h3-1pass-9img', 'runninghub', '2117137894283505665', 'derive', '[]')"
+  ).run()
+
   const db = projects.getDb(project.path)!
   const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
   for (const no of [1, 2]) {

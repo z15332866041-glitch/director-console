@@ -51,6 +51,10 @@ async function setup() {
     JSON.stringify({ prompt: '客厅' }),
     'ready'
   )
+  // 真实项目至少有 1 条工作流档案；没有档案时 enqueue 会被前置校验拦下（另有专门用例覆盖）
+  db.prepare(
+    "INSERT INTO workflow_profile (id, name, provider, workflow_id, slot_policy, mapping) VALUES ('wf-default', 'h3-1pass-9img', 'runninghub', '2117137894283505665', 'derive', '[]')"
+  ).run()
   return { projects, project, gen: createGenerationService({ getDb: (p) => projects.getDb(p) }) }
 }
 
@@ -396,6 +400,24 @@ describe('generationService', () => {
     expect(gen.promptDrift({ projectPath: project.path, segmentNo: 1 }).changed).toBe(false)
     db.prepare('UPDATE generation SET request = ? WHERE id = ?').run(JSON.stringify({ prompt: '约束块\n\n正文A 变了' }), t.id)
     expect(gen.promptDrift({ projectPath: project.path, segmentNo: 1 }).changed).toBe(true)
+    projects.close({ path: project.path })
+  })
+
+  it('没有工作流档案时直接拦下，并提示去哪导入（而不是让任务静默失败）', async () => {
+    const { projects, project, gen } = await setup()
+    const db = projects.getDb(project.path)!
+    db.prepare('DELETE FROM workflow_profile').run()
+    expect(() => gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })).toThrowError(
+      /还没有工作流档案/
+    )
+    expect(gen.list({ projectPath: project.path })).toHaveLength(0)
+    projects.close({ path: project.path })
+  })
+
+  it('只有一个档案时不用手选，自动绑定（避免下拉没选就提交失败）', async () => {
+    const { projects, project, gen } = await setup()
+    const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    expect(t.profileId).toBe('wf-default')
     projects.close({ path: project.path })
   })
 })

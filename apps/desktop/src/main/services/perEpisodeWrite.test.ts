@@ -52,6 +52,12 @@ async function setup() {
   const root = mkdtempSync(join(tmpdir(), 'dc-per-ep-'))
   const projects = createProjectService({ recentFile: join(root, 'recent.json') })
   const project = projects.create({ name: '一部剧多集', path: join(root, 'proj') }).project
+
+  // 真实项目至少有 1 条工作流档案；没有档案 enqueue 会被前置校验拦下（另有专门用例覆盖）
+  const db0 = projects.getDb(project.path)!
+  db0.prepare(
+    "INSERT INTO workflow_profile (id, name, provider, workflow_id, slot_policy, mapping) VALUES ('wf-test', 'h3-9img', 'runninghub', '2117137894283505665', 'derive', '[]')"
+  ).run()
   const deps = { getDb: (p: string) => projects.getDb(p) }
   const script = createScriptService(deps)
   const episodes = createEpisodeService(deps)

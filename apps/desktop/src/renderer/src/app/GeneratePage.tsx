@@ -133,6 +133,8 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
 
   /** 每个运行中任务的计时起点（ms）。存 localStorage，刷新后不丢，避免计时归零。 */
   const startedAtRef = useRef<Record<string, number>>({})
+  /** 「工作流档案与导入」折叠块：档案为空时用按钮把它展开并滚到视野里 */
+  const profileImportRef = useRef<HTMLDetailsElement | null>(null)
   const [nowTick, setNowTick] = useState(() => Date.now())
   /** load() 的最新引用：供轮询 effect 稳定调用，不把 load 塞进依赖导致定时器反复重建。 */
   const loadRef = useRef<() => Promise<void>>(async () => {})
@@ -836,6 +838,14 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (!r.ok) toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  /** 展开并滚动到「工作流档案与导入」，让用户一眼看到导入入口 */
+  const openProfileImport = (): void => {
+    const el = profileImportRef.current
+    if (!el) return
+    el.open = true
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
   /** 在资源管理器里打开（文件则定位、目录则直接打开） */
   const revealPath = async (relPath: string, missingHint?: string): Promise<void> => {
     const r = await window.dc.app.revealPath({ projectPath, relPath })
@@ -1012,6 +1022,16 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
               </option>
             ))}
           </Select>
+          {profiles.length === 0 ? (
+            <>
+              <span className="wall-warn" role="status">
+                本项目还没有工作流档案，点了也提交不到 RunningHub
+              </span>
+              <Button type="button" onClick={openProfileImport} data-open-profile-import>
+                导入工作流档案
+              </Button>
+            </>
+          ) : null}
           <Chips
             value={filter}
             options={SEG_FILTERS}
@@ -1489,7 +1509,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         onConfirmed={onRerunConfirmed}
       />
 
-      <details className="panel" style={{ marginTop: 12 }}>
+      <details className="panel" style={{ marginTop: 12 }} ref={profileImportRef} id="profile-import">
         <summary>工作流档案与导入（{profiles.length}）</summary>
         <div className="row">
           <Input placeholder="档案名（如 H3 标准）" value={name} onChange={(e) => setName(e.target.value)} />

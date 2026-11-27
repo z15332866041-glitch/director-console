@@ -162,7 +162,9 @@ describe('runninghub executor', () => {
   it('fails when profile missing', async () => {
     const { projects, project, gen, task: pre } = setup()
     gen.cancel({ projectPath: project.path, id: pre.id })
+    // 先入队（只有一个档案会自动绑定），再删掉档案，模拟「档案被删/导入失败」
     const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    projects.getDb(project.path)!.prepare('DELETE FROM workflow_profile').run()
     const client = {
       upload: async () => ({ ok: true as const, data: 'x' }),
       createTask: async () => ({ ok: true as const, data: 't' }),

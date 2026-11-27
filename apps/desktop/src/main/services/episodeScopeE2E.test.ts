@@ -70,6 +70,12 @@ describe('episode-scoped batch / preflight / queue / report (real project + real
     try {
       const projects = createProjectService({ recentFile: join(base, 'recent.json') })
       const project = projects.create({ name: '一部剧多集-批次', path: join(base, 'project') }).project
+
+      // 真实项目至少有 1 条工作流档案；没有档案 enqueue 会被前置校验拦下（另有专门用例覆盖）
+      const db0 = projects.getDb(project.path)!
+      db0.prepare(
+        "INSERT INTO workflow_profile (id, name, provider, workflow_id, slot_policy, mapping) VALUES ('wf-test', 'h3-9img', 'runninghub', '2117137894283505665', 'derive', '[]')"
+      ).run()
       const deps = { getDb: (p: string) => projects.getDb(p) }
       const script = createScriptService(deps)
       const board = createStoryboardService(deps)
