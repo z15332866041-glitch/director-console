@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError, ScriptExtractionSchema, ScriptStructuredSchema } from '@dc/contracts'
-import type { LlmRequest, Result, ScriptDoc, ScriptExtraction, ScriptStructured } from '@dc/contracts'
+import type { LlmRequest, Result, ScriptDoc, ScriptExtraction, ScriptPaceMode, ScriptStructured } from '@dc/contracts'
 import { commitAll } from './workspaceService'
 import { applyExtractedCharacters } from './characterService'
 import { syncExtractionAssets } from './extractionAssetSync'
@@ -76,7 +76,12 @@ export interface ScriptService {
   /** 确认导入：按集号幂等写入 episode + script_doc + 剧本/集/第NN集.md */
   importEpisodesConfirm(input: EpisodeImportInput): EpisodeImportOutcome
   get(input: { projectPath: string; episodeId?: string }): ScriptDoc | null
-  extract(input: { projectPath: string; episodeId?: string; llm: LlmLike }): Promise<ScriptExtraction>
+  extract(input: {
+    projectPath: string
+    episodeId?: string
+    paceMode?: ScriptPaceMode
+    llm: LlmLike
+  }): Promise<ScriptExtraction>
   saveExtraction(input: {
     projectPath: string
     episodeId?: string
@@ -363,14 +368,25 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       return { episodes: result.rows }
     },
 
-    async extract({ projectPath, episodeId, llm }) {
+    async extract({ projectPath, episodeId, paceMode, llm }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const episode = resolveEpisode(db, episodeId)
       const row = episode ? latestScriptRow(db, episode.id) : undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '该集还没有导入剧本')
       const structured = ScriptStructuredSchema.parse(JSON.parse(String(row['structured'])))
-      const request = buildExtractionRequest(structured)
+      const resolvedPaceMode: ScriptPaceMode = paceMode ?? 'drama'
+      // 把项目里已有的场景/道具名喂给模型：结构性拆解每跑一次都重新抽，
+      // 不告诉它已经有什么，它就会给同一个门店/同一件道具起个新名字，资产列表越跑越多。
+      const existingNames = {
+        scenes: (db.prepare("SELECT DISTINCT name FROM asset WHERE kind = 'scene' ORDER BY name").all() as { name: string }[]).map(
+          (r) => String(r.name)
+        ),
+        props: (db.prepare("SELECT DISTINCT name FROM asset WHERE kind = 'prop' ORDER BY name").all() as { name: string }[]).map(
+          (r) => String(r.name)
+        )
+      }
+      const request = buildExtractionRequest(structured, resolvedPaceMode, existingNames)
       const result = await llm.completeJson(request, parseExtraction)
       if (!result.ok) throw result.error
       // 场景归属在抽取阶段就写正：scenes 名字补全 + 台词 sceneIndex 归一到 1 起数组序号
@@ -378,7 +394,10 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
         structured,
         ensureExtractionScenes(structured, normalizeExtractionScenes(result.data))
       )
-      let extraction = fillMissingScenePrompts(assigned.extraction)
+      let extraction: ScriptExtraction = {
+        ...fillMissingScenePrompts(assigned.extraction),
+        paceMode: resolvedPaceMode
+      }
       if (assigned.fixed > 0) {
         extraction.suggestions = [...extraction.suggestions, `已按场次正文校正 ${assigned.fixed} 条台词的场景归属`]
       }

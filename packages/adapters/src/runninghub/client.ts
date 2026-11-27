@@ -109,7 +109,14 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
           return err(appError('auth', 'AUTH', `RunningHub 鉴权失败（${res.status}）`))
         }
         if (res.status === 429) return err(appError('queue', 'RATE_LIMIT', 'RunningHub 限流'))
-        return err(appError('run', 'PROVIDER_ERROR', `RunningHub 请求失败（${res.status}）`, { cause: text.slice(0, 2000) }))
+        // 5xx（含平台自定义的 550：并发已满/网关抖动）按可重试处理，交给队列退避重试；
+        // 4xx 是真错（参数/权限），直接失败。
+        return err(
+          appError('run', 'PROVIDER_ERROR', `RunningHub 请求失败（${res.status}）`, {
+            cause: text.slice(0, 2000),
+            ...(res.status >= 500 ? { retryable: true } : {})
+          })
+        )
       }
       const body = (await res.json()) as ApiEnvelope<T>
       opts.onRaw?.({ step, path, httpStatus: res.status, body })

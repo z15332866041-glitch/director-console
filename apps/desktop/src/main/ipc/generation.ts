@@ -71,15 +71,34 @@ export function registerGenerationChannels(
       audit?.record({ projectPath: input.projectPath, action: 'generation.rerun', target: input.id, payload: { version: task.version } })
       return task
     })
-  register(IPC.generation.run, project, ({ projectPath, episodeId }) =>
-    svc.runQueue({
-      projectPath,
-      ...(episodeId ? { episodeId } : {}),
-      executor: getExecutor(projectPath),
-      onRetry: (info) => audit?.record({ projectPath, action: 'generation.retryAttempt', target: info.taskId, payload: info })
-    }).then((r) => {
-      audit?.record({ projectPath, action: 'generation.run', payload: r })
-      return r
-    })
-  )
+  // 同一个项目同时只跑一轮队列：前端每点一次「生成/重试」都会调一次 run，
+  // 两轮并行会同时向 RunningHub 提交两个任务，平台直接用 550 拒掉第二个（body 为空），
+  // 而且两轮循环会抢同一个任务。后到的一轮排在前一轮后面，等它跑完再取队列。
+  const runInflight = new Map<string, Promise<unknown>>()
+  register(IPC.generation.run, project, ({ projectPath, episodeId }) => {
+    const prev = runInflight.get(projectPath) ?? Promise.resolve()
+    const next = prev
+      .catch(() => undefined)
+      .then(() =>
+        svc
+          .runQueue({
+            projectPath,
+            ...(episodeId ? { episodeId } : {}),
+            executor: getExecutor(projectPath),
+            onRetry: (info) =>
+              audit?.record({ projectPath, action: 'generation.retryAttempt', target: info.taskId, payload: info })
+          })
+          .then((r) => {
+            audit?.record({ projectPath, action: 'generation.run', payload: r })
+            return r
+          })
+      )
+    runInflight.set(projectPath, next)
+    void next
+      .catch(() => undefined)
+      .finally(() => {
+        if (runInflight.get(projectPath) === next) runInflight.delete(projectPath)
+      })
+    return next
+  })
 }

@@ -1,7 +1,6 @@
-import { PHASE_AUTO_LIMITS } from '@dc/contracts'
+import { PHASE_AUTO_LIMITS, SCRIPT_PACE_MODE_LABELS } from '@dc/contracts'
 import { ScriptExtractionSchema, appError } from '@dc/contracts'
-import type { LlmRequest } from '@dc/contracts'
-import type { ScriptDialogueKind, ScriptExtraction, ScriptStructured } from '@dc/contracts'
+import type { LlmRequest, ScriptDialogueKind, ScriptExtraction, ScriptPaceMode, ScriptStructured } from '@dc/contracts'
 import { capScriptPhases, isNarratorSpeaker } from '@dc/core'
 import { ethnicityConstraint, hasEthnicityConstraint, resolveStorySetting } from './storySetting'
 import { sceneNameOfTitle } from './sceneInference'
@@ -72,7 +71,52 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
    数量上限（只统计自动抽取）：主角/重要配角最多 9 个阶段，NPC 最多 2 个，场景最多 3 个；没有足够变化时少给甚至不给。根阶段优先放第一个。
 不要编造不存在的角色或台词。`
 
-export function buildExtractionRequest(structured: ScriptStructured): LlmRequest {
+const PACE_MODE_EXTRACT_HINT: Record<ScriptPaceMode, string> = {
+  drama: `【当前拆解模式：短剧模式（drama）】
+- 输出 "paceMode": "drama"。
+- 说话人名称必须与 characters[].name 保持完全一致（有别名记在 aliases，不要一会儿用本名一会儿用简称）。
+- 对白按短剧紧凑节拍逐句拆出，不拖沓合并，保留完整情绪与戏剧冲突。`,
+  infoflow: `【当前拆解模式：信息流模式（infoflow）】
+- 输出 "paceMode": "infoflow"。
+- 这是快节奏信息流/同城带货广告：按「钩子开场 → 品牌/活动 → 卖点/原价锚点 → 击穿现价 → 地标/催单收口」的短促气口逐句拆分 dialogue，每句短小有力、适合 4.5–5.5 字/秒快节奏口播，绝不把多个卖点揉成长句。
+- 说话人名称必须与 characters[].name 保持完全一致（例如角色名是「兰姐」就统一填「兰姐」，原名记在 aliases，避免后续音色与说话人编号错位）。
+- 主播角色的 voicePrompt 必须明确写出高能量、语速偏快、吐字干脆、热情有感染力的推销口播质感，不要写成平淡朗读或播音腔。
+- 核心商品/产品包装必须抽进 props 并写清包装主色调与外观特征；场景按实际出镜地点精简归并。`
+}
+
+/** 项目里已有的场景/道具名：喂给模型，让它沿用原名，别再为同一个地点造一个新名字。 */
+export interface ExistingAssetNames {
+  scenes: string[]
+  props: string[]
+}
+
+const MAX_EXISTING_HINT = 40
+
+/**
+ * 「已有资产」提示：结构性拆解每次都会重新跑，模型不知道资产表里已经有什么，
+ * 同一个门店会被写成「山西瑞康门店外」/「山西瑞康门店门口外」/「门店正门」三个场景，
+ * 道具也会被拆成「透明大圆框眼镜」「透明细框圆眼镜」两条。把已有名字直接摆给它，
+ * 并要求一字不改地复用，是唯一能从源头止住重复的办法（同步层的同名匹配只是兜底）。
+ */
+export function existingAssetsHint(existing: ExistingAssetNames | undefined): string {
+  const scenes = (existing?.scenes ?? []).map((s) => s.trim()).filter(Boolean).slice(0, MAX_EXISTING_HINT)
+  const props = (existing?.props ?? []).map((s) => s.trim()).filter(Boolean).slice(0, MAX_EXISTING_HINT)
+  if (scenes.length === 0 && props.length === 0) return ''
+  const lines = ['', '', '【本项目已有资产（先查这张表，别再造重复的）】']
+  if (scenes.length > 0) lines.push(`场景：${scenes.join('、')}`)
+  if (props.length > 0) lines.push(`道具：${props.join('、')}`)
+  lines.push(
+    '规则：剧本里的地点/物品如果上面已经有同一个，name 必须一字不改地沿用列表里的写法（不要改写成「门口」「正门」「室内」「外景」这类变体，也不要换成近义词），由程序复用已有资产；',
+    '只有剧本里确实新出现、列表里完全没有的地点/物品，才允许新增。宁可少建一条，也不要给同一个东西再造一个名字相近的新资产。'
+  )
+  return lines.join('\n')
+}
+
+export function buildExtractionRequest(
+  structured: ScriptStructured,
+  paceMode: ScriptPaceMode = 'drama',
+  existing?: ExistingAssetNames
+): LlmRequest {
   const scenes: { index: number; title: string; text: string }[] = []
   let budget = MAX_CHARS
   for (const s of structured.scenes) {
@@ -83,15 +127,15 @@ export function buildExtractionRequest(structured: ScriptStructured): LlmRequest
     scenes.push(item)
     budget -= size
   }
-  const payload = JSON.stringify({ scenes })
+  const payload = JSON.stringify({ paceMode, scenes })
   const truncated = scenes.length < structured.scenes.length
   return {
-    system: EXTRACTION_SYSTEM,
+    system: `${EXTRACTION_SYSTEM}\n\n${PACE_MODE_EXTRACT_HINT[paceMode]}${existingAssetsHint(existing)}`,
     temperature: 0.1,
     messages: [
       {
         role: 'user',
-        content: `请结构化以下剧本${truncated ? `（只给了前 ${scenes.length} 场，后续场次不在本次范围）` : ''}：\n${payload}`
+        content: `请按「${SCRIPT_PACE_MODE_LABELS[paceMode]}」结构化以下剧本${truncated ? `（只给了前 ${scenes.length} 场，后续场次不在本次范围）` : ''}：\n${payload}`
       }
     ]
   }

@@ -27,6 +27,22 @@ describe('extraction prompt', () => {
     expect(String(req.messages[0]?.content)).toContain('小明：走。')
   })
 
+  it('把已有场景/道具名喂给模型，要求沿用原名（否则每次拆解都会重复建资产）', () => {
+    const req = buildExtractionRequest(structured(['小明：走。']), 'drama', {
+      scenes: ['山西瑞康门店外'],
+      props: ['维维无添加蔗糖豆奶粉']
+    })
+    expect(req.system).toContain('本项目已有资产')
+    expect(req.system).toContain('山西瑞康门店外')
+    expect(req.system).toContain('维维无添加蔗糖豆奶粉')
+    expect(req.system).toContain('一字不改')
+  })
+
+  it('项目里还没有资产时，不加已有资产提示块', () => {
+    const req = buildExtractionRequest(structured(['小明：走。']))
+    expect(req.system).not.toContain('本项目已有资产')
+  })
+
   it('requires judging era/country before writing appearance', () => {
     expect(EXTRACTION_SYSTEM).toContain('先判断故事设定，再写角色外形')
     expect(EXTRACTION_SYSTEM).toContain('setting.era')

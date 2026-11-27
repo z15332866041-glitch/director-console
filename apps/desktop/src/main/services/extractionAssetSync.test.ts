@@ -52,6 +52,25 @@ function assets(db: DatabaseSync) {
 }
 
 describe('syncExtractionAssets', () => {
+  it('名字只是空格/全角括号写法不同，不重复建资产（每次拆解都会重跑）', () => {
+    const { db } = setup()
+    syncExtractionAssets(db, extraction())
+    const before = assets(db).length
+    const again = syncExtractionAssets(
+      db,
+      extraction({
+        scenes: [{ name: '客 厅', prompt: '夜里亮着灯，木家具反光', timeOfDay: ['day'] }],
+        props: [{ name: '搪瓷 缸', prompt: '白底蓝边搪瓷缸，掉瓷' }]
+      })
+    )
+    expect(again.scenes).toBe(0)
+    expect(again.props).toBe(0)
+    const rows = assets(db)
+    expect(rows.length).toBe(before)
+    const living = rows.find((r) => r.kind === 'scene' && r.name === '客厅')
+    expect(parseAssetFeatures(living?.features)).toMatchObject({ prompt: '夜里亮着灯，木家具反光' })
+  })
+
   it('creates scene/prop assets with prompts, plus a night variant pointing at the base', () => {
     const { db } = setup()
     const result = syncExtractionAssets(db, extraction())

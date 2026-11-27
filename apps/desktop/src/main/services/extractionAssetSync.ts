@@ -34,6 +34,7 @@ export interface ExtractionAssetSyncResult {
 
 interface AssetRow {
   id: string
+  name: string
   features: string | null
 }
 
@@ -52,10 +53,30 @@ export function parseAssetFeatures(raw: unknown): Record<string, unknown> {
   }
 }
 
+/**
+ * 名字归一：空白、全角/半角括号、大小写差异不算新资产。
+ * LLM 每次拆解都可能多打一个空格或换个括号，精确匹配会把它们当成两条。
+ * 这里只做「写法差异」的归一，不做语义合并——「门店外」和「门店内」仍然是两个场景。
+ */
+export function normalizeAssetName(name: string): string {
+  return name
+    .replace(/[（]/g, '(')
+    .replace(/[）]/g, ')')
+    .replace(/[\s\u3000]+/g, '')
+    .toLowerCase()
+}
+
 function findAsset(db: DatabaseSync, pid: string, kind: string, name: string): AssetRow | undefined {
-  return db
-    .prepare('SELECT id, features FROM asset WHERE project_id = ? AND kind = ? AND name = ?')
+  const exact = db
+    .prepare('SELECT id, name, features FROM asset WHERE project_id = ? AND kind = ? AND name = ?')
     .get(pid, kind, name) as AssetRow | undefined
+  if (exact) return exact
+  const key = normalizeAssetName(name)
+  if (!key) return undefined
+  const rows = db
+    .prepare('SELECT id, name, features FROM asset WHERE project_id = ? AND kind = ?')
+    .all(pid, kind) as unknown as AssetRow[]
+  return rows.find((row) => normalizeAssetName(String(row.name)) === key)
 }
 
 function createAsset(

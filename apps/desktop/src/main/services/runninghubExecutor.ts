@@ -359,7 +359,12 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
         }
       }, 2000)
     })
-    const done = await Promise.race([deps.client.waitFor(created.data), stopped])
+    // H3 这类 9 图 10 节点的视频工作流，单条跑十几分钟是常态；原来 10 分钟上限会把
+    // 还在正常跑的任务判成超时（远程照跑、白扣费、本地拿不到成片）。放宽到 30 分钟。
+    const done = await Promise.race([
+      deps.client.waitFor(created.data, { timeoutMs: 30 * 60_000 }),
+      stopped
+    ])
     if (pollTimer) clearInterval(pollTimer)
     if (done === null) {
       await deps.client.cancel(created.data)
