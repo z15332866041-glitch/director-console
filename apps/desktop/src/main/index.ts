@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, Menu, dialog, net, protocol, safeStorage, session, shell } from 'electron'
 import { appError } from '@dc/contracts'
 import { existsSync , readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
-import { join, isAbsolute, extname } from 'node:path'
+import { join, isAbsolute, extname, resolve, sep } from 'node:path'
 import { initLogger, log } from './log/logger'
 import { registerAppChannels } from './ipc/register'
 import { registerProjectChannels } from './ipc/project'
@@ -836,14 +837,16 @@ ${lessons}`
         const u = new URL(req.url)
         const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '')
         if (!activeProjectPath) return new Response('no project', { status: 404 })
-        const abs = join(activeProjectPath, rel)
-        if (!abs.startsWith(activeProjectPath)) return new Response('forbidden', { status: 403 })
+        // 用 resolve 归一化再比前缀：项目路径可能带正斜杠（手工写入的 recent-projects、脚本传入等），
+        // 直接字符串比前缀会因 `D:/a/b` vs `D:\a\b` 判成越界，导致整页图片/视频全部 403。
+        const root = resolve(activeProjectPath)
+        const abs = resolve(root, rel)
+        if (abs !== root && !abs.startsWith(root + sep)) return new Response('forbidden', { status: 403 })
         if (!existsSync(abs)) return new Response('not found', { status: 404 })
         const ext = abs.split('.').pop()?.toLowerCase() ?? ''
         const mime =
           ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : ext === 'mp4' ? 'video/mp4' : ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg' : 'application/octet-stream'
-        // 视频/音频按 Range 请求时交给 file:// 加载器（天然支持 206），避免整文件返回导致预览卡顿；
-        // 图片等普通请求仍走原来的 readFileSync，行为不变。
+        // 视频/音频按 Range 请求时交给 file:// 加载器（天然支持 206），避免整文件返回导致预览卡顿。
         const range = req.headers.get('range')
         if (range) {
           const upstream = await net.fetch(pathToFileURL(abs).toString(), { headers: { range } })
@@ -852,7 +855,10 @@ ${lessons}`
           headers.set('accept-ranges', 'bytes')
           return new Response(upstream.body, { status: upstream.status, headers })
         }
-        return new Response(readFileSync(abs), { headers: { 'content-type': mime, 'accept-ranges': 'bytes' } })
+        // 一律异步读：这是主进程，同步读几 MB 的图/视频会把 UI 线程卡住，
+        // 开着系统文件框时表现为窗口「无响应」+ 鼠标旁闪忙碌圈。
+        const body = await readFile(abs)
+        return new Response(body, { headers: { 'content-type': mime, 'accept-ranges': 'bytes' } })
       } catch (e) {
         return new Response(String(e), { status: 500 })
       }

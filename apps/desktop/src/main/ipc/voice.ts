@@ -3,6 +3,7 @@ import type { OpenDialogOptions } from 'electron'
 import { z } from 'zod'
 import { IPC } from '@dc/contracts'
 import { register } from './register'
+import { withDialogGate } from './dialogGate'
 import type { VoiceService } from '../services/voiceService'
 import type { VoiceDesignService } from '../services/voiceDesignService'
 import type { AudioAssignService } from '../services/audioAssignService'
@@ -15,9 +16,12 @@ const AUDIO_FILTERS: OpenDialogOptions['filters'] = [
 ]
 
 async function showAudioDialog(options: OpenDialogOptions): Promise<string[]> {
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-  return r.canceled ? [] : r.filePaths
+  return withDialogGate(async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    if (win) win.focus()
+    const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return r.canceled ? [] : r.filePaths
+  })
 }
 
 export function registerVoiceChannels(

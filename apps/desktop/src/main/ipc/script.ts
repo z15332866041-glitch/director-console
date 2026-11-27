@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { EpisodeImportItemSchema, IPC, ScriptExtractionSchema, appError } from '@dc/contracts'
 import { register } from './register'
+import { withDialogGate } from './dialogGate'
 import type { LlmLike, ScriptService } from '../services/scriptService'
 import type { ReconcileService } from '../services/reconcileService'
 import type { AsrService } from '../services/asrService'
@@ -37,12 +38,15 @@ export function registerScriptChannels(
   asr?: AsrService
 ): void {
   register(IPC.script.import, projectSchema, async ({ projectPath, episodeId }) => {
-    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const options = {
       properties: ['openFile' as const],
       filters: [{ name: '剧本', extensions: ['txt', 'md', 'markdown', 'docx', 'pdf'] }]
     }
-    const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const r = await withDialogGate(async () => {
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      if (win) win.focus()
+      return win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    })
     const filePath = r.filePaths[0]
     if (r.canceled || !filePath) throw appError('validate', 'VALIDATION', '未选择文件')
     return svc.importScript({ projectPath, sourcePath: filePath, episodeId })

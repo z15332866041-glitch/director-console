@@ -3,6 +3,7 @@ import type { OpenDialogOptions } from 'electron'
 import { z } from 'zod'
 import { IPC, appError } from '@dc/contracts'
 import { register } from './register'
+import { withDialogGate } from './dialogGate'
 import type { AssetKind, AssetService } from '../services/assetService'
 import { MAX_IMAGE_REFERENCES } from '../services/imageService'
 import type { ImageGenProvider, ImageService } from '../services/imageService'
@@ -25,9 +26,13 @@ const imageSize = z.enum(['1K', '2K', '4K']).optional()
 const IMAGE_FILTERS: OpenDialogOptions['filters'] = [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
 
 async function showImageDialog(options: OpenDialogOptions): Promise<string[]> {
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-  return r.canceled ? [] : r.filePaths
+  // 只允许一个系统框：叠加的框会被挡住/抢焦点，表现为鼠标旁一直闪忙碌圈
+  return withDialogGate(async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    if (win) win.focus()
+    const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return r.canceled ? [] : r.filePaths
+  })
 }
 
 /** 选一张本地图片（取消返回 null）。上传图片/绑定人设图共用同一套过滤器。 */
