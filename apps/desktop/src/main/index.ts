@@ -83,6 +83,7 @@ import {
 } from '@dc/adapters'
 import { createProviderProbes } from './services/providerProbes'
 import { createWorkflowService } from './services/workflowService'
+import { createWorkflowProfileLibrary } from './services/workflowProfileLibrary'
 import { createAssetService } from './services/assetService'
 import { createAssetImageGenerationService } from './services/assetImageGeneration'
 import { createAssetPhaseService } from './services/assetPhaseService'
@@ -228,6 +229,10 @@ if (!gotLock) {
     registerAppChannels(() => app.getVersion(), () => isDev)
     const projectService = createProjectService({
       recentFile: join(app.getPath('userData'), 'recent-projects.json')
+    })
+    // 用户级默认工作流档案库：同一用户导入一次，之后新建项目自动带上
+    const workflowLibrary = createWorkflowProfileLibrary({
+      filePath: join(app.getPath('userData'), 'workflow-profiles.json')
     })
     let recoveryHandler: (projectPath: string) => void = () => {}
     registerProjectChannels(projectService, (projectPath) => recoveryHandler(projectPath))
@@ -475,7 +480,14 @@ if (!gotLock) {
         fetchImpl: net.fetch as unknown as typeof fetch
       })
     }
-    registerWorkflowChannels(createWorkflowService({ getDb: (p) => projectService.getDb(p) }), () => getRunningHub())
+    registerWorkflowChannels(
+      createWorkflowService({
+        getDb: (p) => projectService.getDb(p),
+        // 导入成功即写进用户级库：之后新建的项目打开就自动带这条档案
+        onProfileImported: (profile) => workflowLibrary.save(profile)
+      }),
+      () => getRunningHub()
+    )
     const getRunningHub = (): ReturnType<typeof createVideoProvider> => {
       const cfg = llmConfigService.get()
       const entry = findVideoProvider(cfg.videoProvider)
@@ -865,6 +877,17 @@ ${lessons}`
     })
     recoveryHandler = (projectPath) => {
       activeProjectPath = projectPath
+      // 工作流档案：本项目有的→同步进用户级库；本项目一条都没有→拿库里的当默认
+      const wfDb = projectService.getDb(projectPath)
+      if (wfDb) {
+        try {
+          workflowLibrary.syncFromProject(wfDb)
+          const seeded = workflowLibrary.seedProject(wfDb)
+          if (seeded > 0) log('info', '已从用户默认档案库复制工作流档案', { projectPath, seeded })
+        } catch (e) {
+          log('warn', '工作流档案同步失败', { projectPath, error: String(e) })
+        }
+      }
       const interrupted = generationService.recover({ projectPath })
       const reconciled = batchService.reconcile({ projectPath })
       auditService.record({

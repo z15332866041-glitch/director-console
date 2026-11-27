@@ -35,7 +35,21 @@ export interface WorkflowService {
   importPath(input: { projectPath: string; name: string; workflowId: string; filePath: string }): WorkflowProfile
 }
 
-export function createWorkflowService(deps: { getDb: (path: string) => DatabaseSync | null }): WorkflowService {
+export function createWorkflowService(deps: {
+  getDb: (path: string) => DatabaseSync | null
+  /** 导入成功后回调：主进程据此写用户级默认档案库，之后新项目自动带上 */
+  onProfileImported?: (profile: {
+    projectPath: string
+    name: string
+    provider: string
+    workflowId: string
+    sourceGraph: string
+    neededSlots: string | null
+    slotPolicy: string
+    mapping: string | null
+    capability: string | null
+  }) => void
+}): WorkflowService {
   function capabilityOfRow(row: Record<string, unknown>, slots?: WorkflowSlot[]): WorkflowCapability {
     let raw: Record<string, unknown> = {}
     try {
@@ -133,6 +147,21 @@ export function createWorkflowService(deps: { getDb: (path: string) => DatabaseS
         JSON.stringify(slots),
         JSON.stringify(capability)
       )
+      try {
+        deps.onProfileImported?.({
+          projectPath,
+          name: name.trim(),
+          provider: 'runninghub',
+          workflowId: workflowId.trim(),
+          sourceGraph: graphJson,
+          neededSlots: JSON.stringify({ text: summary.text, image: summary.image, audio: summary.audio }),
+          slotPolicy: 'derive',
+          mapping: JSON.stringify(slots),
+          capability: JSON.stringify(capability)
+        })
+      } catch {
+        /* 记用户级库失败不影响导入本身 */
+      }
       const detected = detectModelCapabilityKey({ name, workflowId, graphJson })
       commitAll(
         projectPath,
