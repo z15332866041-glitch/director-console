@@ -168,10 +168,25 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
     const gen = db
       .prepare('SELECT workflow_profile_id FROM generation WHERE id = ?')
       .get(task.id) as { workflow_profile_id: string | null } | undefined
-    if (!gen?.workflow_profile_id) {
-      return { ok: false, code: 'VALIDATION', message: '任务没有绑定工作流档案' }
+    // 历史行兜底：0.2.6 之前建的任务没有 workflow_profile_id，直接报错会让它永远提交不到
+    // RunningHub（后台查无记录）。项目只有一个档案时照它跑，并把绑定写回，下次不用再兜。
+    let profileId: string | null = gen?.workflow_profile_id ?? null
+    if (!profileId) {
+      const all = db.prepare('SELECT id FROM workflow_profile').all() as { id: string }[]
+      if (all.length !== 1) {
+        return {
+          ok: false,
+          code: 'VALIDATION',
+          message:
+            all.length === 0
+              ? '本项目还没有工作流档案，无法提交到 RunningHub。请先在「生成」页导入工作流档案'
+              : '任务没有绑定工作流档案（本项目有多个档案，请回到生成页选一个后重新生成）'
+        }
+      }
+      profileId = all[0]!.id
+      db.prepare('UPDATE generation SET workflow_profile_id = ? WHERE id = ?').run(profileId, task.id)
+      log('warn', '历史任务缺少工作流档案，已按本项目唯一档案补绑', { taskId: task.id, profileId })
     }
-    const profileId = gen.workflow_profile_id
     const profile = db
       .prepare('SELECT workflow_id, mapping, source_graph FROM workflow_profile WHERE id = ?')
       .get(profileId) as { workflow_id: string; mapping: string | null; source_graph: string | null } | undefined

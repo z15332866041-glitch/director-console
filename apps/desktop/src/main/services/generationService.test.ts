@@ -167,6 +167,44 @@ describe('generationService', () => {
     projects.close({ path: project.path })
   })
 
+  it('重试历史任务时补绑工作流档案（否则永远提交不到 RunningHub）', async () => {
+    const { projects, project, gen } = await setup()
+    const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    const db = projects.getDb(project.path)!
+    // 模拟 0.2.6 之前建的历史行：档案为 NULL
+    db.prepare('UPDATE generation SET workflow_profile_id = NULL WHERE id = ?').run(t.id)
+    await gen.runQueue({
+      projectPath: project.path,
+      executor: async () => ({ ok: false, code: 'VALIDATION', message: '任务没有绑定工作流档案' })
+    })
+    gen.retry({ projectPath: project.path, id: t.id })
+    const row = gen.list({ projectPath: project.path })[0]
+    expect(row?.state).toBe('queued')
+    expect(row?.profileId).toBe('wf-default')
+    expect(row?.errorMessage ?? null).toBeNull()
+    projects.close({ path: project.path })
+  })
+
+  it('重跑历史任务时同样补绑工作流档案', async () => {
+    const { projects, project, gen } = await setup()
+    const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    const db = projects.getDb(project.path)!
+    db.prepare('UPDATE generation SET workflow_profile_id = NULL WHERE id = ?').run(t.id)
+    const again = gen.rerun({ projectPath: project.path, id: t.id })
+    expect(again.profileId).toBe('wf-default')
+    projects.close({ path: project.path })
+  })
+
+  it('打开项目时把历史任务补绑到唯一档案', async () => {
+    const { projects, project, gen } = await setup()
+    const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })
+    const db = projects.getDb(project.path)!
+    db.prepare('UPDATE generation SET workflow_profile_id = NULL WHERE id = ?').run(t.id)
+    gen.recover({ projectPath: project.path })
+    expect(gen.list({ projectPath: project.path })[0]?.profileId).toBe('wf-default')
+    projects.close({ path: project.path })
+  })
+
   it('cancels queued tasks', async () => {
     const { projects, project, gen } = await setup()
     const t = gen.enqueue({ projectPath: project.path, segmentNo: 1, prompt: 'p' })

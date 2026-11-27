@@ -687,6 +687,9 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
     if (r.ok) {
       toast.ok(`第 ${card.no} 段已重新入队`)
       void load()
+      // 重试只把状态改回 queued；不接着跑队列的话任务会一直停在「排队中」，
+      // RunningHub 后台照样查无记录（和点「生成」后必须 runQueue 是同一个道理）。
+      await runQueue()
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 

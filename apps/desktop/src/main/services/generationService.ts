@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { log } from '../log/logger'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { assertSegmentScene, resolveProfileCapability } from './assetService'
@@ -134,6 +135,51 @@ export interface GenerationService {
 
 
 const REF_KIND_LABEL: Record<string, string> = { scene: '场景', character: '角色', prop: '道具' }
+
+/**
+ * 解析「这次到底用哪个工作流档案」。0.2.6 的自动绑定只写在 enqueue 里，历史任务
+ * （workflow_profile_id 为 NULL，或指向已被删掉的档案）走 retry / rerun 时会带着 NULL
+ * 一路走到执行器，被执行器的「任务没有绑定工作流档案」直接挡掉——界面停在排队中，
+ * RunningHub 后台永远查无记录。这里把同一套口径抽出来，enqueue / retry / rerun 共用：
+ * 传了且存在 → 用它；没传或已失效 → 项目只有一个档案就自动绑；没有 → 明确报错；
+ * 多个 → 让用户先选，不替用户押。
+ */
+function resolveProfileIdForRun(db: DatabaseSync, profileId: string | null | undefined): string {
+  if (profileId) {
+    const hit = db.prepare('SELECT 1 FROM workflow_profile WHERE id = ?').get(profileId)
+    if (hit) return profileId
+  }
+  const all = db.prepare('SELECT id FROM workflow_profile').all() as { id: string }[]
+  if (all.length === 1) return all[0]!.id
+  if (all.length === 0) {
+    throw appError(
+      'validate',
+      'NO_WORKFLOW_PROFILE',
+      '本项目还没有工作流档案，无法提交到 RunningHub。请在「生成」页底部「工作流档案与导入」里导入工作流后再生成。'
+    )
+  }
+  throw appError('validate', 'NO_WORKFLOW_PROFILE', '请先选择要用哪个工作流档案（本项目有多个档案）')
+}
+
+/**
+ * 打开项目时给历史任务补绑档案：workflow_profile_id 为 NULL 或指向已删档案的行，
+ * 在项目只有一个档案时直接补上（多档案不动，避免绑错工作流）。返回补绑条数。
+ */
+function healOrphanProfiles(db: DatabaseSync): number {
+  const profiles = db.prepare('SELECT id FROM workflow_profile').all() as { id: string }[]
+  if (profiles.length !== 1) return 0
+  const only = profiles[0]!.id
+  const r = db
+    .prepare(
+      `UPDATE generation SET workflow_profile_id = ?
+       WHERE (workflow_profile_id IS NULL OR workflow_profile_id NOT IN (SELECT id FROM workflow_profile))
+         AND state IN ('queued', 'failed')`
+    )
+    .run(only)
+  const healed = Number(r.changes ?? 0)
+  if (healed > 0) log('info', '历史生成任务缺少工作流档案，已按本项目唯一档案补绑', { profileId: only, healed })
+  return healed
+}
 
 /** 单镜头任务在 request 里带 shotId；段列表/版本历史据此排除，避免串到段卡片。 */
 function isShotRequest(request: Record<string, unknown> | null | undefined): request is Record<string, unknown> {
@@ -384,22 +430,8 @@ export function createGenerationService(deps: {
       // 工作流档案前置校验：没有档案时任务必然提交不到 RunningHub（后台看不到记录），
       // 现在在入队前就明确拦下，而不是让用户对着「失败」猜。
       // 没显式指定但项目里只有一个档案 → 自动用它，避免「下拉没选」误伤。
-      let effectiveProfileId = profileId
-      if (!effectiveProfileId) {
-        const only = db.prepare('SELECT id FROM workflow_profile').all() as { id: string }[]
-        if (only.length === 1) effectiveProfileId = only[0]!.id
-        else if (only.length === 0) {
-          throw appError(
-            'validate',
-            'NO_WORKFLOW_PROFILE',
-            '本项目还没有工作流档案，无法提交到 RunningHub。请在「生成」页底部「工作流档案与导入」里导入工作流后再生成。'
-          )
-        } else {
-          throw appError('validate', 'NO_WORKFLOW_PROFILE', '请先选择要用哪个工作流档案（本项目有多个档案）')
-        }
-      }
-      const existsProfile = db.prepare('SELECT 1 FROM workflow_profile WHERE id = ?').get(effectiveProfileId)
-      if (!existsProfile) throw appError('validate', 'NOT_FOUND', '工作流档案不存在，请重新选择')
+      // 口径与 retry / rerun 共用一份（resolveProfileIdForRun），不要再各写一套。
+      const effectiveProfileId = resolveProfileIdForRun(db, profileId)
       // 分镜图剥离：段内镜头全被剥离时整段不可再生成，提示改用单镜头入口
       const shotPlan = segmentShotPlan(db, seg.id, currentProjectId(db) ?? '')
       if (shotPlan.total > 0 && shotPlan.remaining === 0) {
@@ -557,12 +589,19 @@ export function createGenerationService(deps: {
     retry({ projectPath, id }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      const row = db.prepare('SELECT state FROM generation WHERE id = ?').get(id) as { state: string } | undefined
+      const row = db
+        .prepare('SELECT state, workflow_profile_id FROM generation WHERE id = ?')
+        .get(id) as { state: string; workflow_profile_id: string | null } | undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '找不到任务')
       if (row.state !== 'failed' && row.state !== 'cancelled') {
         throw appError('validate', 'VALIDATION', '只有失败/取消的任务可重试')
       }
-      db.prepare("UPDATE generation SET state = 'queued', error_code = NULL WHERE id = ?").run(id)
+      // 重试必须重新解析档案：0.2.6 之前建的历史行 workflow_profile_id 是 NULL，原样重试
+      // 只会在执行器里被「任务没有绑定工作流档案」挡掉，一次都不会提交到 RunningHub。
+      const profileId = resolveProfileIdForRun(db, row.workflow_profile_id)
+      db.prepare(
+        "UPDATE generation SET state = 'queued', error_code = NULL, error_message = NULL, workflow_profile_id = ? WHERE id = ?"
+      ).run(profileId, id)
     },
 
     promptDrift({ projectPath, episodeId, segmentNo }) {
@@ -639,6 +678,8 @@ export function createGenerationService(deps: {
       const r = db
         .prepare("UPDATE generation SET state = 'failed', error_code = 'INTERRUPTED' WHERE state = 'running'")
         .run()
+      // 打开项目顺手自愈历史任务，避免它们重试后被「没绑档案」静默挡掉
+      healOrphanProfiles(db)
       return { interrupted: Number(r.changes ?? 0) }
     },
 
@@ -651,7 +692,8 @@ export function createGenerationService(deps: {
         'SELECT s.no, s.episode_id FROM generation g JOIN segment s ON s.id = g.segment_id WHERE g.id = ?'
       ).get(id) as { no: number; episode_id: string | null } | undefined
       if (!segNo) throw appError('validate', 'NOT_FOUND', '找不到任务对应分段')
-      const profileId = (row['workflow_profile_id'] as string | null) ?? undefined
+      // 历史行的档案可能是 NULL 或已失效：重跑同样要重新解析，否则新行还是「没绑档案」
+      const profileId = resolveProfileIdForRun(db, row['workflow_profile_id'] as string | null)
       assertSegmentScene(db, projectPath, segNo.no, segNo.episode_id ?? undefined, profileId)
       const segId = String(row['segment_id'])
       // 重跑按当前配置重新解析参考图：段级手动覆盖（ref_override）改过之后能立即生效
@@ -689,7 +731,7 @@ export function createGenerationService(deps: {
         segNo.episode_id ?? (row['episode_id'] as string | null) ?? null,
         version,
         String(row['provider']),
-        (row['workflow_profile_id'] as string | null) ?? null,
+        profileId,
         JSON.stringify(request),
         'queued'
       )
