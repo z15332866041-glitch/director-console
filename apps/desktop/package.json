@@ -1,7 +1,7 @@
 {
   "name": "@dc/desktop",
   "private": true,
-  "version": "0.2.5",
+  "version": "0.2.6",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
