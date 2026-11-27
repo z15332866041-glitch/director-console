@@ -82,7 +82,8 @@ export function createProjectService(opts: { recentFile: string }): ProjectServi
         } catch {
           throw appError('local', 'PATH_NOT_WRITABLE', `目录不可读：${target}`)
         }
-        if (entries.length > 0) throw appError('local', 'PROJECT_EXISTS', `目录非空：${target}`)
+        if (entries.length > 0)
+          throw appError('local', 'PROJECT_EXISTS', `该目录已有内容，不能作为新项目目录：${target}。如果是已有项目，用「导入项目」直接打开。`)
       } else {
         try {
           mkdirSync(target, { recursive: true })

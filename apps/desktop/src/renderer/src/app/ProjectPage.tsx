@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Project, RecentProject } from '@dc/contracts'
 import { Input, Button, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
-import { toast } from '../ui/feedback'
+import { confirmDialog, toast } from '../ui/feedback'
 
 export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): React.JSX.Element {
   const [recent, setRecent] = useState<RecentProject[]>([])
@@ -32,6 +32,14 @@ export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): R
       onOpened(r.data.project)
       toast.ok(`项目已创建：${r.data.project.name}${r.data.warnings.length ? `（${r.data.warnings[0]}）` : ''}`)
       void load()
+    } else if (r.error.code === 'PROJECT_EXISTS') {
+      // 目录里已经有项目数据：别让用户重填，直接问要不要打开它
+      const go = await confirmDialog('该目录已有项目', '这个目录里已经有项目数据，直接打开它？', {
+        confirmText: '打开该项目',
+        cancelText: '换个目录',
+        danger: false
+      })
+      if (go) await open(path.trim())
     } else {
       toast.error(`${r.error.code}: ${r.error.message}`)
     }
@@ -54,10 +62,18 @@ export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): R
     if (r.ok && r.data) setPath(r.data)
   }
 
+  /** 导入项目：选一个已有项目目录（含 .director/app.db）直接打开，不用重新建 */
+  const importProject = async (): Promise<void> => {
+    const picked = await window.dc.project.pickDirectory()
+    if (!picked.ok || !picked.data) return
+    await open(picked.data)
+    void load()
+  }
+
   return (
     <section className="panel">
       <h2>项目</h2>
-      <p className="subtitle">一个项目 = 一个文件夹 + 一个 Git 仓库 + 一个 SQLite 库。</p>
+      <p className="subtitle">一个项目 = 一个文件夹 + 一个 Git 仓库 + 一个 SQLite 库。已有项目目录用「导入项目」直接打开。</p>
 
       <div className="row">
         <Input placeholder="项目名" value={name} onChange={(e) => setName(e.target.value)} />
@@ -75,6 +91,9 @@ export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): R
         </Select>
         <Button type="button" onClick={() => void create()} disabled={busy}>
           新建项目
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => void importProject()} disabled={busy} data-import-project>
+          导入项目
         </Button>
       </div>
 

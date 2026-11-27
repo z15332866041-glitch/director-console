@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdtempSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -68,7 +68,7 @@ describe('projectService', () => {
     const base = mkdtempSync(join(tmpdir(), 'dc-target-'))
     const target = join(base, 'proj')
     svc.create({ name: 'a', path: target })
-    expect(() => svc.create({ name: 'b', path: target })).toThrowError(/目录非空/)
+    expect(() => svc.create({ name: 'b', path: target })).toThrowError(/不能作为新项目目录/)
   })
 
   it('opens existing project and lists recent', () => {
@@ -102,5 +102,13 @@ describe('projectService', () => {
   it('rejects relative path', () => {
     const svc = makeService()
     expect(() => svc.create({ name: 'x', path: 'relative/dir' })).toThrowError(/绝对路径/)
+  })
+
+  it('目录非空时提示改用「导入项目」打开，而不是让用户干瞪眼', () => {
+    const svc = makeService()
+    const dir = join(mkdtempSync(join(tmpdir(), 'dc-proj-busy-')), '已有内容')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'a.txt'), 'x', 'utf-8')
+    expect(() => svc.create({ name: '撞库', path: dir })).toThrowError(/导入项目/)
   })
 })
