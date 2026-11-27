@@ -79,12 +79,12 @@ describe('provider registry', () => {
       headers: { 'x-extra': 'yes' },
       fetchImpl: (async (u: string) => {
         urls.push(String(u))
-        return json({ code: 0, data: 'SUCCESS' })
+        return json({ taskId: 't', status: 'SUCCESS', results: [{ fileUrl: 'v.mp4', fileType: 'mp4' }] })
       }) as unknown as typeof fetch
     })
     const r = await adapter.queryTask('t')
     expect(r.ok).toBe(true)
-    expect(urls[0]).toBe('https://video.mock.local/task/openapi/status')
+    expect(urls[0]).toBe('https://video.mock.local/openapi/v2/query')
   })
 
   it('ships a catalog the settings page can render', () => {

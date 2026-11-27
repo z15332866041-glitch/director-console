@@ -341,6 +341,8 @@ export function createRunningHubExecutor(projectPath: string, deps: ExecutorDeps
       workflowId: profile.workflow_id,
       nodeInfoCount: nodeInfoList.length
     })
+    // 提交成功就先落库：即使后面轮询/下载把进程搞挂，任务号也不丢，能直接去后台检索
+    db.prepare('UPDATE generation SET remote_task_id = ? WHERE id = ?').run(remoteTaskId, task.id)
     /** 把上游原始响应（含 taskId/code/msg/failedReason）随失败结果带回，供 generation.raw_error 落库 */
     const diag = (error: { message: string; cause?: string }): { remoteTaskId: string; rawError: string } => ({
       remoteTaskId,

@@ -76,14 +76,16 @@ describe('runninghub client', () => {
   })
 
   it('maps failed OOM to error marker', async () => {
-    let n = 0
     const c = createRunningHubClient({
       ...base,
-      fetchImpl: (async () => {
-        n++
-        if (n === 1) return json({ code: 0, data: 'FAILED' })
-        return json({ code: 805, msg: 'APIKEY_TASK_STATUS_ERROR', data: { failedReason: { exception_type: 'torch.OutOfMemoryError', exception_message: '显存不足' } } })
-      }) as unknown as typeof fetch
+      fetchImpl: (async () =>
+        json({
+          taskId: 't',
+          status: 'FAILED',
+          errorCode: '805',
+          errorMessage: 'APIKEY_TASK_STATUS_ERROR',
+          failedReason: { exception_type: 'torch.OutOfMemoryError', exception_message: '显存不足' }
+        })) as unknown as typeof fetch
     })
     const r = await c.waitFor('t', { intervalMs: 1, timeoutMs: 1000 })
     expect(r.ok).toBe(false)
@@ -91,17 +93,18 @@ describe('runninghub client', () => {
   })
 
   it('失败时保留上游原始码/消息，不再退化成「任务失败」', async () => {
-    let n = 0
     const rawEvents: unknown[] = []
     const c = createRunningHubClient({
       ...base,
       onRaw: (e) => rawEvents.push(e),
-      fetchImpl: (async () => {
-        n++
-        if (n === 1) return json({ code: 0, data: 'FAILED' })
-        // 平台把真实原因放在顶层 code/msg，而 data 里没有 failedReason（旧实现会吞掉）
-        return json({ code: 812, msg: '节点执行失败：LoadAudio 文件缺失', data: null })
-      }) as unknown as typeof fetch
+      fetchImpl: (async () =>
+        json({
+          taskId: 'task-xyz',
+          status: 'FAILED',
+          errorCode: '812',
+          errorMessage: '节点执行失败：LoadAudio 文件缺失',
+          failedReason: { exception_message: 'LoadAudio 文件缺失' }
+        })) as unknown as typeof fetch
     })
     const r = await c.waitFor('task-xyz', { intervalMs: 1, timeoutMs: 1000 })
     expect(r.ok).toBe(false)
@@ -111,7 +114,7 @@ describe('runninghub client', () => {
       expect(r.error.cause).toContain('task-xyz')
       expect(r.error.cause).toContain('812')
     }
-    expect(rawEvents.length).toBeGreaterThanOrEqual(2)
+    expect(rawEvents.length).toBeGreaterThanOrEqual(1)
   })
 
   it('createTask 失败时把原始响应放进 cause', async () => {
@@ -127,28 +130,28 @@ describe('runninghub client', () => {
     }
   })
 
-  it('polls until success and reads outputs', async () => {
+  it('polls v2 task until success and reads results', async () => {
     let n = 0
+    const urls: string[] = []
     const c = createRunningHubClient({
       ...base,
       fetchImpl: (async (u: string) => {
-        if (String(u).includes('/task/openapi/status')) {
-          n++
-          return json({ code: 0, data: n < 2 ? 'RUNNING' : 'SUCCESS' })
-        }
-        if (String(u).includes('/task/openapi/outputs')) {
-          return json({ code: 0, data: [{ fileUrl: 'x.mp4', fileType: 'mp4', consumeCoins: 104 }] })
-        }
-        return json({ code: 0 })
+        urls.push(String(u))
+        n++
+        return json({
+          taskId: 't',
+          status: n < 2 ? 'RUNNING' : 'SUCCESS',
+          results: n < 2 ? null : [{ fileUrl: 'x.mp4', fileType: 'mp4', consumeCoins: 104 }]
+        })
       }) as unknown as typeof fetch
     })
     const r = await c.waitFor('t', { intervalMs: 1, timeoutMs: 1000 })
-    if (!r.ok) console.error('OOM_TEST_RESULT', JSON.stringify(r))
     expect(r.ok).toBe(true)
     if (r.ok) {
       expect(r.data.fileUrl).toBe('x.mp4')
       expect(r.data.costCoins).toBe(104)
     }
+    expect(urls[0]).toBe('https://mock.local/openapi/v2/query')
   })
 
   it('uses the configured baseUrl and custom headers', async () => {
@@ -161,13 +164,34 @@ describe('runninghub client', () => {
       fetchImpl: (async (u: string, init?: RequestInit) => {
         urls.push(String(u))
         extra = new Headers(init?.headers).get('x-extra') ?? ''
-        return json({ code: 0, data: 'SUCCESS' })
+        return json({ taskId: 't', status: 'SUCCESS', results: [{ fileUrl: 'z.mp4', fileType: 'mp4' }] })
       }) as unknown as typeof fetch
     })
     const r = await c.queryTask('t')
     expect(r.ok).toBe(true)
-    expect(urls[0]).toBe('https://mock.local/task/openapi/status')
-    expect(urls[1]).toBe('https://mock.local/task/openapi/outputs')
+    expect(urls[0]).toBe('https://mock.local/openapi/v2/query')
     expect(extra).toBe('yes')
+  })
+
+  it('v2/query 不存在时回退旧的状态/产物接口', async () => {
+    const urls: string[] = []
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async (u: string) => {
+        urls.push(String(u))
+        if (String(u).includes('/openapi/v2/query')) {
+          return json({ taskId: '', status: '', errorCode: '1001', errorMessage: 'Invalid URL' })
+        }
+        if (String(u).includes('/task/openapi/status')) return json({ code: 0, data: 'SUCCESS' })
+        return json({ code: 0, data: [{ fileUrl: 'y.mp4', fileType: 'mp4', consumeCoins: 5 }] })
+      }) as unknown as typeof fetch
+    })
+    const r = await c.queryTask('t')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.data.fileUrl).toBe('y.mp4')
+      expect(r.data.costCoins).toBe(5)
+    }
+    expect(urls).toContain('https://mock.local/task/openapi/status')
   })
 })

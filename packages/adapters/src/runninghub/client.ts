@@ -51,11 +51,46 @@ export interface RunningHubClient {
 }
 
 interface ApiEnvelope<T> {
-  code?: number
+  code?: number | string
   msg?: string
   data?: T
 }
 
+interface RhV2Task {
+  taskId?: string
+  status?: string
+  errorCode?: string | number
+  errorMessage?: string
+  failedReason?: { exception_type?: string; exception_message?: string; traceback?: string }
+  results?: unknown
+  usage?: unknown
+}
+
+/** v2 网关把任务字段平铺在顶层；旧网关则包一层 data。两种都认。 */
+function v2Dto(raw: unknown): RhV2Task {
+  const o = (raw ?? {}) as Record<string, unknown>
+  const inner = o['data']
+  if (inner && typeof inner === 'object' && !Array.isArray(inner)) return inner as RhV2Task
+  return o as RhV2Task
+}
+
+/** 取产物列表里的视频地址与扣费；v2 用 results[]（fileUrl/fileType/consumeCoins）。 */
+function pickV2File(dto: RhV2Task): { fileUrl?: string; consumeCoins?: number } {
+  const results = dto.results
+  const list: Record<string, unknown>[] = Array.isArray(results)
+    ? (results as Record<string, unknown>[])
+    : results && typeof results === 'object'
+      ? [results as Record<string, unknown>]
+      : []
+  const pick = list.find((x) => /mp4|video/i.test(String(x['fileType'] ?? ''))) ?? list[0]
+  const url = pick?.['fileUrl'] ?? pick?.['url']
+  const usage = (dto.usage ?? {}) as Record<string, unknown>
+  const coins = Number(pick?.['consumeCoins'] ?? usage['coins'] ?? usage['consumeCoins'])
+  return {
+    ...(typeof url === 'string' && url ? { fileUrl: url } : {}),
+    ...(Number.isFinite(coins) && coins > 0 ? { consumeCoins: coins } : {})
+  }
+}
 export function createRunningHubClient(opts: RunningHubOptions): RunningHubClient {
   const base = opts.baseUrl.replace(/\/+$/, '')
   const fetchImpl = opts.fetchImpl ?? fetch
@@ -78,7 +113,8 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
       }
       const body = (await res.json()) as ApiEnvelope<T>
       opts.onRaw?.({ step, path, httpStatus: res.status, body })
-      if (body.code !== undefined && body.code !== 0) {
+      // v2 网关成功时 code 可能是空串（错误码放在 errorCode），空串不能当成失败
+      if (body.code !== undefined && body.code !== null && body.code !== 0 && body.code !== '0' && body.code !== '') {
         return err(appError('run', 'PROVIDER_ERROR', `RunningHub 返回错误码 ${body.code}：${body.msg ?? ''}`.trim(), { cause: JSON.stringify(body).slice(0, 4000) }))
       }
       return ok((body.data ?? body) as T)
@@ -120,6 +156,55 @@ export function createRunningHubClient(opts: RunningHubOptions): RunningHubClien
     },
 
     async queryTask(taskId) {
+      // v2 任务（/openapi/v2/run/workflow 提交的）只能用 /openapi/v2/query 查状态：
+      // 旧的 /task/openapi/status 对 v2 任务会返回 code:0 + status:null（永远「排队中」直到超时），
+      // 之前段 01 一直失败就是栽在这里。v2 不可用时再退回旧接口。
+      const v2 = await call<RhV2Task>('/openapi/v2/query', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ taskId })
+      }, 'status')
+      if (v2.ok) {
+        const dto = v2Dto(v2.data)
+        const errCode = dto.errorCode === undefined || dto.errorCode === null ? '' : String(dto.errorCode)
+        const errMsg = String(dto.errorMessage ?? '')
+        const v2Status = String(dto.status ?? '').toUpperCase()
+        const v2Failed = v2Status === 'FAILED' || v2Status === 'ERROR'
+        // 任务本身失败时 errorCode 是失败码（805/812…），不是网关错误，先按失败处理
+        if (!v2Failed && errCode && errCode !== '0' && errCode !== '200' && errCode !== '1001') {
+          return err(
+            appError('run', 'PROVIDER_ERROR', `RunningHub 返回错误 ${errCode}：${errMsg}`.trim(), {
+              cause: JSON.stringify(dto).slice(0, 4000)
+            })
+          )
+        }
+        if (v2Failed) {
+          const fr = dto.failedReason
+          const text = `${fr?.exception_type ?? ''} ${fr?.exception_message ?? ''} ${fr?.traceback ?? ''} ${errMsg}`
+          if (/OutOfMemory|显存不足|CUDA out of memory/i.test(text)) {
+            return ok({ taskId, status: 'failed', error: 'OOM', msg: errMsg, raw: dto })
+          }
+          return ok({
+            taskId,
+            status: 'failed',
+            error: fr?.exception_message?.slice(0, 300) ?? (errMsg && errMsg !== 'success' ? errMsg : '任务失败'),
+            msg: errMsg,
+            raw: dto
+          })
+        } else if (errCode === '1001') {
+          // 老网关没有 v2/query：落到下面的旧接口
+        } else if (v2Status === 'SUCCESS' || v2Status === 'SUCCEEDED') {
+          const file = pickV2File(dto)
+          return ok({
+            taskId,
+            status: 'succeeded',
+            ...(file.fileUrl ? { fileUrl: file.fileUrl } : {}),
+            ...(file.consumeCoins ? { costCoins: file.consumeCoins } : {})
+          })
+        } else if (v2Status) {
+          return ok({ taskId, status: v2Status === 'RUNNING' ? 'running' : 'queued' })
+        }
+      }
       const statusRes = await call<string>('/task/openapi/status', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
