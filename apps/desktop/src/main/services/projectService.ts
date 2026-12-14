@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError, RecentProjectSchema } from '@dc/contracts'
 import type { Project, RecentProject } from '@dc/contracts'
 import { DB_DIR, DB_FILE, openDatabase } from '../db/database'
-import { commitAll, commitMessage, initRepo, isGitAvailable, ensureSkeleton } from './workspaceService'
+import { ensureSkeleton } from './workspaceService'
 import { refreshMediaManifest } from './mediaManifest'
 import { ensureNarrator } from './narrator'
 import { ensureDefaultEpisode } from './episodeService'
@@ -130,16 +130,6 @@ export function createProjectService(opts: { recentFile: string }): ProjectServi
         refreshMediaManifest(project.path)
       } catch (e) {
         warnings.push(`媒体清单生成失败：${String(e)}`)
-      }
-      if (isGitAvailable()) {
-        try {
-          initRepo(project.path)
-          commitAll(project.path, commitMessage('①项目', '初始化', `${project.name} 骨架`))
-        } catch (e) {
-          warnings.push(`Git 初始化失败：${e instanceof Error ? e.message : String(e)}`)
-        }
-      } else {
-        warnings.push('未检测到 Git，自动提交已降级')
       }
       recordRecent(project)
       return { project, warnings }

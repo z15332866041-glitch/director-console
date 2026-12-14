@@ -194,4 +194,92 @@ describe('runninghub client', () => {
     }
     expect(urls).toContain('https://mock.local/task/openapi/status')
   })
+
+  it('传入 workflow 或 plus 档位时走 /task/openapi/create 并透传 instanceType', async () => {
+    let url = ''
+    let body: Record<string, unknown> = {}
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async (u: string, init?: RequestInit) => {
+        url = String(u)
+        body = JSON.parse(String(init?.body))
+        return json({ code: 0, msg: 'success', data: { taskId: 'v1-task-99' } })
+      }) as unknown as typeof fetch
+    })
+    const r = await c.createTask({
+      workflowId: '2130224483133906946',
+      nodeInfoList: [],
+      workflow: '{"33":{"class_type":"MiniMaxH3ReferenceToVideo","inputs":{}}}',
+      instanceType: 'plus'
+    })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.data).toBe('v1-task-99')
+    expect(url).toBe('https://mock.local/task/openapi/create')
+    expect(body['apiKey']).toBe('k')
+    expect(body['workflowId']).toBe('2130224483133906946')
+    expect(body['instanceType']).toBe('plus')
+    expect(typeof body['workflow']).toBe('string')
+    expect(body['nodeInfoList']).toBeUndefined()
+  })
+
+  it('v2/query 兼容 outputType 和 usage.chargedPoint', async () => {
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async () =>
+        json({
+          taskId: 't-pt',
+          status: 'SUCCESS',
+          results: [{ url: 'https://cdn.example/out.mp4', outputType: 'mp4' }],
+          usage: { consumeCoins: null, chargedPoint: '52.44' }
+        })) as unknown as typeof fetch
+    })
+    const r = await c.queryTask('t-pt')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.data.fileUrl).toBe('https://cdn.example/out.mp4')
+      expect(r.data.costCoins).toBe(52.44)
+    }
+  })
+
+  it('waitFor 遇到瞬时网络断连 / 502 / 429 时绝不退出，而是继续轮询同一个 taskId 直到拿到视频', async () => {
+    let v2Calls = 0
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async (u: string) => {
+        if (String(u).includes('/task/openapi/status')) {
+          throw new Error('fetch failed: status fallback also down')
+        }
+        v2Calls++
+        if (v2Calls === 1) return json({ taskId: 't-flaky', status: 'RUNNING' })
+        if (v2Calls === 2) throw new Error('fetch failed: socket hang up')
+        if (v2Calls === 3) return new Response('bad gateway', { status: 502 })
+        if (v2Calls === 4) return new Response('rate limit', { status: 429 })
+        return json({
+          taskId: 't-flaky',
+          status: 'SUCCESS',
+          results: [{ url: 'https://cdn.example/recovered.mp4', outputType: 'mp4' }]
+        })
+      }) as unknown as typeof fetch
+    })
+    const r = await c.waitFor('t-flaky', { intervalMs: 1, timeoutMs: 5000 })
+    expect(r.ok).toBe(true)
+    expect(v2Calls).toBe(5)
+    if (r.ok) {
+      expect(r.data.status).toBe('succeeded')
+      expect(r.data.fileUrl).toBe('https://cdn.example/recovered.mp4')
+    }
+  })
+
+  it('waitFor 超时返回 retryable: false，防止上层对同一段重复提交扣两次费', async () => {
+    const c = createRunningHubClient({
+      ...base,
+      fetchImpl: (async () => json({ taskId: 't-slow', status: 'RUNNING' })) as unknown as typeof fetch
+    })
+    const r = await c.waitFor('t-slow', { intervalMs: 1, timeoutMs: 5 })
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error.code).toBe('TIMEOUT')
+      expect(r.error.retryable).toBe(false)
+    }
+  })
 })

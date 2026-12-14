@@ -3,6 +3,7 @@ import type { Project } from '@dc/contracts'
 import { useEpisode } from '../app/EpisodeContext'
 import { episodeNoLabel } from '../app/episodeStore'
 import { toast } from './feedback'
+import { isTopOverlay, nextOverlayId, popOverlay, pushOverlay, shouldHandleEscape } from './modalKeys'
 import './agentDock.css'
 
 interface Turn {
@@ -83,16 +84,22 @@ export function AgentDock({
     }
   }, [open, scope.currentEpisodeId, scope.currentEpisode])
 
-  // 面板打开时按 Esc 关闭；弹层（modal / lightbox）打开时让给弹层
+  // 面板打开时按 Esc 关闭；走统一 LIFO 弹层栈，后开先关并屏蔽中文输入法组合态
   useEffect(() => {
     if (!open) return
+    const overlayId = pushOverlay(nextOverlayId('agent-dock'))
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      if (document.querySelector('.overlay, .lightbox-overlay')) return
-      setOpen(false)
+      if (shouldHandleEscape(e) && isTopOverlay(overlayId)) {
+        e.preventDefault()
+        e.stopPropagation()
+        setOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      popOverlay(overlayId)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [open])
 
   // 打开后把焦点放进输入框，便于直接输入

@@ -14,6 +14,7 @@ import {
   hasImageProvider,
   hasVideoProvider
 } from '@dc/adapters'
+import type { RunningHubInstanceType } from '@dc/adapters'
 import type { CryptoPort } from './secretService'
 
 /**
@@ -39,6 +40,10 @@ export interface LlmConfig {
   videoBaseUrl: string
   videoHeaders: Record<string, string>
   videoKeyProvider?: ProviderId
+  /** RunningHub 算力档位：default=24G / plus=48G（推荐）/ ultra=96G */
+  videoInstanceType: RunningHubInstanceType
+  /** 提交前按实际素材数动态裁掉未用的空图/空音槽位 */
+  videoDynamicPruneSlots: boolean
   /** 音色设计供应商（minimax-cn / minimax-intl），密钥固定走 minimax 槽 */
   audioProvider: string
   audioBaseUrl: string
@@ -67,6 +72,12 @@ const DEFAULTS: LlmConfig = {
   videoProvider: DEFAULT_VIDEO_PROVIDER_ID,
   videoBaseUrl: process.env['DC_RUNNINGHUB_BASE'] ?? VIDEO_DEFAULTS.defaultBaseUrl,
   videoHeaders: {},
+  videoInstanceType:
+    process.env['DC_RUNNINGHUB_INSTANCE_TYPE'] === 'default' ||
+    process.env['DC_RUNNINGHUB_INSTANCE_TYPE'] === 'ultra'
+      ? process.env['DC_RUNNINGHUB_INSTANCE_TYPE']
+      : 'plus',
+  videoDynamicPruneSlots: process.env['DC_RUNNINGHUB_DYNAMIC_PRUNE'] !== 'false',
   audioProvider: DEFAULT_AUDIO_PROVIDER_ID,
   audioBaseUrl: process.env['DC_MINIMAX_BASE_URL'] ?? AUDIO_DEFAULTS.defaultBaseUrl
 }
@@ -84,6 +95,8 @@ interface StoredConfig {
   videoProvider?: unknown
   videoBaseUrl?: unknown
   videoKeyProvider?: unknown
+  videoInstanceType?: unknown
+  videoDynamicPruneSlots?: unknown
   audioProvider?: unknown
   audioBaseUrl?: unknown
   headersCipher?: unknown
@@ -98,6 +111,10 @@ function defaults(): LlmConfig {
 /** 旧版本只存了 imageModel/imageBaseUrl/videoBaseUrl，缺失时按注册表默认补齐。 */
 function text(value: unknown, fallback: string): string {
   return typeof value === 'string' && value.trim() ? value : fallback
+}
+
+function instanceTypeOrDefault(value: unknown, fallback: RunningHubInstanceType): RunningHubInstanceType {
+  return value === 'default' || value === 'plus' || value === 'ultra' ? value : fallback
 }
 
 function keyProviderOrNull(value: unknown): ProviderId | undefined {
@@ -168,6 +185,11 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
         videoBaseUrl: text(raw.videoBaseUrl, video.defaultBaseUrl),
         videoHeaders: decryptHeaders(raw.videoHeadersCipher, opts.crypto),
         ...(videoKeyProvider ? { videoKeyProvider } : {}),
+        videoInstanceType: instanceTypeOrDefault(raw.videoInstanceType, DEFAULTS.videoInstanceType),
+        videoDynamicPruneSlots:
+          typeof raw.videoDynamicPruneSlots === 'boolean'
+            ? raw.videoDynamicPruneSlots
+            : DEFAULTS.videoDynamicPruneSlots,
         audioProvider: audio.id,
         audioBaseUrl: text(raw.audioBaseUrl, audio.defaultBaseUrl)
       }
@@ -194,6 +216,8 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
       videoProvider: cfg.videoProvider,
       videoBaseUrl: cfg.videoBaseUrl,
       videoKeyProvider: cfg.videoKeyProvider ?? '',
+      videoInstanceType: cfg.videoInstanceType,
+      videoDynamicPruneSlots: cfg.videoDynamicPruneSlots,
       audioProvider: cfg.audioProvider,
       audioBaseUrl: cfg.audioBaseUrl,
       headersCipher,
@@ -244,6 +268,8 @@ export function createLlmConfigService(opts: { filePath: string; crypto?: Crypto
       next.audioBaseUrl = (next.audioBaseUrl ?? '').trim() || audio.defaultBaseUrl
       next.imageKeyProvider = next.imageKeyProvider ? ProviderIdSchema.parse(next.imageKeyProvider) : undefined
       next.videoKeyProvider = next.videoKeyProvider ? ProviderIdSchema.parse(next.videoKeyProvider) : undefined
+      next.videoInstanceType = instanceTypeOrDefault(next.videoInstanceType, current.videoInstanceType)
+      next.videoDynamicPruneSlots = Boolean(next.videoDynamicPruneSlots)
 
       assertHttpUrl(next.baseUrl, 'baseUrl')
       assertHttpUrl(next.imageBaseUrl, '生图接口地址')

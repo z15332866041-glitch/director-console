@@ -317,4 +317,79 @@ describe('8s 有效口径', () => {
     )
     expect(r.clips).toHaveLength(0)
   })
+
+  it('H3 多人对白保主配（minSampleSec: 5 + multiSpeakerLeadSupport）：短于 5s 不配，多人保主角 10s + 配角 5s，NPC 不配音色', () => {
+    // 4.5s 短于 5s：不分配
+    const tooShort = allocateAudioRefs(
+      ['林晚'],
+      [{ character: '林晚', path: 'short-4.5s.wav', durationSec: 4.5, isLead: true }],
+      { importance: { 林晚: 'lead' }, minSampleSec: 5, multiSpeakerLeadSupport: true }
+    )
+    expect(tooShort.clips).toHaveLength(0)
+
+    // 多人（主角 11.2s + 配角 13s + NPC 10s）：只保主角 10s + 配角 5s = 15s，NPC 忽略
+    const multi = allocateAudioRefs(
+      ['林晚', '王姐', '前台姑娘'],
+      [
+        { character: '林晚', path: 'linwan-11.2s.mp3', durationSec: 11.2, isLead: true },
+        { character: '王姐', path: 'wangjie-13s.mp3', durationSec: 13, isLead: false },
+        { character: '前台姑娘', path: 'npc-10s.mp3', durationSec: 10, isLead: false }
+      ],
+      {
+        importance: { 林晚: 'lead', 王姐: 'support', 前台姑娘: 'npc' },
+        minSampleSec: 5,
+        multiSpeakerLeadSupport: true
+      }
+    )
+    expect(multi.clips).toHaveLength(2)
+    expect(multi.clips[0]?.character).toBe('林晚')
+    expect(multi.clips[0]?.durationSec).toBe(10)
+    expect(multi.clips[1]?.character).toBe('王姐')
+    expect(multi.clips[1]?.durationSec).toBe(5)
+    expect(multi.totalSec).toBe(15)
+    expect(multi.missing).toEqual(['前台姑娘'])
+  })
+})
+
+describe('终极版音画解耦（skipOffScreenAudio）', () => {
+  const v = (character: string, durationSec = 10, isLead = false) => ({
+    character,
+    path: `${character}-${durationSec}.wav`,
+    durationSec,
+    isLead
+  })
+
+  it('纯旁白或纯心声段：不分配任何参考音频，也不报 missing', () => {
+    const rVo = allocateAudioRefs(['旁白', '林晚'], [v('林晚', 10, true), v('旁白')], {
+      skipOffScreenAudio: true,
+      importance: { 林晚: 'lead' },
+      lines: [{ speaker: '旁白', text: '三十二岁的林晚，攒了六年钱。', kind: 'vo' }]
+    })
+    expect(rVo.clips).toHaveLength(0)
+    expect(rVo.missing).toHaveLength(0)
+    expect(rVo.note).toContain('TTS')
+
+    const rInner = allocateAudioRefs(['林晚'], [v('林晚', 10, true)], {
+      skipOffScreenAudio: true,
+      importance: { 林晚: 'lead' },
+      lines: [{ speaker: '林晚', text: '她嘴里这套房不对劲。', kind: 'inner' }]
+    })
+    expect(rInner.clips).toHaveLength(0)
+    expect(rInner.missing).toHaveLength(0)
+    expect(rInner.note).toContain('TTS')
+  })
+
+  it('混合段（开口对白 + 旁白/心声）：只给开口对白分配参考音', () => {
+    const r = allocateAudioRefs(['旁白', '林晚', '王姐'], [v('林晚', 10, true), v('王姐', 10)], {
+      skipOffScreenAudio: true,
+      importance: { 林晚: 'lead', 王姐: 'support' },
+      lines: [
+        { speaker: '旁白', text: '售楼处里。', kind: 'vo' },
+        { speaker: '王姐', text: '欢迎光临！', kind: 'dialogue' },
+        { speaker: '林晚', text: '她笑得太假了。', kind: 'inner' }
+      ]
+    })
+    expect(r.clips.map((c) => c.character)).toEqual(['王姐'])
+    expect(r.note).toContain('TTS')
+  })
 })

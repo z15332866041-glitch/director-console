@@ -26,6 +26,7 @@ const api = {
   app: {
     getVersion: (): Promise<DcResult<string>> => invoke(IPC.app.version),
     isDev: (): Promise<DcResult<boolean>> => invoke(IPC.app.isDev),
+    openExternal: (input: { url: string }): Promise<DcResult<void>> => invoke(IPC.app.openExternal, input),
     /** 在资源管理器里定位文件；传目录则直接打开该目录 */
     revealPath: (input: { projectPath: string; relPath: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.app.revealPath, input)
@@ -123,6 +124,7 @@ const api = {
     runPlan: (input: {
       projectPath: string
       steps: { tool: string; args: Record<string, unknown>; reason?: string }[]
+      runId?: string
       episodeId?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.agent.runPlan, input),
     paidAuth: (input: { projectPath: string }): Promise<DcResult<unknown>> => invoke(IPC.agent.paidAuth, input),
@@ -143,6 +145,7 @@ const api = {
       sourcePath: string
       durationSec: number
       isLead?: boolean
+      priority?: number
       notes?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.voice.add, input),
     update: (input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResult<unknown>> =>
@@ -493,6 +496,7 @@ const api = {
       mode: 'all' | 'batch'
       sceneFrom?: number
       sceneTo?: number
+      durationPreset?: '60s' | '120_180s' | 'unlimited'
     }): Promise<DcResult<unknown>> => invoke(IPC.storyboard.generate, input),
     get: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.storyboard.get, input),
@@ -526,20 +530,33 @@ const api = {
   script: {
     import: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.script.import, input),
-    importPath: (input: { projectPath: string; sourcePath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.script.importPath, input),
+    importPath: (input: {
+      projectPath: string
+      sourcePath: string
+      confirm?: boolean
+      episodeId?: string
+    }): Promise<DcResult<unknown>> => invoke(IPC.script.importPath, input),
     importEpisodesConfirm: (input: {
       projectPath: string
       episodes: { no: number; title: string; text: string }[]
       sourcePath?: string
       encoding?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.script.importEpisodesConfirm, input),
+    autoSplit: (input: {
+      projectPath: string
+      episodeId?: string
+      durationPreset?: '60s' | '120_180s' | 'unlimited'
+    }): Promise<DcResult<unknown>> => invoke(IPC.script.autoSplit, input),
     seedDemo: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.script.seedDemo, input),
     get: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.script.get, input),
-    extract: (input: { projectPath: string; episodeId?: string }): Promise<DcResult<unknown>> =>
-      invoke(IPC.script.extract, input),
+    extract: (input: {
+      projectPath: string
+      episodeId?: string
+      paceMode?: 'drama' | 'infoflow'
+      durationPreset?: '60s' | '120_180s' | 'unlimited'
+    }): Promise<DcResult<unknown>> => invoke(IPC.script.extract, input),
     reconcile: (input: { projectPath: string; transcript: string }): Promise<DcResult<unknown>> =>
       invoke(IPC.script.reconcile, input),
     transcribe: (input: { projectPath: string; mediaPath: string }): Promise<DcResult<unknown>> =>
@@ -560,6 +577,7 @@ const api = {
       provider?: string
       baseUrl?: string
       model?: string
+      vlmModel?: string
       headers?: Record<string, string>
       proxy?: string
       imageProvider?: string
@@ -571,6 +589,8 @@ const api = {
       videoBaseUrl?: string
       videoHeaders?: Record<string, string>
       videoKeyProvider?: string
+      videoInstanceType?: 'default' | 'plus' | 'ultra'
+      videoDynamicPruneSlots?: boolean
       audioProvider?: string
       audioBaseUrl?: string
     }): Promise<DcResult<unknown>> => invoke(IPC.settings.setLlm, input),

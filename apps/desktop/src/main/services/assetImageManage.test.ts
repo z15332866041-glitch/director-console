@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { DB_DIR, DB_FILE, openDatabase } from '../db/database'
-import { initRepo } from './workspaceService'
 import { createAssetService } from './assetService'
 import { createImageService } from './imageService'
 import type { ImageGenProvider } from './imageService'
@@ -28,7 +27,6 @@ async function setup() {
     )
     .run()
   raw.close()
-  initRepo(dir)
   const projects = createProjectService({ recentFile: join(root, 'recent.json') })
   const project = projects.open({ path: dir })
   const assets = createAssetService({ getDb: (p) => projects.getDb(p) })
@@ -36,7 +34,7 @@ async function setup() {
   return { root, dir, projects, project, assets, images }
 }
 
-/** 直接写库 + 写项目内的图，避开 upsert 的 Git 提交，让用例保持毫秒级。 */
+/** 直接写库 + 写项目内的图，避开 upsert 的落盘流程，让用例保持毫秒级。 */
 function seedAsset(
   projects: Projects,
   project: { path: string },

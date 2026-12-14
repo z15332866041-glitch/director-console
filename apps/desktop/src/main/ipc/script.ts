@@ -2,7 +2,14 @@ import { app, BrowserWindow, dialog } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { EpisodeImportItemSchema, IPC, ScriptExtractionSchema, appError } from '@dc/contracts'
+import {
+  EpisodeDurationPresetSchema,
+  EpisodeImportItemSchema,
+  IPC,
+  ScriptExtractionSchema,
+  ScriptPaceModeSchema,
+  appError
+} from '@dc/contracts'
 import { register } from './register'
 import { withDialogGate } from './dialogGate'
 import type { LlmLike, ScriptService } from '../services/scriptService'
@@ -62,6 +69,12 @@ export function registerScriptChannels(
     ({ projectPath, sourcePath, confirm, episodeId }) => svc.importScript({ projectPath, sourcePath, confirm, episodeId })
   )
   register(IPC.script.importEpisodesConfirm, episodesConfirmSchema, (input) => svc.importEpisodesConfirm(input))
+  register(
+    IPC.script.autoSplit,
+    projectSchema.extend({ durationPreset: EpisodeDurationPresetSchema.optional() }),
+    ({ projectPath, episodeId, durationPreset }) =>
+      svc.autoSplitEpisodes({ projectPath, episodeId, durationPreset, llm: getLlm(episodeId) })
+  )
   register(IPC.script.seedDemo, projectSchema, ({ projectPath, episodeId }) => {
     const template = findDemoTemplate()
     if (!template) throw appError('validate', 'NOT_FOUND', '模板缺失：templates/测试剧本-导演台.md')
@@ -81,8 +94,14 @@ export function registerScriptChannels(
     z.object({ projectPath: z.string().min(1), mediaPath: z.string().min(1) }),
     ({ mediaPath }) => asr!.transcribe({ mediaPath })
   )
-  register(IPC.script.extract, projectSchema, ({ projectPath, episodeId }) =>
-    svc.extract({ projectPath, episodeId, llm: getLlm(episodeId) })
+  register(
+    IPC.script.extract,
+    projectSchema.extend({
+      paceMode: ScriptPaceModeSchema.optional(),
+      durationPreset: EpisodeDurationPresetSchema.optional()
+    }),
+    ({ projectPath, episodeId, paceMode, durationPreset }) =>
+      svc.extract({ projectPath, episodeId, paceMode, durationPreset, llm: getLlm(episodeId) })
   )
   register(
     IPC.script.saveExtraction,

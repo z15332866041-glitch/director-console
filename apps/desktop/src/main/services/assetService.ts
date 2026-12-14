@@ -17,7 +17,6 @@ import {
   sceneTimeOfDay
 } from '@dc/contracts'
 import type { ModelCapabilityLimits, Phase, ScriptScene, SegmentRefOverrideItem } from '@dc/contracts'
-import { commitAll } from './workspaceService'
 import { resolveSegmentRef } from './episodeService'
 import { parseAssetFeatures } from './extractionAssetSync'
 import { buildSegmentText, phaseLabelSuffix, pickPhaseImage, readAssetPhases } from './assetPhaseRefs'
@@ -150,19 +149,28 @@ interface ImageEntry {
   image: AssetImage
 }
 
+const VIDEO_FILE_RE = /\.(mp4|mov|webm|mkv|avi)$/i
+
+/** 过滤历史遗留的纯视频 generated 资产（早期版本误把成片 .mp4 写进 asset 表，导致资产页出现裂图卡片）。 */
+function isLegacyVideoGeneratedAsset(kind: string, images: readonly { path: string }[]): boolean {
+  return kind === 'generated' && images.length > 0 && images.every((img) => VIDEO_FILE_RE.test(img.path))
+}
+
 function assetsOf(db: DatabaseSync): AssetRow[] {
   const rows = db.prepare('SELECT id, kind, name, aliases, images, features FROM asset ORDER BY rowid').all() as Record<
     string,
     unknown
   >[]
-  return rows.map((row) => ({
-    id: String(row['id']),
-    kind: String(row['kind']) as AssetKind,
-    name: String(row['name']),
-    aliases: parseAliases(row['aliases']),
-    images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : [],
-    features: parseAssetFeatures(row['features'])
-  }))
+  return rows
+    .map((row) => ({
+      id: String(row['id']),
+      kind: String(row['kind']) as AssetKind,
+      name: String(row['name']),
+      aliases: parseAliases(row['aliases']),
+      images: row['images'] ? (JSON.parse(String(row['images'])) as AssetImage[]) : [],
+      features: parseAssetFeatures(row['features'])
+    }))
+    .filter((asset) => !isLegacyVideoGeneratedAsset(asset.kind, asset.images))
 }
 
 interface SceneResolution {
@@ -346,24 +354,9 @@ export function resolveSegmentScene(
   const baseName = sceneBaseName(named)
   const dayAssets = sceneAssets.filter((a) => !isNightSceneName(a.name) && a.features['variant'] !== 'night')
   const exact = (name: string): ImageEntry | null => latestEntry(sceneAssets.filter((a) => a.name === name))
-  const containment = (rows: AssetRow[], target: string): ImageEntry | null => {
-    const names = [...new Set(rows.map((a) => a.name))]
-    let bestName: string | null = null
-    let bestScore = 0
-    for (const name of names) {
-      const score = name === target ? 2 : name.includes(target) || target.includes(name) ? 1 : 0
-      if (score === 0) continue
-      if (bestName === null || score > bestScore || (score === bestScore && name.length < bestName.length)) {
-        bestName = name
-        bestScore = score
-      }
-    }
-    return bestName ? latestEntry(rows.filter((a) => a.name === bestName)) : null
-  }
-  const night = isNightSceneSegment(named, extractionScenes(db), promptRow?.text ?? '')
-  const entry = night
-    ? exact(nightSceneName(baseName)) ?? exact(baseName) ?? containment(dayAssets, baseName)
-    : exact(baseName) ?? containment(dayAssets, named)
+  const entry = isNightSceneSegment(named, extractionScenes(db), promptRow?.text ?? '')
+    ? exact(nightSceneName(baseName)) ?? exact(baseName) ?? matchSceneAssetEntry(dayAssets, baseName)
+    : exact(baseName) ?? matchSceneAssetEntry(dayAssets, named)
   if (!entry) {
     return {
       scene: named,
@@ -578,6 +571,86 @@ function preferredImage(asset: { images: AssetImage[] }): AssetImage | null {
   return [...asset.images].reverse().find((img) => img.viewRole === 'main') ?? asset.images[asset.images.length - 1] ?? null
 }
 
+/** 顺序子序列判断：用于兼容重抽时场景名略微拉长（如「山西瑞康门店外」↔「山西瑞康门店门头正门外」）。 */
+function isOrderedSubsequence(short: string, long: string): boolean {
+  if (short.length < 3 || short.length > long.length) return false
+  let i = 0
+  for (let j = 0; j < long.length && i < short.length; j++) {
+    if (short[i] === long[j]) i++
+  }
+  return i === short.length
+}
+
+/** 在带图的场景资产里找最匹配 target 的条目：精确 > 包含 > 顺序子序列，避开空图同名占位资产。 */
+function matchSceneAssetEntry(rows: AssetRow[], target: string): ImageEntry | null {
+  const ready = rows.filter((a) => a.images.length > 0)
+  let bestAsset: AssetRow | null = null
+  let bestScore = 0
+  for (const asset of ready) {
+    const candidates = [asset.name, ...asset.aliases].filter(Boolean)
+    let score = 0
+    for (const name of candidates) {
+      let s = 0
+      if (name === target) s = 3
+      else if (name.includes(target) || target.includes(name)) s = 2
+      else if (isOrderedSubsequence(name, target) || isOrderedSubsequence(target, name)) s = 1
+      if (s > score) score = s
+    }
+    if (score === 0) continue
+    if (bestAsset === null || score > bestScore || (score === bestScore && asset.name.length < bestAsset.name.length)) {
+      bestAsset = asset
+      bestScore = score
+    }
+  }
+  return bestAsset ? latestEntry(ready.filter((a) => a.name === bestAsset!.name)) : null
+}
+
+const CALL_PREFIX_RE = /^(?:小|老|大|阿)(?=[\u4e00-\u9fa5]{1,2}$)/
+const CALL_SUFFIX_RE =
+  /(?:小姐姐|小哥哥|大姐|大哥|大叔|阿姨|老师|老板|师傅|先生|女士|小姐|同志|医生|警官|队长|经理|主任|部长|院长|校长|姐姐|哥哥|叔叔|妹妹|弟弟|姐|哥|叔|姨|伯|爷|奶|总|董|工|师|导)$/
+const GENERIC_CALL_CORE = new Set(['主', '人', '男', '女', '客', '员', '生', '师', '工', '警', '医', '保', '路', '群', '众', '店', '播'])
+
+/**
+ * 称呼/昵称安全匹配（仅当精确名与别名都没命中时作为兜底）：
+ * 1. 互为包含且较短方 ≥2 字（如「张菊兰」↔「菊兰」、「张菊兰（兰姐）」↔「兰姐」），唯一命中才认；
+ * 2. 剥离常见中文称呼前/后缀得到核心字根（如「兰姐」→「兰」、「老张」→「张」、「陈总」→「陈」），
+ *    仅当在带图角色资产里**唯一**命中一人时关联（多人同字绝不猜错）。
+ */
+export function matchCharacterAssetByCallName<T extends { name: string; aliases: string[]; images: AssetImage[] }>(
+  rows: T[],
+  speaker: string
+): T | null {
+  const target = speaker.trim()
+  if (!target) return null
+  const ready = rows.filter((a) => a.images.length > 0)
+  if (ready.length === 0) return null
+
+  // 1. 互为包含（较短方 ≥2 字）
+  if (target.length >= 2) {
+    const containsHits = ready.filter((asset) =>
+      [asset.name, ...asset.aliases]
+        .map((n) => n.trim())
+        .filter((n) => n.length >= 2)
+        .some((n) => n.includes(target) || target.includes(n))
+    )
+    if (containsHits.length === 1) return containsHits[0]!
+  }
+
+  // 2. 剥离中文称呼前/后缀得到核心字根
+  const core = target.replace(CALL_SUFFIX_RE, '').replace(CALL_PREFIX_RE, '').trim()
+  if (!core || core === target || core.length > 3) return null
+  if (!/^[\u4e00-\u9fa5]+$/.test(core)) return null
+  if (core.length === 1 && GENERIC_CALL_CORE.has(core)) return null
+
+  const coreHits = ready.filter((asset) =>
+    [asset.name, ...asset.aliases]
+      .map((n) => n.trim())
+      .filter(Boolean)
+      .some((n) => n.includes(core))
+  )
+  return coreHits.length === 1 ? coreHits[0]! : null
+}
+
 /** 资产所有图片按入库顺序展开，最后一张就是最新生成的图；标准图优先。 */
 function latestEntry(rows: AssetRow[]): ImageEntry | null {
   let latest: ImageEntry | null = null
@@ -707,10 +780,13 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       .prepare('SELECT text FROM prompt_rev WHERE segment_id = ? ORDER BY rev DESC LIMIT 1')
       .get(segRowId) as { text: string } | undefined
     const prompt = promptRow?.text ?? ''
-    const shots = db.prepare('SELECT speaker, line, visual FROM shot WHERE segment_id = ? ORDER BY no').all(segRowId) as {
+    const shots = db
+      .prepare('SELECT speaker, line, visual, scene_index FROM shot WHERE segment_id = ? ORDER BY no')
+      .all(segRowId) as {
       speaker: string | null
       line: string | null
       visual: string | null
+      scene_index: number | null
     }[]
     const segmentText = buildSegmentText(prompt, shots)
     const hints = phaseHintMap(phaseHints)
@@ -785,6 +861,33 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       if (!hasImage) warnings.push(`手动绑定的场景「${manualScenes[0]!.name}」没有图片`)
     }
 
+    // a2. 单段跨场景时（如 12s 信息流 3 镜：室外 → 室内货架 → 室外），自动补挂该段其余镜头用到的场景图
+    const scriptScenes = extractionScenes(db)
+    if (scriptScenes.length > 1) {
+      const sceneAssets = assets.filter((a) => a.kind === 'scene')
+      const daySceneAssets = sceneAssets.filter((a) => !isNightSceneName(a.name) && a.features['variant'] !== 'night')
+      const seenSceneIdx = new Set<number>()
+      for (const shot of shots) {
+        const idx = Number(shot.scene_index)
+        if (!Number.isInteger(idx) || idx < 1 || seenSceneIdx.has(idx)) continue
+        seenSceneIdx.add(idx)
+        const sceneDef = scriptScenes[idx - 1]
+        const sceneName = sceneDef?.name?.trim()
+        if (!sceneName) continue
+        const base = sceneBaseName(sceneName)
+        const night = isNightSceneSegment(sceneName, scriptScenes, prompt)
+        const hit = night
+          ? latestEntry(sceneAssets.filter((a) => a.name === nightSceneName(base))) ??
+            latestEntry(sceneAssets.filter((a) => a.name === base)) ??
+            matchSceneAssetEntry(daySceneAssets, base)
+          : latestEntry(sceneAssets.filter((a) => a.name === base)) ?? matchSceneAssetEntry(daySceneAssets, sceneName)
+        if (!hit) continue
+        const picked = phasePickFor(hit.asset, `场景「${sceneName}」`)
+        const image = picked.image ?? hit.image
+        add(hit.asset, image, `场景:${sceneName}${phaseLabelSuffix(picked.phase)}`, false)
+      }
+    }
+
     // b. 角色：主角优先；手绑角色与自动解析角色一起排序，同重要度时手动优先
     const characterRows = db.prepare('SELECT name, aliases, importance FROM character').all() as {
       name: string
@@ -828,19 +931,41 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       })
     })
     const manualCharacterNames = new Set(manualCharacters.flatMap((a) => [a.name, ...a.aliases]))
+    // 角色表里的别名也要参与说话人匹配（例如 character 表里 张菊兰 aliases=['兰姐']，而资产表里只有 张菊兰）
+    const aliasGroupOf = new Map<string, Set<string>>()
+    for (const row of characterRows) {
+      const names = [row.name, ...parseAliases(row.aliases)].map((n) => n.trim()).filter(Boolean)
+      const group = new Set(names)
+      for (const n of names) aliasGroupOf.set(n, group)
+    }
     const speakers = [...new Set(shots.map((s) => (s.speaker ?? '').trim()).filter((s) => s && !SKIP_SPEAKERS.has(s)))]
     if (speakers.length > 0) {
       const characterAssets = assets.filter((a) => a.kind === 'character')
       const resolved = speakers
         .map((speaker, index) => {
-          const rows = characterAssets.filter((a) => a.name === speaker || a.aliases.includes(speaker))
-          const entry = latestEntry(rows)
-          const importanceKey = rows.find((a) => a.name === speaker)?.name ?? rows[0]?.name ?? speaker
-          return { entry, index, rank: IMPORTANCE_RANK[importance.get(importanceKey) ?? ''] ?? 3 }
+          const group = aliasGroupOf.get(speaker)
+          const rows = characterAssets.filter(
+            (a) =>
+              a.name === speaker ||
+              a.aliases.includes(speaker) ||
+              (group ? group.has(a.name) || a.aliases.some((al) => group.has(al)) : false)
+          )
+          let entry = latestEntry(rows)
+          if (!entry) {
+            const byCall = matchCharacterAssetByCallName(characterAssets, speaker)
+            if (byCall) entry = latestEntry([byCall])
+          }
+          const matchedName = entry?.asset.name ?? rows.find((a) => a.name === speaker)?.name ?? rows[0]?.name
+          const rank =
+            IMPORTANCE_RANK[importance.get(speaker) ?? ''] ??
+            (matchedName ? IMPORTANCE_RANK[importance.get(matchedName) ?? ''] : undefined) ??
+            3
+          return { entry, index, rank }
         })
         .filter((x): x is { entry: ImageEntry; index: number; rank: number } => x.entry !== null)
       for (const { entry, index, rank } of resolved) {
         if (manualCharacterNames.has(entry.asset.name)) continue
+        if (characterCandidates.some((c) => c.asset.id === entry.asset.id)) continue
         const picked = phasePickFor(entry.asset, `角色「${entry.asset.name}」`)
         characterCandidates.push({
           asset: entry.asset,
@@ -860,11 +985,22 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
     )
     if (mentionText.trim()) {
       const characterAssets = assets.filter((a) => a.kind === 'character')
+      const extraMentionNames = new Map<string, string[]>()
+      for (const row of characterRows) {
+        const direct = characterAssets.find(
+          (a) => a.name === row.name || a.aliases.includes(row.name) || parseAliases(row.aliases).includes(a.name)
+        )
+        const target = direct ?? matchCharacterAssetByCallName(characterAssets, row.name)
+        if (!target) continue
+        const list = extraMentionNames.get(target.id) ?? []
+        list.push(row.name, ...parseAliases(row.aliases))
+        extraMentionNames.set(target.id, list)
+      }
       let mentionOrder = characterCandidates.length
       for (const asset of characterAssets) {
-        const names = [asset.name, ...asset.aliases].filter(Boolean)
+        const names = [...new Set([asset.name, ...asset.aliases, ...(extraMentionNames.get(asset.id) ?? [])])].filter(Boolean)
         if (!names.some((n) => mentionText.includes(n))) continue
-        if (names.some((n) => includedNames.has(n))) continue
+        if (characterCandidates.some((c) => c.asset.id === asset.id) || names.some((n) => includedNames.has(n))) continue
         const picked = phasePickFor(asset, `角色「${asset.name}」`)
         const image = picked.image ?? latest(asset)
         if (!image) {
@@ -901,7 +1037,7 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       )
     }
 
-    // c. 道具：手动道具先，其后按提示词首次出现位置；没有空位就丢弃，不阻塞生成
+    // c. 道具：手动道具先，其后按提示词与分镜镜头文本首次出现位置（首次渲染时尚未生成 prompt_rev，不能只搜 prompt）
     const manualPropNames = new Set(manualProps.flatMap((a) => [a.name, ...a.aliases]))
     for (const asset of manualProps) {
       const image = latest(asset)
@@ -911,16 +1047,24 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       }
       if (!add(asset, image, '手动', true)) warnings.push(`道具「${asset.name}」因参考图已满 ${capability.maxImages} 张被丢弃`)
     }
-    if (prompt) {
+    const propSearchText = segmentText.trim()
+    if (propSearchText) {
       const propAssets = assets.filter((a) => a.kind === 'prop')
       const names = [...new Set(propAssets.map((a) => a.name))]
       const picked: { name: string; at: number; entry: ImageEntry }[] = []
       for (const name of names) {
         if (manualPropNames.has(name)) continue
-        const at = prompt.indexOf(name)
-        if (at < 0) continue
-        const entry = latestEntry(propAssets.filter((a) => a.name === name))
-        if (entry) picked.push({ name, at, entry })
+        const groupRows = propAssets.filter((a) => a.name === name)
+        const entry = latestEntry(groupRows)
+        if (!entry) continue
+        const needles = [name, ...groupRows.flatMap((a) => a.aliases)].filter(Boolean)
+        let bestAt = -1
+        for (const needle of needles) {
+          const idx = propSearchText.indexOf(needle)
+          if (idx >= 0 && (bestAt < 0 || idx < bestAt)) bestAt = idx
+        }
+        if (bestAt < 0) continue
+        picked.push({ name, at: bestAt, entry })
       }
       picked.sort((a, b) => a.at - b.at || a.name.localeCompare(b.name, 'zh-Hans-CN'))
       for (const item of picked) {
@@ -950,7 +1094,7 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       const db = deps.getDb(projectPath)
       if (!db) return []
       const rows = db.prepare('SELECT * FROM asset ORDER BY kind, name').all() as Record<string, unknown>[]
-      return rows.map(rowToInfo)
+      return rows.map(rowToInfo).filter((asset) => !isLegacyVideoGeneratedAsset(asset.kind, asset.images))
     },
 
     upsert({ projectPath, kind, name, filePath }) {
@@ -998,7 +1142,6 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
           images.length ? 'ready' : 'missing'
         )
       }
-      commitAll(projectPath, `[⑤资产] 更新: ${kind}/${name}${filePath ? `（${basename(filePath)}）` : ''}`)
       return {
         id,
         kind,
@@ -1014,9 +1157,8 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const row = db.prepare('SELECT * FROM asset WHERE id = ?').get(assetId) as Record<string, unknown> | undefined
       if (!row) throw appError('validate', 'NOT_FOUND', '找不到资产')
-      const features = { ...parseAssetFeatures(row['features']), prompt }
+      const features = { ...parseAssetFeatures(row['features']), prompt, promptEdited: true }
       db.prepare('UPDATE asset SET features = ? WHERE id = ?').run(JSON.stringify(features), assetId)
-      commitAll(projectPath, `[⑤资产] 提示词: ${String(row['kind'])}/${String(row['name'])}`)
       return rowToInfo({ ...row, features: JSON.stringify(features) })
     },
 
@@ -1039,10 +1181,6 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
         status,
         assetId
       )
-      commitAll(
-        projectPath,
-        `[⑤资产] 移除图片: ${String(row['kind'])}/${String(row['name'])}（${path}，文件保留）`
-      )
       return {
         assetId,
         images,
@@ -1063,7 +1201,6 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       markMainImage(images, path)
       const status = images.length ? 'ready' : 'missing'
       db.prepare('UPDATE asset SET images = ?, status = ? WHERE id = ?').run(JSON.stringify(images), status, assetId)
-      commitAll(projectPath, `[⑤资产] 标准图: ${String(row['kind'])}/${String(row['name'])}（${path}）`)
       return {
         assetId,
         images,
@@ -1092,7 +1229,6 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       if (sameHash) {
         markMainImage(images, sameHash.path)
         db.prepare('UPDATE asset SET images = ?, status = ? WHERE id = ?').run(JSON.stringify(images), 'ready', assetId)
-        commitAll(projectPath, `[⑤资产] 上传图片: ${kind}/${name}（同一张图，改为标准图）`)
         return {
           assetId,
           images,
@@ -1114,7 +1250,6 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       images.push(entry)
       markMainImage(images, entry.path)
       db.prepare('UPDATE asset SET images = ?, status = ? WHERE id = ?').run(JSON.stringify(images), 'ready', assetId)
-      commitAll(projectPath, `[⑤资产] 上传图片: ${kind}/${name} ← ${basename(sourcePath)}`)
       return {
         assetId,
         images,
@@ -1135,7 +1270,6 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
         }
       }
       db.prepare('UPDATE segment SET "cast" = ? WHERE id = ?').run(JSON.stringify(assetIds), ref.id)
-      commitAll(projectPath, `[⑤资产] 绑定: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 ${assetIds.length} 个参考`)
       return { segmentNo, cast: assetIds }
     },
 
@@ -1170,12 +1304,6 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
         clean.length > 0 ? JSON.stringify(clean) : null,
         ref.id
       )
-      commitAll(
-        projectPath,
-        clean.length > 0
-          ? `[⑤资产] 手动参考图: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 ${clean.length} 张`
-          : `[⑤资产] 手动参考图: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 恢复自动`
-      )
       return { segmentNo, refs: clean }
     },
 
@@ -1185,7 +1313,6 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       const ref = resolveSegmentRef(db, segmentNo, episodeId)
       if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
       db.prepare('UPDATE segment SET ref_override = NULL WHERE id = ?').run(ref.id)
-      commitAll(projectPath, `[⑤资产] 手动参考图: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 恢复自动`)
       return { segmentNo, refs: [] }
     },
 

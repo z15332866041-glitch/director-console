@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { modalKeyAction, nextFocusIndex } from './modalKeys'
+import {
+  isTopOverlay,
+  modalKeyAction,
+  nextFocusIndex,
+  nextOverlayId,
+  popOverlay,
+  pushOverlay,
+  resetOverlayStack,
+  shouldHandleEscape
+} from './modalKeys'
 
 /**
  * 回归：重跑反馈弹窗里打字就关闭。
@@ -59,5 +68,26 @@ describe('弹窗键盘逻辑', () => {
     expect(nextFocusIndex(0, 3, true)).toBe(2)
     expect(nextFocusIndex(-1, 3, true)).toBe(2)
     expect(nextFocusIndex(-1, 0, false)).toBe(-1)
+  })
+
+  it('LIFO 弹层栈只让最顶层响应 Esc，且屏蔽输入法组合态（isComposing / keyCode 229）', () => {
+    resetOverlayStack()
+    const drawer = pushOverlay(nextOverlayId('drawer'))
+    const modal = pushOverlay(nextOverlayId('modal'))
+    expect(isTopOverlay(drawer)).toBe(false)
+    expect(isTopOverlay(modal)).toBe(true)
+
+    popOverlay(modal)
+    expect(isTopOverlay(modal)).toBe(false)
+    expect(isTopOverlay(drawer)).toBe(true)
+
+    popOverlay(drawer)
+    expect(isTopOverlay(drawer)).toBe(false)
+
+    expect(shouldHandleEscape({ key: 'Escape', isComposing: false, keyCode: 27 })).toBe(true)
+    expect(shouldHandleEscape({ key: 'Escape', isComposing: true, keyCode: 27 })).toBe(false)
+    expect(shouldHandleEscape({ key: 'Escape', isComposing: false, keyCode: 229 })).toBe(false)
+    expect(shouldHandleEscape({ key: 'Enter', isComposing: false, keyCode: 13 })).toBe(false)
+    expect(modalKeyAction({ key: 'Escape', keyCode: 229, focusableCount: 3 })).toBe('none')
   })
 })

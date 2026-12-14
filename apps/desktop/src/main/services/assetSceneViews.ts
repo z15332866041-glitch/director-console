@@ -4,7 +4,6 @@ import { extname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import type { ImageGenProvider, ImageService, SceneViewRole } from './imageService'
-import { commitAll } from './workspaceService'
 
 interface AssetRow {
   id: string
@@ -151,7 +150,6 @@ export function createSceneViewsService(deps: Deps): SceneViewsService {
       const features = latest?.features ? (JSON.parse(latest.features) as Record<string, unknown>) : asset.features
       features['sceneViews'] = sceneViews
       db.prepare('UPDATE asset SET features = ? WHERE id = ?').run(JSON.stringify(features), asset.id)
-      commitAll(projectPath, `[⑤资产] 场景四视图: ${name}（${views.length} 张）`)
       return { assetId: asset.id, name, views, warnings }
     }
   }

@@ -92,6 +92,10 @@ export interface ImportRowDraft {
   title: string
   chars: number
   text: string
+  /** AI 智能分集时附带的一句话冲突梗概（可选，仅弹窗预览展示） */
+  summary?: string
+  /** AI 智能分集时附带的集尾钩子（可选，仅弹窗预览展示） */
+  hook?: string
 }
 
 /** 确认导入前把可编辑标题收敛成落库参数：空标题按集号兜底，空正文的行不能提交。 */

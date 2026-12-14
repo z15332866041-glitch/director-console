@@ -7,7 +7,12 @@
 import { describe, expect, it } from 'vitest'
 import { ACTION_GENRE_RULES, PROMPT_LEVEL_RULES, buildPerformanceGuide } from '@dc/contracts'
 import { VISUAL_REWRITE_SYSTEM, buildVisualRewriteRequest } from './visualRewrite'
-import { STORYBOARD_SYSTEM, buildStoryboardRequest } from './storyboardPrompt'
+import {
+  DRAMA_STORYBOARD_RULES,
+  STORYBOARD_COMPRESS_SYSTEM,
+  STORYBOARD_SYSTEM,
+  buildStoryboardRequest
+} from './storyboardPrompt'
 
 /** 会诱导过度描写身体细部、把构图重心拉离面部的词。
  *  注意「画面重心/面部重心」是正当的构图用语，不能一刀切禁「重心」二字。 */
@@ -62,13 +67,16 @@ describe('提示词生成规则：画面重心在面部', () => {
     const sb = buildStoryboardRequest(
       { docType: 'prose', characters: [], scenes: [], dialogue: [], suggestions: [] } as never
     )
-    expect(sb.system).toBe(STORYBOARD_SYSTEM)
+    expect(sb.system).toContain(STORYBOARD_SYSTEM)
+    expect(sb.system).toContain(DRAMA_STORYBOARD_RULES)
   })
 
   it('不往最终提示词里加「头部完整入画」这类补偿性约束句', () => {
     const joined = [
       VISUAL_REWRITE_SYSTEM,
       STORYBOARD_SYSTEM,
+      DRAMA_STORYBOARD_RULES,
+      STORYBOARD_COMPRESS_SYSTEM,
       ...Object.values(PROMPT_LEVEL_RULES).flat(),
       ...ACTION_GENRE_RULES
     ].join('\n')

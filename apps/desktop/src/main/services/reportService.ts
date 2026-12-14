@@ -4,7 +4,6 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { refreshMediaManifest } from './mediaManifest'
 import { createUsageService } from './usageService'
-import { commitAll } from './workspaceService'
 import { resolveEpisode } from './episodeService'
 import type { Episode } from '@dc/contracts'
 
@@ -203,10 +202,6 @@ export function createReportService(deps: { getDb: (path: string) => DatabaseSyn
           2
         ),
         'utf-8'
-      )
-      commitAll(
-        projectPath,
-        `[⑨报告] 生成${episode ? `（第${episode.no}集）` : ''}: ${segments} 段 / ${shots} 镜`
       )
       return { mdFile, manifestFile, counts: { segments, shots, locked, approved, rejected, doneGen, failedGen } }
     },

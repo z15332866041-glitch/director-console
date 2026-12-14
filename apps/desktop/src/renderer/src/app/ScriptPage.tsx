@@ -1,5 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { Project, ScriptExtraction, ScriptStructured, StoryStyle } from '@dc/contracts'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  DEFAULT_EPISODE_DURATION_PRESET,
+  EPISODE_DURATION_PRESET_LABELS,
+  EPISODE_DURATION_PRESET_SPECS,
+  SCRIPT_PACE_MODE_LABELS,
+  episodeDurationPresetOrDefault
+} from '@dc/contracts'
+import type {
+  EpisodeDurationPreset,
+  Project,
+  ScriptExtraction,
+  ScriptPaceMode,
+  ScriptStructured,
+  StoryStyle
+} from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
@@ -57,6 +71,9 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
   const [extracting, setExtracting] = useState(false)
+  const [splitting, setSplitting] = useState(false)
+  const [paceMode, setPaceMode] = useState<ScriptPaceMode>('drama')
+  const [durationPreset, setDurationPreset] = useState<EpisodeDurationPreset>(DEFAULT_EPISODE_DURATION_PRESET)
   const [style, setStyle] = useState<StoryStyle | null>(null)
   const [styleOpen, setStyleOpen] = useState(false)
   const [extractError, setExtractError] = useState<string | null>(null)
@@ -70,6 +87,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     mismatched: { speaker: string; text: string; candidate: string }[]
   } | null>(null)
   const [importRows, setImportRows] = useState<ImportRowDraft[]>([])
+  const [importNotes, setImportNotes] = useState<string[]>([])
   const [importOpen, setImportOpen] = useState(false)
   const [importBusy, setImportBusy] = useState(false)
 
@@ -97,29 +115,40 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     return out
   }, [extraction])
 
+  const reqIdRef = useRef(0)
+
   const load = async (): Promise<void> => {
     if (!projectPath) return
+    const reqId = ++reqIdRef.current
     const ep = episodeId ? { episodeId } : {}
-    const [r, sb] = await Promise.all([
+    const [r, sb, st] = await Promise.all([
       window.dc.script.get({ projectPath, ...ep }),
-      window.dc.storyboard.get({ projectPath, ...ep })
+      window.dc.storyboard.get({ projectPath, ...ep }),
+      window.dc.storySetting.styleGet({ projectPath })
     ])
+    if (reqId !== reqIdRef.current) return
     if (r.ok && r.data) {
       const doc = r.data as { structured: ScriptStructured | null }
       setData(doc.structured)
       setDraft(doc.structured?.extraction ?? null)
+      if (doc.structured?.extraction?.paceMode) setPaceMode(doc.structured.extraction.paceMode)
+      if (doc.structured?.extraction?.durationPreset) {
+        setDurationPreset(episodeDurationPresetOrDefault(doc.structured.extraction.durationPreset))
+      }
     } else if (r.ok) {
       // 切到空集：清掉上一集的剧本，避免串集显示
       setData(null)
       setDraft(null)
     }
-    const st = await window.dc.storySetting.styleGet({ projectPath })
     if (st.ok) setStyle(st.data)
     setSegmentCount(sb.ok ? (sb.data.segments as unknown[]).length : null)
   }
 
   useEffect(() => {
     void load()
+    return () => {
+      reqIdRef.current++
+    }
   }, [projectPath, episodeId])
 
   // 多集文本只进预览弹窗，确认前不写库；单集导入直接落到当前集
@@ -129,6 +158,7 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
       setImportRows(
         result.episodes.map((e) => ({ no: e.no, title: e.title, chars: e.chars, text: e.text }))
       )
+      setImportNotes([])
       setImportOpen(true)
       return true
     }
@@ -169,11 +199,45 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     }
     setImportOpen(false)
     setImportRows([])
+    setImportNotes([])
     const list = await scope.refresh()
     const first = list.find((e) => e.no === 1) ?? list[0]
     if (first && first.id !== scope.currentEpisodeId) scope.setEpisode(first.id)
     else await load()
     toast.ok(`已导入 ${r.data.episodes.length} 集`)
+  }
+
+  const autoSplit = async (): Promise<void> => {
+    if (!project || !data) return
+    setBusy(true)
+    setSplitting(true)
+    setExtractError(null)
+    const r = await window.dc.script.autoSplit({
+      projectPath: project.path,
+      durationPreset,
+      ...(episodeId ? { episodeId } : {})
+    })
+    setBusy(false)
+    setSplitting(false)
+    if (!r.ok) {
+      const msg = `${r.error.code}: ${r.error.message}`
+      setExtractError(msg)
+      toast.error(msg)
+      return
+    }
+    setImportRows(
+      r.data.episodes.map((ep) => ({
+        no: ep.no,
+        title: ep.title,
+        chars: ep.chars,
+        text: ep.text,
+        summary: ep.summary,
+        hook: ep.hook
+      }))
+    )
+    setImportNotes(r.data.notes ?? [])
+    setImportOpen(true)
+    toast.ok(`AI 精炼分集完成：共 ${r.data.episodes.length} 集，确认后落库`)
   }
 
   const seedDemo = async (): Promise<void> => {
@@ -201,15 +265,24 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
     setBusy(true)
     setExtracting(true)
     setExtractError(null)
-    const r = await window.dc.script.extract({ projectPath: project.path, ...(episodeId ? { episodeId } : {}) })
+    const r = await window.dc.script.extract({
+      projectPath: project.path,
+      paceMode,
+      ...(paceMode === 'drama' ? { durationPreset } : {}),
+      ...(episodeId ? { episodeId } : {})
+    })
     setBusy(false)
     setExtracting(false)
     if (r.ok) {
       setDraft(r.data)
       setChecked({})
       setFocus(null)
+      const durLabel =
+        (r.data.paceMode ?? paceMode) === 'drama'
+          ? ` / ${EPISODE_DURATION_PRESET_LABELS[episodeDurationPresetOrDefault(r.data.durationPreset ?? durationPreset)]}`
+          : ''
       toast.ok(
-        `抽取完成：角色 ${r.data.characters.length} / 场景 ${r.data.scenes.length} / 道具 ${(r.data.props ?? []).length} / 台词 ${r.data.dialogue.length}`
+        `抽取完成（${SCRIPT_PACE_MODE_LABELS[r.data.paceMode ?? paceMode]}${durLabel}）：角色 ${r.data.characters.length} / 场景 ${r.data.scenes.length} / 道具 ${(r.data.props ?? []).length} / 台词 ${r.data.dialogue.length}`
       )
     } else {
       const msg = `${r.error.code}: ${r.error.message}`
@@ -296,39 +369,91 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
 
   return (
     <section className="panel">
-      <div className="vis-top">
+      <div className="page-head">
         <div>
           <h2>剧本</h2>
-          <p className="subtitle">
-            {project.name} · 支持 txt / md / docx / pdf（编码自动识别；扫描件提示先 OCR）
-            {encoding ? ` · 上次编码 ${encoding}` : ''}
-            {draft?.docType ? ` · 文档类型 ${draft.docType}` : ''}
-          </p>
-          <p className="script-style-row">
+          <div className="script-meta-bar">
+            <span className="script-meta-pill">{project.name}</span>
+            {encoding ? <span className="script-meta-pill">编码 {encoding}</span> : null}
+            {draft?.docType ? <span className="script-meta-pill">文档类型 {draft.docType}</span> : null}
+            {draft?.paceMode ? (
+              <span className="script-meta-pill">{SCRIPT_PACE_MODE_LABELS[draft.paceMode]}</span>
+            ) : null}
+            {(draft?.paceMode ?? paceMode) === 'drama' && draft?.durationPreset ? (
+              <span className="script-meta-pill">
+                {EPISODE_DURATION_PRESET_LABELS[episodeDurationPresetOrDefault(draft.durationPreset)]}
+              </span>
+            ) : null}
             <StyleBadge style={style} onOpen={() => setStyleOpen(true)} />
-          </p>
+            <span title="编码自动识别；扫描件提示先 OCR">支持 txt / md / docx / pdf</span>
+          </div>
         </div>
         <div className="vis-actions">
-          <Button type="button" onClick={() => void importScript()} disabled={busy}>
+          <Button
+            type="button"
+            variant={!data ? 'primary' : 'default'}
+            onClick={() => void importScript()}
+            disabled={busy}
+          >
             {busy ? '处理中…' : '导入剧本'}
           </Button>
           <Button type="button" variant="ghost" onClick={() => void seedDemo()} disabled={busy}>
             载入内置测试剧本
           </Button>
-          <Button type="button" onClick={() => void extract()} disabled={busy || !data}>
-            {extracting ? '抽取中…（最长 60 秒）' : '结构化抽取'}
-          </Button>
+          <div className="toolbar-group">
+            <Select
+              aria-label="拆解节奏模式"
+              value={paceMode}
+              disabled={busy}
+              onChange={(e) => setPaceMode(e.target.value as ScriptPaceMode)}
+            >
+              <option value="drama">短剧模式</option>
+              <option value="infoflow">信息流模式（快节奏）</option>
+            </Select>
+            {paceMode === 'drama' ? (
+              <Select
+                aria-label="单集目标时长"
+                value={durationPreset}
+                disabled={busy}
+                onChange={(e) => setDurationPreset(e.target.value as EpisodeDurationPreset)}
+              >
+                <option value="60s">60秒一集</option>
+                <option value="120_180s">2–3分钟一集</option>
+                <option value="unlimited">不限时长</option>
+              </Select>
+            ) : null}
+            {paceMode === 'drama' && data ? (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => void autoSplit()}
+                disabled={busy}
+                title="一边去水精炼（只留核心内心戏与主线冲突），一边按钩子拆分成多集"
+              >
+                {splitting ? '分集精炼中…' : 'AI 精炼分集'}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant={data ? 'primary' : 'default'}
+              onClick={() => void extract()}
+              disabled={busy || !data}
+            >
+              {extracting ? '抽取中…（最长 10 分钟）' : '结构化抽取'}
+            </Button>
+          </div>
           <Button type="button" variant="ghost" onClick={() => void save()} disabled={busy || !draft}>
             保存修改
           </Button>
         </div>
-        {extractError ? (
-          <p className="notice notice-warn" role="alert">
-            抽取失败：{extractError}
-            <span className="muted">（检查 设置 → 网络代理，或模型 Key）</span>
-          </p>
-        ) : null}
       </div>
+
+      {extractError ? (
+        <div className="callout callout-warn" role="alert" style={{ marginTop: 10 }}>
+          抽取失败：{extractError}
+          <span className="muted">（检查 设置 → 网络代理，或模型 Key）</span>
+        </div>
+      ) : null}
 
       {!data ? (
         <EmptyState
@@ -359,6 +484,20 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
               hint={extraction ? `对白 ${dialogueKinds.dialogue} · 旁白 ${dialogueKinds.vo} · 心声 ${dialogueKinds.inner} · 动作 ${dialogueKinds.action}` : '还没有抽取结果'}
             />
           </div>
+
+          {paceMode === 'drama' &&
+          EPISODE_DURATION_PRESET_SPECS[durationPreset].suggestSplitChars !== null &&
+          data.stats.chars > (EPISODE_DURATION_PRESET_SPECS[durationPreset].suggestSplitChars ?? Infinity) ? (
+            <div className="callout callout-info" style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'space-between' }}>
+              <span>
+                当前剧本共 <strong className="num">{data.stats.chars}</strong> 字，按「
+                {EPISODE_DURATION_PRESET_LABELS[durationPreset]}」单集可能放不下。建议先点右侧「AI 精炼分集」：一边去水砍废戏、只留核心内心戏，一边按强冲突钩子拆成多集，避免后续视频生成浪费算力。
+              </span>
+              <Button type="button" variant="primary" onClick={() => void autoSplit()} disabled={busy}>
+                {splitting ? '分集精炼中…' : '一键 AI 精炼分集'}
+              </Button>
+            </div>
+          ) : null}
 
           <div className="vis-split">
             <article className="vis-orig">
@@ -485,8 +624,15 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
             </div>
           </div>
 
-          <details className="vis-edit">
-            <summary>编辑抽取结果（角色 / 场景 / 台词 / 建议校验 / 台词对账）</summary>
+          <details className="vis-edit details-panel">
+            <summary>
+              <span>编辑抽取结果（角色 / 场景 / 台词 / 建议校验 / 台词对账）</span>
+              {draft ? (
+                <span className="details-count">
+                  {draft.characters.length} 角色 · {draft.scenes.length} 场景 · {draft.dialogue.length} 台词
+                </span>
+              ) : null}
+            </summary>
 
             {draft ? (
               <>
@@ -823,10 +969,12 @@ export function ScriptPage({ project }: { project: Project | null }): React.JSX.
       <EpisodeImportDialog
         open={importOpen}
         initialRows={importRows}
+        notes={importNotes}
         busy={importBusy}
         onCancel={() => {
           setImportOpen(false)
           setImportRows([])
+          setImportNotes([])
         }}
         onConfirm={(rows) => void confirmImport(rows)}
       />

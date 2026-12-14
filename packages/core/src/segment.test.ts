@@ -11,7 +11,9 @@ describe('frame conversion', () => {
   it('computes actual duration and content window', () => {
     const t = timingFor(15)
     expect(t.actualSec).toBeCloseTo(15.083, 3)
-    expect(t.contentSec).toBeCloseTo(14.083, 3)
+    expect(t.leadInSec).toBe(0.25)
+    expect(t.tailOutSec).toBe(0.25)
+    expect(t.contentSec).toBeCloseTo(14.583, 3)
     expect(contentSecFor(10)).toBeLessThan(10)
   })
 

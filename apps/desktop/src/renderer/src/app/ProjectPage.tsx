@@ -73,7 +73,7 @@ export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): R
   return (
     <section className="panel">
       <h2>项目</h2>
-      <p className="subtitle">一个项目 = 一个文件夹 + 一个 Git 仓库 + 一个 SQLite 库。已有项目目录用「导入项目」直接打开。</p>
+      <p className="subtitle">一个项目 = 一个文件夹 + 一个 SQLite 库。已有项目目录用「导入项目」直接打开。</p>
 
       <div className="row">
         <Input placeholder="项目名" value={name} onChange={(e) => setName(e.target.value)} />
@@ -99,7 +99,7 @@ export function ProjectPage({ onOpened }: { onOpened: (p: Project) => void }): R
 
       <h3 className="subtitle">最近项目</h3>
       {recent.length === 0 ? (
-        <EmptyState title="暂无最近项目" hint="新建一个项目，会生成目录骨架、Git 仓库与数据库。" />
+        <EmptyState title="暂无最近项目" hint="新建一个项目，会生成目录骨架与本地数据库。" />
       ) : (
         <table className="table">
           <thead>

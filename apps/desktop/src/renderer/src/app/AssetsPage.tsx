@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Project, StorySetting } from '@dc/contracts'
 import { Button, Input, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { Chips, Pager } from '../ui/wallUi'
+import { isTopOverlay, nextOverlayId, popOverlay, pushOverlay, shouldHandleEscape } from '../ui/modalKeys'
 import { StyleBadge, StyleDialog, useStoryStyle } from './StyleDialog'
 import { mediaUrl } from '../ui/media'
 import { baseName, formatBytes } from '../ui/format'
@@ -432,50 +433,53 @@ export function AssetsPage({
   return (
     <>
       <section className="panel">
-        <h2>资产</h2>
-
-        <div className="story-setting">
-          <button type="button" className="story-setting-line" onClick={openSettingEditor}>
-            设定：{settingLine}
-          </button>
-          <StyleBadge style={storyStyle.style} onOpen={() => setStyleOpen(true)} />
-          {settingOpen ? (
-            <div className="story-setting-pop">
-              <div className="story-setting-fields">
-                <Input
-                  placeholder="年代"
-                  value={settingDraft.era ?? ''}
-                  onChange={(e) => setSettingDraft((v) => ({ ...v, era: e.target.value }))}
-                />
-                <Input
-                  placeholder="国家"
-                  value={settingDraft.country ?? ''}
-                  onChange={(e) => setSettingDraft((v) => ({ ...v, country: e.target.value }))}
-                />
-                <Input
-                  placeholder="地域"
-                  value={settingDraft.region ?? ''}
-                  onChange={(e) => setSettingDraft((v) => ({ ...v, region: e.target.value }))}
-                />
-                <Input
-                  placeholder="题材（可选）"
-                  value={settingDraft.note ?? ''}
-                  onChange={(e) => setSettingDraft((v) => ({ ...v, note: e.target.value }))}
-                />
-              </div>
-              <div className="story-setting-actions">
-                <Button type="button" variant="ghost" onClick={() => setSettingOpen(false)} disabled={settingSaving}>
-                  取消
-                </Button>
-                <Button type="button" variant="primary" onClick={() => void saveStorySetting()} disabled={settingSaving}>
-                  {settingSaving ? '保存中…' : '保存'}
-                </Button>
-              </div>
+        <div className="page-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+            <h2>资产</h2>
+            <div className="story-setting">
+              <button type="button" className="story-setting-line" onClick={openSettingEditor}>
+                设定：{settingLine}
+              </button>
+              {settingOpen ? (
+                <div className="story-setting-pop">
+                  <div className="story-setting-fields">
+                    <Input
+                      placeholder="年代"
+                      value={settingDraft.era ?? ''}
+                      onChange={(e) => setSettingDraft((v) => ({ ...v, era: e.target.value }))}
+                    />
+                    <Input
+                      placeholder="国家"
+                      value={settingDraft.country ?? ''}
+                      onChange={(e) => setSettingDraft((v) => ({ ...v, country: e.target.value }))}
+                    />
+                    <Input
+                      placeholder="地域"
+                      value={settingDraft.region ?? ''}
+                      onChange={(e) => setSettingDraft((v) => ({ ...v, region: e.target.value }))}
+                    />
+                    <Input
+                      placeholder="题材（可选）"
+                      value={settingDraft.note ?? ''}
+                      onChange={(e) => setSettingDraft((v) => ({ ...v, note: e.target.value }))}
+                    />
+                  </div>
+                  <div className="story-setting-actions">
+                    <Button type="button" variant="ghost" onClick={() => setSettingOpen(false)} disabled={settingSaving}>
+                      取消
+                    </Button>
+                    <Button type="button" variant="primary" onClick={() => void saveStorySetting()} disabled={settingSaving}>
+                      {settingSaving ? '保存中…' : '保存'}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          </div>
+          <StyleBadge style={storyStyle.style} onOpen={() => setStyleOpen(true)} />
         </div>
 
-        <div className="wall-head">
+        <div className="wall-head toolbar-sticky">
           <Chips
             value={filter}
             options={ASSET_FILTERS}
@@ -496,7 +500,7 @@ export function AssetsPage({
             style={{ width: 160, flex: 'none', minWidth: 120 }}
           />
           {filter === 'character' ? (
-            <>
+            <div className="toolbar-group">
               <Button
                 type="button"
                 variant="ghost"
@@ -519,9 +523,9 @@ export function AssetsPage({
                   旁白
                 </Button>
               ) : null}
-            </>
+            </div>
           ) : null}
-          <span className="wall-summary">
+          <span className="wall-summary num">
             共 {stats.total} 个资产 · 人物 {stats.characters} · 未使用 {stats.unused} · 当前筛选 {filtered.length}
             {npcRun ? ` · NPC 进度 ${npcRun.done}/${npcRun.total}` : ''}
             {npcRun && npcRun.failed.length > 0 ? ` · 失败 ${npcRun.failed.length}` : ''}
@@ -963,13 +967,24 @@ function AssetLightbox({
   const current = images[Math.min(index, Math.max(0, images.length - 1))]
   const editablePrompt = card.asset.kind === 'scene' || card.asset.kind === 'prop'
 
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
   useEffect(() => {
+    const overlayId = pushOverlay(nextOverlayId('lightbox'))
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      if (shouldHandleEscape(e) && isTopOverlay(overlayId)) {
+        e.preventDefault()
+        e.stopPropagation()
+        onCloseRef.current()
+      }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+    return () => {
+      popOverlay(overlayId)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [])
 
   return (
     <div className="lightbox-overlay" role="presentation" onClick={onClose}>
@@ -1015,35 +1030,39 @@ function AssetLightbox({
             {current ? <span className="muted ellipsis" title={current.path}>{baseName(current.path)}</span> : null}
           </div>
 
-          <AssetImagePanel
-            projectPath={projectPath}
-            asset={card.asset}
-            prompt={promptDraft}
-            projectAspect={projectAspect ?? null}
-            {...(episodeId ? { episodeId } : {})}
-            onChanged={onChanged}
-          />
+          <div className="drawer-section">
+            <AssetImagePanel
+              projectPath={projectPath}
+              asset={card.asset}
+              prompt={promptDraft}
+              projectAspect={projectAspect ?? null}
+              {...(episodeId ? { episodeId } : {})}
+              onChanged={onChanged}
+            />
+          </div>
 
-          {phaseSection}
+          {phaseSection ? <div className="drawer-section">{phaseSection}</div> : null}
 
           {images.length > 1 ? (
-            <div className="lightbox-strip">
-              {images.map((img, i) => (
-                <button
-                  key={img.path}
-                  type="button"
-                  className={i === index ? 'lightbox-dot on' : 'lightbox-dot'}
-                  onClick={() => setIndex(i)}
-                  title={img.path}
-                >
-                  <img src={mediaUrl(img.path)} alt={`${card.asset.name} 缩略图 ${i + 1}`} loading="lazy" />
-                </button>
-              ))}
+            <div className="drawer-section">
+              <div className="lightbox-strip">
+                {images.map((img, i) => (
+                  <button
+                    key={img.path}
+                    type="button"
+                    className={i === index ? 'lightbox-dot on' : 'lightbox-dot'}
+                    onClick={() => setIndex(i)}
+                    title={img.path}
+                  >
+                    <img src={mediaUrl(img.path)} alt={`${card.asset.name} 缩略图 ${i + 1}`} loading="lazy" />
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
 
           {editablePrompt ? (
-            <div>
+            <div className="drawer-section">
               <div className="section-title">提示词</div>
               <textarea
                 className="prompt-editor"
@@ -1065,7 +1084,7 @@ function AssetLightbox({
             </div>
           ) : null}
 
-          <div>
+          <div className="drawer-section">
             <div className="section-title">绑定到段</div>
             <div className="row row-tight">
               <Input value={target} onChange={(e) => setTarget(e.target.value)} style={{ maxWidth: 80 }} aria-label="段号" />
@@ -1076,7 +1095,7 @@ function AssetLightbox({
             </div>
           </div>
 
-          <div>
+          <div className="drawer-section">
             <div className="section-title">引用它的段（{card.segments.length}）</div>
             {card.segments.length === 0 ? (
               <p className="inline-note">还没有段引用这张资产；绑定后这里会出现解绑入口。</p>
@@ -1084,8 +1103,8 @@ function AssetLightbox({
               <ul className="seg-refs">
                 {card.segments.map((no) => (
                   <li key={no}>
-                    <span>第 {no} 段</span>
-                    <span className="muted">本段共 {usage?.bySegment[no]?.length ?? 0} 张参考</span>
+                    <span className="num">第 {no} 段</span>
+                    <span className="muted num">本段共 {usage?.bySegment[no]?.length ?? 0} 张参考</span>
                     <Button type="button" variant="ghost" disabled={busy} onClick={() => onUnbind(no)}>
                       解绑
                     </Button>

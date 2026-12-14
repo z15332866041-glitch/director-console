@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { aspectDims } from './runninghubExecutor'
 
 describe('aspectDims', () => {
-  it('常用画幅给标准 720p 分辨率', () => {
-    expect(aspectDims('16:9')).toEqual({ width: 1280, height: 720 })
-    expect(aspectDims('9:16')).toEqual({ width: 720, height: 1280 })
+  it('常用画幅给标准 768p/720p 分辨率', () => {
+    expect(aspectDims('16:9')).toEqual({ width: 1344, height: 768 })
+    expect(aspectDims('9:16')).toEqual({ width: 768, height: 1344 })
     expect(aspectDims('21:9')).toEqual({ width: 1680, height: 720 })
     expect(aspectDims('3:4')).toEqual({ width: 720, height: 960 })
     expect(aspectDims('4:3')).toEqual({ width: 960, height: 720 })

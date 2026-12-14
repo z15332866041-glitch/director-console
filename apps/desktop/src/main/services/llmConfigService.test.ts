@@ -168,4 +168,14 @@ describe('llmConfigService', () => {
     expect(() => svc().set({ imageProvider: 'nope' })).toThrowError(/未知的生图供应商/)
     expect(() => svc().set({ videoProvider: 'nope' })).toThrowError(/未知的生视频供应商/)
   })
+
+  it('defaults and persists RunningHub instanceType and dynamic prune flag', () => {
+    const { filePath, service } = svcAt()
+    expect(service.get().videoInstanceType).toBe('plus')
+    expect(service.get().videoDynamicPruneSlots).toBe(true)
+    service.set({ videoInstanceType: 'default', videoDynamicPruneSlots: false })
+    const reloaded = createLlmConfigService({ filePath }).get()
+    expect(reloaded.videoInstanceType).toBe('default')
+    expect(reloaded.videoDynamicPruneSlots).toBe(false)
+  })
 })

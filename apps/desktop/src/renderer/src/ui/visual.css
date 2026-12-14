@@ -5,23 +5,23 @@
    ========================================================================== */
 
 :root {
-  --vis-c1: #0a59f7;
-  --vis-c2: #007a54;
+  --vis-c1: #2f54eb;
+  --vis-c2: #0f766e;
   --vis-c3: #b45309;
-  --vis-c4: #b3247f;
-  --vis-c5: #6b4cf6;
-  --vis-c6: #0f766e;
+  --vis-c4: #a21caf;
+  --vis-c5: #5b45d6;
+  --vis-c6: #0e7490;
   --vis-c7: #c2410c;
   --vis-c8: #475569;
 }
 
 :root[data-theme='dark'] {
-  --vis-c1: #6aa8ff;
-  --vis-c2: #4ade80;
+  --vis-c1: #6e8efb;
+  --vis-c2: #34d399;
   --vis-c3: #fbbf24;
-  --vis-c4: #f472b6;
+  --vis-c4: #e879f9;
   --vis-c5: #a78bfa;
-  --vis-c6: #2dd4bf;
+  --vis-c6: #22d3ee;
   --vis-c7: #fb923c;
   --vis-c8: #94a3b8;
 }
@@ -104,12 +104,14 @@
   border-radius: 999px;
   font: inherit;
   cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
 .vis-switch button.on {
   background: var(--panel);
   color: var(--text);
-  box-shadow: var(--shadow);
+  font-weight: 500;
+  box-shadow: var(--shadow-xs);
 }
 
 .tag-run {
@@ -167,6 +169,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 10px 12px 12px;
+  box-shadow: var(--shadow-xs);
 }
 
 .vis-tl-seg.locked {
@@ -219,9 +222,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 4px;
+  gap: 5px;
   min-height: 104px;
-  padding: 4px;
+  padding: 5px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -232,30 +235,32 @@
   /* 宽度仍按镜头时长占比（--vis-w），高度跟着缩略图走；一行放不下时换行 */
   position: relative;
   flex: 0 0 auto;
-  width: calc(var(--vis-w, 10) * 1% - 4px);
+  width: calc(var(--vis-w, 10) * 1% - 5px);
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   background: var(--panel);
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
   overflow: hidden;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 
 .vis-shot:hover {
   border-color: var(--accent-line);
+  box-shadow: var(--shadow);
 }
 
 .vis-shot:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: var(--ring);
 }
 
 .vis-shot.sel {
@@ -338,6 +343,22 @@
   flex: none;
 }
 
+.vis-shot-scene {
+  display: inline-block;
+  max-width: calc(100% - 10px);
+  margin: 0 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .vis-bubble {
   display: flex;
   align-items: center;
@@ -406,6 +427,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  box-shadow: var(--shadow-xs);
 }
 
 .vis-phead {
@@ -476,7 +498,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--on-accent);
   font-size: 10px;
   overflow: hidden;
   white-space: nowrap;
@@ -519,7 +541,9 @@
   padding: 9px 11px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 12.5px/1.65 'Consolas', 'Microsoft YaHei', monospace;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
   color: var(--text);
   max-height: 300px;
   overflow: auto;
@@ -629,7 +653,9 @@
   overflow: auto;
   max-height: 320px;
   background: var(--panel);
-  font: 12px/1.65 'Consolas', 'Microsoft YaHei', monospace;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.65;
 }
 
 .vis-diff .drow {
@@ -831,7 +857,7 @@
   border-radius: 50%;
   display: grid;
   place-items: center;
-  color: #fff;
+  color: var(--on-accent);
   font-size: 11px;
   flex: none;
 }
@@ -1186,7 +1212,8 @@
   max-width: 100%;
   max-height: 76vh;
   object-fit: contain;
-  background: #000;
+  background: var(--panel-3);
+  border-radius: var(--radius-xs);
 }
 
 /* ---------- 分镜图（单镜头首帧）角标 ---------- */

@@ -4,7 +4,6 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError, ScriptStructuredSchema } from '@dc/contracts'
 import { matchDialogue } from '@dc/core'
 import type { MatchResult } from '@dc/core'
-import { commitAll } from './workspaceService'
 
 export interface ReconcileService {
   run(input: { projectPath: string; transcript: string }): MatchResult
@@ -34,10 +33,6 @@ export function createReconcileService(deps: { getDb: (path: string) => Database
         lines
       )
       writeFileSync(join(projectPath, '剧本', '台词对账.json'), JSON.stringify(result, null, 2), 'utf-8')
-      commitAll(
-        projectPath,
-        `[②剧本] 台词对账: 覆盖 ${(result.coverage * 100).toFixed(0)}%，缺 ${result.missing.length}，疑 ${result.mismatched.length}`
-      )
       return result
     }
   }

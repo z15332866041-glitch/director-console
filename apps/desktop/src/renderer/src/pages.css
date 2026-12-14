@@ -3,24 +3,177 @@
    只消费 styles.css 的主题 tokens，不重新定义颜色与圆角体系。
    ========================================================================== */
 
-/* ---------- 通用：折叠面板 / 小标 ---------- */
+/* ---------- 通用：折叠面板 / 小标 / 页面工具栏 ---------- */
 .details-panel {
   margin-top: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  box-shadow: var(--shadow-xs);
 }
 
 .details-panel > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
   cursor: pointer;
   color: var(--text);
   font-weight: 600;
   font-size: 13px;
+  user-select: none;
 }
 
-.details-panel > summary::marker {
+.details-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.details-panel > summary::before {
+  content: '▸';
+  display: inline-block;
   color: var(--muted);
+  font-size: 11px;
+  transition: transform var(--t-fast, 150ms) var(--ease, ease), color var(--t-fast, 150ms) var(--ease, ease);
+}
+
+.details-panel[open] > summary::before {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+
+.details-panel > summary:hover {
+  color: var(--accent);
+}
+
+.details-panel > summary .details-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.details-panel[open] > summary {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
 }
 
 .details-panel .panel-inner {
   margin-top: 10px;
+}
+
+/* 剧本页元信息胶囊条 */
+.script-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.script-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* 提示词页生成命令条（配合 .toolbar-sticky / .toolbar-group / .toolbar-divider） */
+.prompt-cmd-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--glass);
+  box-shadow: var(--shadow-xs);
+}
+
+.prompt-cmd-bar .select {
+  min-width: 0;
+  max-width: 190px;
+}
+
+.prompt-cmd-bar .prompt-cmd-status {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 生成页批量操作条：吸顶悬浮避免卡片墙下跳 */
+.batchbar {
+  position: sticky;
+  top: 44px;
+  z-index: 12;
+  background: var(--panel);
+  border: 1px solid var(--accent-line);
+  box-shadow: var(--shadow-lift);
+}
+
+/* 生成页底部折叠抽屉分组 */
+.generate-drawers {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.generate-drawers .details-panel {
+  margin-top: 0;
+}
+
+/* 资产页页头内故事设定对齐 */
+.page-head .story-setting {
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.page-head .story-setting-pop {
+  top: calc(100% + 8px);
+  left: 0;
+}
+
+/* 提示词卡片与 Diff 发丝边框 + 等宽数字可读性 */
+.vis-pcard {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-xs);
+}
+
+.vis-pcard pre,
+.vis-pcard code,
+.vis-diff {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.vis-diff {
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.vis-diff .ln {
+  font-variant-numeric: tabular-nums;
+  border-right: 1px solid var(--line);
+  padding-right: 6px;
+  user-select: none;
 }
 
 .kbd {
@@ -51,8 +204,10 @@
   border-radius: var(--radius-sm);
   overflow: hidden;
   cursor: pointer;
-  box-shadow: var(--shadow);
-  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+  box-shadow: var(--shadow-xs);
+  transition: transform var(--t-fast, 150ms) var(--ease, ease),
+    box-shadow var(--t-fast, 150ms) var(--ease, ease),
+    border-color var(--t-fast, 150ms) var(--ease, ease);
 }
 
 .asset-card:hover {
@@ -80,6 +235,11 @@
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: transform var(--t-fast, 150ms) var(--ease, ease);
+}
+
+.asset-card:hover .asset-thumb img {
+  transform: scale(1.03);
 }
 
 .asset-ph {
@@ -98,9 +258,11 @@
   position: absolute;
   right: 6px;
   top: 6px;
-  background: rgba(0, 0, 0, 0.45);
-  color: #fff;
+  background: var(--scrim);
+  color: var(--on-accent, #fff);
+  backdrop-filter: blur(4px);
   font-size: 10px;
+  font-variant-numeric: tabular-nums;
   padding: 0 6px;
   border-radius: 999px;
 }
@@ -189,16 +351,17 @@
   box-shadow: var(--shadow-lift);
 }
 
-/* 预览框按图片自身比例走，不再强行 1:1；空底改白色，图居中 */
+/* 预览框按图片自身比例走，不再强行 1:1；底色跟随主题 token */
 .lightbox-media {
-  background: #fff;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
   display: grid;
   place-items: center;
   min-width: 0;
   margin: 16px;
   max-height: 86vh;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 /* 场景/人物细节里带阶段树：右侧信息列加宽 */
@@ -217,7 +380,7 @@
   color: var(--muted);
   font-size: 12px;
   padding: 40px;
-  background: #fff;
+  background: var(--panel-2);
   width: 100%;
   text-align: center;
 }
@@ -325,16 +488,25 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--t-fast, 150ms) var(--ease, ease), box-shadow var(--t-fast, 150ms) var(--ease, ease);
+}
+
+.voice-card:hover {
+  border-color: var(--border-strong);
   box-shadow: var(--shadow);
 }
 
 .voice-card.is-invalid {
-  border-color: var(--danger);
+  border-color: var(--bad-fg);
+  background: linear-gradient(180deg, var(--bad-bg) 0%, var(--panel) 44px);
 }
 
 .voice-card.is-npc {
-  opacity: 0.62;
+  opacity: 0.72;
   background: var(--panel-2);
+  border-style: dashed;
+  border-color: var(--border-strong);
 }
 
 .voice-head {
@@ -398,7 +570,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 7px;
+  padding: 5px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xs);
   background: var(--panel-2);
@@ -407,14 +579,15 @@
 }
 
 .voice-sample.bad {
-  border-color: var(--danger);
+  border-color: var(--bad-fg);
   background: var(--bad-bg);
 }
 
 .voice-sample audio {
   flex: 1;
   min-width: 0;
-  height: 28px;
+  height: 30px;
+  color-scheme: inherit;
 }
 
 .voice-sample .dur {
@@ -619,7 +792,7 @@
 .preview-video {
   width: 100%;
   max-height: 300px;
-  background: #000;
+  background: var(--thumb-b);
   border-radius: var(--radius-sm);
   display: block;
 }
@@ -1141,7 +1314,8 @@
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(0, 0, 0, 0.88);
+  background: var(--scrim);
+  backdrop-filter: blur(6px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1152,14 +1326,14 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #fff;
+  color: var(--on-accent, #fff);
 }
 .video-modal-head .badge { margin-left: 2px; }
 .video-modal-player {
   flex: 1;
   min-height: 0;
   width: 100%;
-  background: #000;
+  background: var(--thumb-b);
   border-radius: 10px;
   object-fit: contain;
 }
@@ -1170,8 +1344,9 @@
   position: absolute;
   right: 10px;
   bottom: 10px;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
+  background: var(--scrim);
+  color: var(--on-accent, #fff);
+  backdrop-filter: blur(4px);
   border: 0;
   border-radius: 6px;
   padding: 4px 8px;
@@ -1467,7 +1642,7 @@ span.phase-caret {
 .style-tab.on {
   background: var(--panel);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--shadow-xs);
   font-weight: 500;
 }
 
@@ -1496,12 +1671,12 @@ span.phase-caret {
 
 .style-card:hover {
   border-color: var(--accent);
-  background: var(--accent-weak, rgba(10, 89, 247, 0.06));
+  background: var(--accent-weak);
 }
 
 .style-card.on {
   border-color: var(--accent);
-  background: var(--accent-weak, rgba(10, 89, 247, 0.1));
+  background: var(--accent-weak);
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
 
@@ -1531,7 +1706,7 @@ span.phase-caret {
 }
 
 .style-star:hover { background: var(--panel-2); color: var(--text); }
-.style-star.on { color: #f5a623; }
+.style-star.on { color: var(--warn); }
 
 .modal-wide { width: min(760px, 92vw); }
 .modal-wide .style-grid { max-height: 380px; }
@@ -1628,7 +1803,7 @@ span.phase-caret {
   object-fit: cover;
   border-radius: 6px;
   border: 1px solid var(--border);
-  background: #000;
+  background: var(--thumb-b);
   display: block;
 }
 

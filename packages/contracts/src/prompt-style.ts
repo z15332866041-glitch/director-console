@@ -1,4 +1,4 @@
-export type PromptStyleId = 'minimax-h3' | 'seedance-2.0' | 'seedance-2.5' | 'neutral'
+export type PromptStyleId = 'minimax-h3' | 'minimax-h3-infoflow' | 'seedance-2.0' | 'seedance-2.5' | 'neutral'
 
 export type RefSyntax = 'at-image' | 'image-number' | 'none'
 
@@ -38,6 +38,27 @@ export const BUILTIN_PROMPT_STYLES: Record<PromptStyleId, PromptStyle> = {
     provider: 'runninghub',
     model: 'MiniMax-H3',
     officialDocUrl: 'https://platform.minimax.cn/docs/guides/video-generation',
+    version: '2026-11-v2',
+    refSyntax: 'at-image',
+    dialoguePolicy: 'in-prompt',
+    audioRef: 'workflow-dependent',
+    sections: [
+      { key: 'materials', label: '素材定义', required: true },
+      { key: 'preserve', label: '保留关系', required: true },
+      { key: 'timeline', label: '分镜时间轴', required: true },
+      { key: 'dialogue', label: '台词', required: false },
+      { key: 'ambience', label: '环境声', required: false },
+      { key: 'music', label: '配乐', required: false }
+    ],
+    templateBody: '',
+    constraints: ['参考图用 <Picture N> 精准绑定角色/场景/道具', '对白按真实情绪与语气驱动，不写死平静', '纯实拍无字画面，避免字幕反向触发词']
+  },
+  'minimax-h3-infoflow': {
+    id: 'minimax-h3-infoflow',
+    displayName: 'MiniMax H3（信息流推销专用）',
+    provider: 'runninghub',
+    model: 'MiniMax-H3',
+    officialDocUrl: 'https://platform.minimax.cn/docs/guides/video-generation',
     version: '2026-11',
     refSyntax: 'at-image',
     dialoguePolicy: 'in-prompt',
@@ -51,7 +72,7 @@ export const BUILTIN_PROMPT_STYLES: Record<PromptStyleId, PromptStyle> = {
       { key: 'music', label: '配乐', required: false }
     ],
     templateBody: '',
-    constraints: ['参考图用 @图片N 指代', '台词写入口型策略', '不写场景/光线（交给参考图）']
+    constraints: ['信息流主播直视镜头推销表现，面部表情饱满', '对白高能量快节奏推销语气，重音砸在钩子/卖点/价格/催单', '紧切镜零留白，纯实拍无字画面']
   },
   'seedance-2.0': {
     id: 'seedance-2.0',

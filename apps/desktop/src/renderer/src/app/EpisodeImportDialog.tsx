@@ -16,12 +16,14 @@ import type { ImportRowDraft } from './episodeStore'
 export function EpisodeImportDialog({
   open,
   initialRows,
+  notes,
   busy,
   onCancel,
   onConfirm
 }: {
   open: boolean
   initialRows: ImportRowDraft[]
+  notes?: string[]
   busy: boolean
   onCancel: () => void
   onConfirm: (rows: ImportRowDraft[]) => void
@@ -79,6 +81,16 @@ export function EpisodeImportDialog({
           <span>{rows.length} 集</span>
           <span>{totalChars} 字</span>
         </div>
+        {notes?.length ? (
+          <div className="callout callout-info" style={{ marginBottom: 8 }}>
+            <strong>精炼分集说明</strong>
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              {notes.map((note, idx) => (
+                <li key={idx}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <div className="import-episodes-tools">
           <Button type="button" variant="ghost" disabled={!canMerge} onClick={mergeSelected}>
             合并所选集（{checked.length}）
@@ -89,32 +101,41 @@ export function EpisodeImportDialog({
           {rows.map((row) => {
             const isChecked = checked.includes(row.no)
             return (
-              <div key={row.no} className={isChecked ? 'import-episode-row is-selected' : 'import-episode-row'}>
-                <input
-                  type="checkbox"
-                  className="import-episode-check"
-                  checked={isChecked}
-                  disabled={busy}
-                  aria-label={`选择第 ${row.no} 集`}
-                  onChange={() => toggle(row.no)}
-                />
-                <span className="import-episode-no">第 {String(row.no).padStart(2, '0')} 集</span>
-                <Input
-                  value={row.title}
-                  disabled={busy}
-                  aria-label={`第 ${row.no} 集标题`}
-                  onChange={(e) => setRows((prev) => patchImportRowTitle(prev, row.no, e.target.value))}
-                />
-                <span className="import-episode-chars">{row.chars} 字</span>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  title="删除这一集"
-                  disabled={busy}
-                  onClick={() => setRows((prev) => removeImportRow(prev, row.no))}
-                >
-                  删除
-                </button>
+              <div key={row.no} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div className={isChecked ? 'import-episode-row is-selected' : 'import-episode-row'}>
+                  <input
+                    type="checkbox"
+                    className="import-episode-check"
+                    checked={isChecked}
+                    disabled={busy}
+                    aria-label={`选择第 ${row.no} 集`}
+                    onChange={() => toggle(row.no)}
+                  />
+                  <span className="import-episode-no">第 {String(row.no).padStart(2, '0')} 集</span>
+                  <Input
+                    value={row.title}
+                    disabled={busy}
+                    aria-label={`第 ${row.no} 集标题`}
+                    onChange={(e) => setRows((prev) => patchImportRowTitle(prev, row.no, e.target.value))}
+                  />
+                  <span className="import-episode-chars">{row.chars} 字</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    title="删除这一集"
+                    disabled={busy}
+                    onClick={() => setRows((prev) => removeImportRow(prev, row.no))}
+                  >
+                    删除
+                  </button>
+                </div>
+                {row.summary || row.hook ? (
+                  <div className="muted" style={{ fontSize: 12, paddingLeft: 28 }}>
+                    {row.summary ? <span>核心冲突：{row.summary}</span> : null}
+                    {row.summary && row.hook ? ' ｜ ' : null}
+                    {row.hook ? <span>集尾钩子：{row.hook}</span> : null}
+                  </div>
+                ) : null}
               </div>
             )
           })}

@@ -2,11 +2,25 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { appError, ScriptExtractionSchema, ScriptStructuredSchema } from '@dc/contracts'
-import type { LlmRequest, Result, ScriptDoc, ScriptExtraction, ScriptPaceMode, ScriptStructured } from '@dc/contracts'
-import { commitAll } from './workspaceService'
+import {
+  DEFAULT_EPISODE_DURATION_PRESET,
+  appError,
+  episodeDurationPresetOrDefault,
+  ScriptExtractionSchema,
+  ScriptStructuredSchema
+} from '@dc/contracts'
+import type {
+  EpisodeDurationPreset,
+  LlmRequest,
+  Result,
+  ScriptDoc,
+  ScriptExtraction,
+  ScriptPaceMode,
+  ScriptStructured
+} from '@dc/contracts'
+import { buildEpisodeSplitRequest, parseEpisodeSplitResult } from './scriptAutoSplit'
 import { applyExtractedCharacters } from './characterService'
-import { syncExtractionAssets } from './extractionAssetSync'
+import { collectExistingAssetNamesForPrompt, syncExtractionAssets } from './extractionAssetSync'
 import { decodeText, detectEpisodeSections, parseText } from './scriptParser'
 import type { EpisodeSection } from './scriptParser'
 import { currentProjectId, ensureEpisode, resolveEpisode, updateEpisode } from './episodeService'
@@ -21,7 +35,7 @@ import {
   parseExtraction
 } from './scriptStructure'
 import { extOf, extractDocxText, extractPdfText } from './scriptExtract'
-import { formatStorySetting, hasStorySettingContent, writeStorySetting } from './storySetting'
+import { hasStorySettingContent, writeStorySetting } from './storySetting'
 
 export interface LlmLike {
   completeJson<T>(req: LlmRequest, parse: (v: unknown) => T): Promise<Result<T>>
@@ -64,6 +78,18 @@ export interface EpisodeImportOutcome {
   episodes: { id: string; no: number; title: string; chars: number }[]
 }
 
+export interface ScriptAutoSplitOutcome {
+  episodes: {
+    no: number
+    title: string
+    chars: number
+    text: string
+    summary?: string
+    hook?: string
+  }[]
+  notes: string[]
+}
+
 export interface ScriptService {
   importScript(input: {
     projectPath: string
@@ -75,11 +101,19 @@ export interface ScriptService {
   }): Promise<ScriptImportResult>
   /** 确认导入：按集号幂等写入 episode + script_doc + 剧本/集/第NN集.md */
   importEpisodesConfirm(input: EpisodeImportInput): EpisodeImportOutcome
+  /** 长剧本 AI 精炼去水 + 按冲突钩子智能分集（返回预览，用户确认后走 importEpisodesConfirm 落库） */
+  autoSplitEpisodes(input: {
+    projectPath: string
+    episodeId?: string
+    durationPreset?: EpisodeDurationPreset
+    llm: LlmLike
+  }): Promise<ScriptAutoSplitOutcome>
   get(input: { projectPath: string; episodeId?: string }): ScriptDoc | null
   extract(input: {
     projectPath: string
     episodeId?: string
     paceMode?: ScriptPaceMode
+    durationPreset?: EpisodeDurationPreset
     llm: LlmLike
   }): Promise<ScriptExtraction>
   saveExtraction(input: {
@@ -291,10 +325,6 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
           JSON.stringify(written[0]!.structured, null, 2),
           'utf-8'
         )
-        commitAll(
-          projectPath,
-          `[②剧本] 拆分导入: ${written.length} 集（${encoding}，${structured.stats.chars} 字）`
-        )
         return {
           doc: written[0]!.doc,
           structured: written[0]!.structured,
@@ -324,7 +354,6 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
         ...(renamed ? { title: renamed } : {})
       })
 
-      commitAll(projectPath, `[②剧本] 导入: ${safeName}（${encoding}，${structured.stats.scenes} 场）`)
       return {
         doc: {
           id: docId,
@@ -348,7 +377,7 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       }
     },
 
-    importEpisodesConfirm({ projectPath, episodes, sourcePath, encoding }) {
+    importEpisodesConfirm({ projectPath, episodes, sourcePath }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const projectId = currentProjectId(db)
@@ -360,15 +389,35 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
         text: item.text
       }))
       const result = writeEpisodeDocs(db, projectPath, projectId, items, sourcePath ?? null)
-      const summary = result.rows.map((row) => `第${row.no}集 ${row.chars}字`).join('，')
-      commitAll(
-        projectPath,
-        `[②剧本] 确认导入: ${result.rows.length} 集（${summary}${encoding ? `，${encoding}` : ''}）`
-      )
       return { episodes: result.rows }
     },
 
-    async extract({ projectPath, episodeId, paceMode, llm }) {
+    async autoSplitEpisodes({ projectPath, episodeId, durationPreset, llm }) {
+      const db = deps.getDb(projectPath)
+      if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
+      const episode = resolveEpisode(db, episodeId)
+      const row = episode ? latestScriptRow(db, episode.id) : undefined
+      if (!row) throw appError('validate', 'NOT_FOUND', '该集还没有导入剧本')
+      const structured = ScriptStructuredSchema.parse(JSON.parse(String(row['structured'])))
+      const raw = structured.raw.trim()
+      if (!raw) throw appError('validate', 'VALIDATION', '当前剧本正文为空，无法分集')
+      const resolvedDuration = episodeDurationPresetOrDefault(durationPreset ?? DEFAULT_EPISODE_DURATION_PRESET)
+      const result = await llm.completeJson(buildEpisodeSplitRequest(raw, resolvedDuration), parseEpisodeSplitResult)
+      if (!result.ok) throw result.error
+      return {
+        episodes: result.data.episodes.map((ep) => ({
+          no: ep.no,
+          title: ep.title,
+          chars: ep.text.length,
+          text: ep.text,
+          ...(ep.summary ? { summary: ep.summary } : {}),
+          ...(ep.hook ? { hook: ep.hook } : {})
+        })),
+        notes: result.data.notes
+      }
+    },
+
+    async extract({ projectPath, episodeId, paceMode, durationPreset, llm }) {
       const db = deps.getDb(projectPath)
       if (!db) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
       const episode = resolveEpisode(db, episodeId)
@@ -376,17 +425,13 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       if (!row) throw appError('validate', 'NOT_FOUND', '该集还没有导入剧本')
       const structured = ScriptStructuredSchema.parse(JSON.parse(String(row['structured'])))
       const resolvedPaceMode: ScriptPaceMode = paceMode ?? 'drama'
-      // 把项目里已有的场景/道具名喂给模型：结构性拆解每跑一次都重新抽，
-      // 不告诉它已经有什么，它就会给同一个门店/同一件道具起个新名字，资产列表越跑越多。
-      const existingNames = {
-        scenes: (db.prepare("SELECT DISTINCT name FROM asset WHERE kind = 'scene' ORDER BY name").all() as { name: string }[]).map(
-          (r) => String(r.name)
-        ),
-        props: (db.prepare("SELECT DISTINCT name FROM asset WHERE kind = 'prop' ORDER BY name").all() as { name: string }[]).map(
-          (r) => String(r.name)
-        )
-      }
-      const request = buildExtractionRequest(structured, resolvedPaceMode, existingNames)
+      const resolvedDuration: EpisodeDurationPreset = episodeDurationPresetOrDefault(
+        durationPreset ?? structured.extraction?.durationPreset ?? DEFAULT_EPISODE_DURATION_PRESET
+      )
+      // 把项目里已有的场景/道具名喂给模型（已有图优先 + 同义折叠去噪）：
+      // 避免模型每次重抽都给同一个门店/道具起新名字，资产列表越跑越多。
+      const existingNames = collectExistingAssetNamesForPrompt(db)
+      const request = buildExtractionRequest(structured, resolvedPaceMode, existingNames, resolvedDuration)
       const result = await llm.completeJson(request, parseExtraction)
       if (!result.ok) throw result.error
       // 场景归属在抽取阶段就写正：scenes 名字补全 + 台词 sceneIndex 归一到 1 起数组序号
@@ -396,7 +441,8 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       )
       let extraction: ScriptExtraction = {
         ...fillMissingScenePrompts(assigned.extraction),
-        paceMode: resolvedPaceMode
+        paceMode: resolvedPaceMode,
+        ...(resolvedPaceMode === 'drama' ? { durationPreset: resolvedDuration } : {})
       }
       if (assigned.fixed > 0) {
         extraction.suggestions = [...extraction.suggestions, `已按场次正文校正 ${assigned.fixed} 条台词的场景归属`]
@@ -418,13 +464,9 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(merged), String(row['id']))
       writeFileSync(join(projectPath, '剧本', '结构化.json'), JSON.stringify(merged, null, 2), 'utf-8')
       // 抽取即把外形提示词写进角色表，角色库能直接看到并继续手改
-      const appearanceWritten = applyExtractedCharacters(db, extraction.characters)
-      // 场景/道具提示词同步到资产表：只写 features.prompt/阶段，不生成图片；自动抽取套阶段上限
-      const assetSync = syncExtractionAssets(db, extraction, { autoLimits: true })
-      commitAll(
-        projectPath,
-        `[②剧本] 结构化: ${extraction.docType}，设定 ${formatStorySetting(extraction.setting)}，角色 ${extraction.characters.length} / 场景 ${extraction.scenes.length} / 道具 ${extraction.props?.length ?? 0} / 台词 ${extraction.dialogue.length}（外形 ${appearanceWritten}，场景资产 ${assetSync.scenes}，道具资产 ${assetSync.props}，夜图 ${assetSync.nightVariants}，阶段 ${assetSync.phases}）`
-      )
+      applyExtractedCharacters(db, extraction.characters)
+      // 场景/道具提示词同步到资产表：只写 features.prompt/阶段，不生成图片；自动抽取套阶段上限，并清理过期无图自动占位
+      syncExtractionAssets(db, extraction, { autoLimits: true, pruneStale: true })
       return extraction
     },
 
@@ -445,13 +487,9 @@ export function createScriptService(deps: { getDb: (path: string) => DatabaseSyn
       // 保存抽取结果时同步项目级故事设定，角色页改完设定后续生图立即生效
       if (hasStorySettingContent(parsed.setting)) writeStorySetting(db, parsed.setting)
       // 角色表同步：已有角色只补别名/外形，不覆盖用户选的重要度
-      const appearanceWritten = applyExtractedCharacters(db, parsed.characters)
-      // 手动保存不套自动阶段上限（软限），页面里手动加的阶段可以超过 9/2/3
-      const assetSync = syncExtractionAssets(db, parsed, { autoLimits: false })
-      commitAll(
-        projectPath,
-        `[②剧本] 编辑: 设定 ${formatStorySetting(parsed.setting)}，角色 ${parsed.characters.length} / 场景 ${parsed.scenes.length} / 道具 ${parsed.props?.length ?? 0} / 台词 ${parsed.dialogue.length}（外形 ${appearanceWritten}，场景资产 ${assetSync.scenes}，道具资产 ${assetSync.props}，夜图 ${assetSync.nightVariants}，阶段 ${assetSync.phases}）`
-      )
+      applyExtractedCharacters(db, parsed.characters)
+      // 手动保存不套自动阶段上限（软限），页面里手动加的阶段可以超过 9/2/3；同时清理已被删掉的无图自动占位
+      syncExtractionAssets(db, parsed, { autoLimits: false, pruneStale: true })
       return parsed
     },
 

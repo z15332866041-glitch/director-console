@@ -458,4 +458,32 @@ describe('generationService', () => {
     expect(t.profileId).toBe('wf-default')
     projects.close({ path: project.path })
   })
+
+  it('startShot 自动解析唯一工作流档案，且无档案时拦下；promptDrift 忽略单镜头记录', async () => {
+    const { projects, project, gen } = await setup()
+    const db = projects.getDb(project.path)!
+    const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+    const seg = db.prepare('SELECT id FROM segment WHERE no = 1').get() as { id: string }
+    const shot = db.prepare('SELECT id FROM shot WHERE segment_id = ? ORDER BY no LIMIT 1').get(seg.id) as { id: string }
+    const now = new Date().toISOString()
+    db.prepare(
+      `INSERT INTO shot_board (id, project_id, shot_id, segment_id, enabled, prompt, ref_asset_ids, candidates, picked_path, created_at, updated_at)
+       VALUES ('b-prof', ?, ?, ?, 1, '午后客厅', '[]', ?, '资产/分镜/p.png', ?, ?)`
+    ).run(pid, shot.id, seg.id, JSON.stringify([{ path: '资产/分镜/p.png', createdAt: now }]), now, now)
+
+    // 不传 profileId 时应自动解析唯一档案
+    const task = gen.startShot({ projectPath: project.path, shotId: shot.id })
+    expect(task.profileId).toBe('wf-default')
+
+    // 单镜头任务不触发 promptDrift 的「已有上一版整段任务」判定
+    db.prepare(
+      'INSERT INTO prompt_rev (id, segment_id, rev, text, skill_id, style_id, style_version, created_by) VALUES (?, ?, 1, ?, ?, ?, ?, ?)'
+    ).run('rev-drift-1', seg.id, '整段提示词', 'k', 'minimax-h3', '2026-11', 'render')
+    expect(gen.promptDrift({ projectPath: project.path, segmentNo: 1 }).hasPrevious).toBe(false)
+
+    // 没有工作流档案时 startShot 直接报错拦下
+    db.prepare('DELETE FROM workflow_profile').run()
+    expect(() => gen.startShot({ projectPath: project.path, shotId: shot.id })).toThrowError(/还没有工作流档案/)
+    projects.close({ path: project.path })
+  })
 })

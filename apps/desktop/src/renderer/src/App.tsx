@@ -102,7 +102,13 @@ export default function App(): React.JSX.Element {
 
   return (
     <EpisodeProvider projectPath={project?.path ?? ''}>
-      <Layout route={route} version={version} hasProject={project !== null} onNavigate={navigate}>
+      <Layout
+        route={route}
+        version={version}
+        hasProject={project !== null}
+        projectName={project?.name ?? null}
+        onNavigate={navigate}
+      >
         {body}
       </Layout>
       <AgentDock project={project} onNavigate={navigate} />

@@ -1,8 +1,8 @@
 export const FPS = 24
 export const MIN_REQUEST_SEC = 4
 export const MAX_REQUEST_SEC = 15
-export const LEAD_IN_SEC = 0.5
-export const TAIL_OUT_SEC = 0.5
+export const LEAD_IN_SEC = 0.25
+export const TAIL_OUT_SEC = 0.25
 
 export interface Timing {
   requestedSec: number

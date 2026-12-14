@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
-import { commitAll } from './workspaceService'
 import { resolveEpisode, resolveSegmentRef } from './episodeService'
 
 export interface ApprovalRow {
@@ -43,7 +42,12 @@ export function createApprovalService(deps: { getDb: (path: string) => DatabaseS
         .all(scopeId) as { id: string; no: number }[]
       return segs.map((seg) => {
         const gen = db
-          .prepare("SELECT version, file FROM generation WHERE segment_id = ? AND state = 'done' ORDER BY version DESC LIMIT 1")
+          .prepare(
+            `SELECT version, file FROM generation
+             WHERE segment_id = ? AND state = 'done'
+               AND (request IS NULL OR request NOT LIKE '%"shotId"%')
+             ORDER BY version DESC LIMIT 1`
+          )
           .get(seg.id) as { version: number; file: string | null } | undefined
         const appr = db
           .prepare('SELECT verdict, note, at FROM approval WHERE segment_id = ? ORDER BY rowid DESC LIMIT 1')
@@ -84,7 +88,12 @@ export function createApprovalService(deps: { getDb: (path: string) => DatabaseS
       if (!ref) throw appError('validate', 'NOT_FOUND', `找不到第 ${segmentNo} 段`)
       const seg = { id: ref.id, episode_id: ref.episodeId }
       const gen = db
-        .prepare("SELECT version FROM generation WHERE segment_id = ? AND state = 'done' ORDER BY version DESC LIMIT 1")
+        .prepare(
+          `SELECT version FROM generation
+           WHERE segment_id = ? AND state = 'done'
+             AND (request IS NULL OR request NOT LIKE '%"shotId"%')
+           ORDER BY version DESC LIMIT 1`
+        )
         .get(seg.id) as { version: number } | undefined
       if (!gen) throw appError('validate', 'VALIDATION', `第 ${segmentNo} 段还没有生成成功的版本`)
       if (verdict === 'reject' && !note?.trim()) {
@@ -102,7 +111,6 @@ export function createApprovalService(deps: { getDb: (path: string) => DatabaseS
         new Date().toISOString()
       )
       db.prepare('UPDATE segment SET status = ? WHERE id = ?').run(verdict === 'pass' ? 'approved' : 'rejected', seg.id)
-      commitAll(projectPath, `[⑧审批] 第 ${ref.episodeNo} 集第 ${segmentNo} 段 v${gen.version}: ${verdict === 'pass' ? '通过' : '驳回'}`)
       return { segmentNo, version: gen.version, file: null, verdict, note: note ?? null, at: new Date().toISOString() }
     }
   }

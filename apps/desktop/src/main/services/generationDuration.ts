@@ -1,9 +1,9 @@
 /**
- * 生成时长口径：该段内容窗（content_sec）+ 前后各 0.5s 气口 = +1.0s，四舍五入到帧，封顶 15s。
+ * 生成时长口径：该段内容窗（content_sec）+ 前后各 0.25s 气口 = +0.5s，四舍五入到帧，封顶 15s。
  * 与渲染层 visualTimeline.ts 的 generationPlan 保持一致（主进程与 renderer 不共享运行时模块）。
  */
 export const MAX_GENERATION_SEC = 15
-export const GENERATION_PADDING_SEC = 1
+export const GENERATION_PADDING_SEC = 0.5
 export const DEFAULT_FPS = 24
 
 export interface GenerationDuration {

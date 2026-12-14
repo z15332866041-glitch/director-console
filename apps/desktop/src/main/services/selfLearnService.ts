@@ -5,7 +5,6 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import type { PromptService } from './promptService'
 import { resolveSegmentRef } from './episodeService'
-import { commitAll } from './workspaceService'
 import {
   mergeLessons,
   normalizeLesson,
@@ -360,7 +359,6 @@ export function createSelfLearnService(deps: {
     setEnabled({ projectPath, enabled }) {
       const db = requireDb(projectPath)
       writeSelfLearnEnabled(db, enabled)
-      commitAll(projectPath, `[①设置] 自学习优化: ${enabled ? '开启' : '关闭'}`)
       return stateOf(db)
     },
 
@@ -424,7 +422,6 @@ export function createSelfLearnService(deps: {
         summary: parsed.summary,
         suggestions
       })
-      commitAll(projectPath, `[⑦质检] 自学习复盘: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 ${suggestions.length} 条建议`)
       if (analyzed.usage) {
         deps.onUsage?.({
           projectPath,
@@ -582,7 +579,6 @@ export function createSelfLearnService(deps: {
         const history = readJsonArray(recordFile)
         history.unshift({ at: new Date().toISOString(), segmentNo, savePrompt, applied })
         writeJson(recordFile, history.slice(0, 50))
-        commitAll(projectPath, `[④提示词] 自学习应用: 第 ${ref.episodeNo} 集第 ${segmentNo} 段 ${applied.length} 条`)
       }
 
       return {

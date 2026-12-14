@@ -2,7 +2,6 @@ import type { DatabaseSync } from 'node:sqlite'
 import { StorySettingSchema, StoryStyleSchema, appError } from '@dc/contracts'
 import type { StoryStyle } from '@dc/contracts'
 import type { StorySetting } from '@dc/contracts'
-import { commitAll } from './workspaceService'
 
 /** 项目库 setting 表里的固定 key：value 存 StorySetting 的 JSON */
 export const STORY_SETTING_KEY = 'story.setting'
@@ -151,7 +150,6 @@ export function createStorySettingService(deps: {
     set({ projectPath, setting }) {
       const db = dbOf(projectPath)
       const resolved = writeStorySetting(db, setting)
-      commitAll(projectPath, `[②剧本] 故事设定: ${formatStorySetting(resolved)}`)
       return resolved
     },
 
@@ -177,7 +175,6 @@ export function createStorySettingService(deps: {
         STORY_STYLE_KEY,
         JSON.stringify(parsed)
       )
-      commitAll(projectPath, `[②剧本] 全剧风格: ${parsed.name}`)
       return parsed
     }
   }

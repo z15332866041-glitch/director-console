@@ -9,17 +9,11 @@ import { EpisodeSwitcher } from './EpisodeSwitcher'
 
 const NAV_GROUPS: { key: string; label: string; items: { key: RouteKey; label: string }[] }[] = [
   {
-    key: 'project',
-    label: '项目',
+    key: 'prep',
+    label: '筹备',
     items: [
       { key: 'home', label: '首页' },
-      { key: 'project', label: '项目管理' }
-    ]
-  },
-  {
-    key: 'script',
-    label: '剧本与分镜',
-    items: [
+      { key: 'project', label: '项目管理' },
       { key: 'script', label: '剧本' },
       { key: 'storyboard', label: '分镜' },
       { key: 'prompt', label: '提示词' }
@@ -27,7 +21,7 @@ const NAV_GROUPS: { key: string; label: string; items: { key: RouteKey; label: s
   },
   {
     key: 'produce',
-    label: '生产',
+    label: '制作',
     items: [
       { key: 'assets', label: '资产' },
       { key: 'voice', label: '音色' },
@@ -54,19 +48,21 @@ const NAV_GROUPS: { key: string; label: string; items: { key: RouteKey; label: s
 ]
 
 function groupOf(route: RouteKey): string {
-  return NAV_GROUPS.find((g) => g.items.some((i) => i.key === route))?.key ?? 'project'
+  return NAV_GROUPS.find((g) => g.items.some((i) => i.key === route))?.key ?? 'prep'
 }
 
 export function Layout({
   route,
   version,
   hasProject,
+  projectName,
   children,
   onNavigate
 }: {
   route: RouteKey
   version: string
   hasProject: boolean
+  projectName?: string | null
   children: ReactNode
   onNavigate: (key: RouteKey) => void
 }): React.JSX.Element {
@@ -75,7 +71,9 @@ export function Layout({
   const [theme, setTheme] = useState<Theme>(() =>
     document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light'
   )
-  const [open, setOpen] = useState<Record<string, boolean>>(() => ({ [groupOf(route)]: true }))
+  const [open, setOpen] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(NAV_GROUPS.map((g) => [g.key, true]))
+  )
   useEffect(() => {
     setOpen((prev) => ({ ...prev, [groupOf(route)]: true }))
   }, [route])
@@ -120,23 +118,38 @@ export function Layout({
             )
           })}
         </nav>
-        <div className="sidebar-foot">{hasProject ? '项目已打开' : '未打开项目'}</div>
+        <div className="sidebar-foot">
+          <span className={hasProject ? 'status-dot on' : 'status-dot'} aria-hidden="true" />
+          <span>{hasProject ? '项目已打开' : '未打开项目'}</span>
+        </div>
       </aside>
 
       <div className="main">
         <header className="topbar">
           <div className="topbar-tools">
+            {projectName ? (
+              <>
+                <span className="topbar-project" title={projectName}>
+                  {projectName}
+                </span>
+                <span className="topbar-sep" aria-hidden="true">
+                  /
+                </span>
+              </>
+            ) : null}
             <strong>{ROUTE_LABELS[route]}</strong>
+          </div>
+          <div className="topbar-tools">
             <button
               type="button"
-              className="btn btn-ghost"
+              className="btn btn-ghost btn-sm"
               onClick={() => setTheme(toggleTheme())}
               title={theme === 'dark' ? '切到浅色主题' : '切到深色主题'}
             >
               ◐ 主题
             </button>
+            <span className="topbar-ver num">v{version}</span>
           </div>
-          <span className="muted">v{version}</span>
         </header>
         <main className={wide ? 'content content-wide' : 'content'}>
           {needsProject && !hasProject ? (

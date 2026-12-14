@@ -76,8 +76,12 @@ function secText(seconds: number): string {
 
 export function voiceBadge(samples: { durationSec: number }[]): VoiceBadge {
   if (samples.length === 0) return { text: '未绑音色', tone: 'none' }
+  const validOnes = samples.map((s) => Number(s.durationSec) || 0).filter((d) => sampleValid(d))
+  if (validOnes.length > 0) {
+    const best = Math.max(...validOnes)
+    return { text: `${secText(best)}s 音色`, tone: 'ok' }
+  }
   const longest = Math.max(...samples.map((s) => Number(s.durationSec) || 0))
-  if (longest >= VOICE_MIN_SEC) return { text: `${secText(longest)}s 音色`, tone: 'ok' }
   if (longest <= 0) return { text: '未绑音色', tone: 'none' }
   return { text: `${secText(Math.round(longest * 10) / 10)}s 无效`, tone: 'bad' }
 }

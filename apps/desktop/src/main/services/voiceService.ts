@@ -3,7 +3,6 @@ import { basename, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError, ScriptStructuredSchema } from '@dc/contracts'
-import { commitAll } from './workspaceService'
 
 export interface VoiceRow {
   id: string
@@ -85,7 +84,6 @@ export function createVoiceService(deps: { getDb: (path: string) => DatabaseSync
       db.prepare(
         'INSERT INTO voice_profile (id, project_id, character_id, priority, is_lead, sample_path, duration_s, source, notes) VALUES (?, (SELECT id FROM project LIMIT 1), ?, ?, ?, ?, ?, ?, ?)'
       ).run(id, character.trim(), priority ?? (isLead ? 1 : 9), isLead ? 1 : 0, rel, durationSec, basename(sourcePath), notes ?? null)
-      commitAll(projectPath, `[⑩音色] 绑定 ${character} ${durationSec}s 样本`)
       const r = db.prepare('SELECT * FROM voice_profile WHERE id = ?').get(id) as Record<string, unknown>
       return row(r)
     },
@@ -97,7 +95,6 @@ export function createVoiceService(deps: { getDb: (path: string) => DatabaseSync
       if (notes !== undefined) db.prepare('UPDATE voice_profile SET notes = ? WHERE id = ?').run(notes, id)
       const r = db.prepare('SELECT * FROM voice_profile WHERE id = ?').get(id) as Record<string, unknown> | undefined
       if (!r) throw appError('validate', 'NOT_FOUND', '样本不存在')
-      commitAll(projectPath, `[⑩音色] 更新 ${String(r['character_id'])}`)
       return row(r)
     },
 
@@ -106,7 +103,6 @@ export function createVoiceService(deps: { getDb: (path: string) => DatabaseSync
       const r = db.prepare('SELECT * FROM voice_profile WHERE id = ?').get(id) as Record<string, unknown> | undefined
       if (!r) return { removed: false }
       db.prepare('DELETE FROM voice_profile WHERE id = ?').run(id)
-      commitAll(projectPath, `[⑩音色] 解绑 ${String(r['character_id'])}`)
       return { removed: true }
     }
   }

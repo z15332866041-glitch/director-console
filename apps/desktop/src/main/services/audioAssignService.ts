@@ -4,13 +4,14 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { AUDIO_LIMITS, allocateAudioRefs, validateAudioPlan } from '@dc/core'
 import type { AudioAllocation, AudioLine, AudioTarget, VoiceSample } from '@dc/core'
-import { commitAll } from './workspaceService'
 import { readNarrator } from './narrator'
 import { resolveProfileCapability } from './assetService'
 import { resolveSegmentRef } from './episodeService'
 
 export interface SegmentAllocation extends AudioAllocation {
   segmentNo: number
+  episodeId: string
+  episodeNo: number
   speakers: string[]
   target: AudioTarget
   limits: { maxClips: number; maxTotalSec: number; allowAudioOnly: boolean }
@@ -91,12 +92,17 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
     // 旁白：优先旁白自己的 10s 样本；勾了使用主角音色 / 无有效样本才回退主角
     const narrator = readNarrator(db)
     // 先用宽松上限分配，再按档案能力显式截断，确保超限部分能写进 warnings
+    // 终极版音画解耦：旁白（vo）与心声（inner）纯画面出片、不向视频模型分配参考音频，避免串音/抢口型/乱码
+    // H3 音色策略：短于 5s 模仿效果差故底线为 ≥5s；多人对话保「主角 10s + 配角 5s」（共 ≤15s），其他 NPC 不配音色
     const allocation = allocateAudioRefs(speakers, samplesOf(db), {
       maxClips: Math.max(limits.maxClips, 10),
       maxTotalSec: Math.max(limits.maxTotalSec, 15),
       perClipMax: Math.max(limits.perClipMax, 15),
+      minSampleSec: target === 'h3' ? 5 : 8,
+      multiSpeakerLeadSupport: target === 'h3',
       importance,
       lines,
+      skipOffScreenAudio: true,
       narrator: narrator ? { name: narrator.name, aliases: narrator.aliases, useLead: narrator.useLead } : undefined
     })
     const warnings: string[] = []
@@ -121,6 +127,8 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
     })
     return {
       segmentNo,
+      episodeId: ref.episodeId,
+      episodeNo: ref.episodeNo,
       speakers,
       ...allocation,
       clips,
@@ -140,15 +148,21 @@ export function createAudioAssignService(deps: { getDb: (path: string) => Databa
 
     allocateAll({ projectPath, target, profileId }) {
       const db = dbOf(projectPath)
-      // 带上每段所属集：跨集同号段不能按集号默认落点解析
-      const segs = db.prepare('SELECT no, episode_id FROM segment ORDER BY no').all() as {
+      // 带上每段所属集与集号：跨集同号段不能按集号默认落点解析，按集号+段号排序
+      const segs = db
+        .prepare(
+          `SELECT s.no, s.episode_id, COALESCE(e.no, 1) AS episode_no
+           FROM segment s LEFT JOIN episode e ON e.id = s.episode_id
+           ORDER BY COALESCE(e.no, 1), s.no`
+        )
+        .all() as {
         no: number
         episode_id: string | null
+        episode_no: number
       }[]
       const all = segs.map((s) => allocate(projectPath, s.no, target ?? 'h3', profileId, s.episode_id ?? undefined))
       mkdirSync(join(projectPath, '剧本'), { recursive: true })
       writeFileSync(join(projectPath, '剧本', '音频分配.json'), JSON.stringify(all, null, 2), 'utf-8')
-      commitAll(projectPath, `[⑩音色] 音频分配(${target ?? 'h3'}): ${all.length} 段`)
       return all
     }
   }

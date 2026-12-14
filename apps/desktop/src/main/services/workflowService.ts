@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
-import { appError, detectModelCapabilityKey, normalizeModelCapability } from '@dc/contracts'
+import { appError, normalizeModelCapability } from '@dc/contracts'
 import type { ModelCapabilityLimits, WorkflowCapability } from '@dc/contracts'
-import { commitAll } from './workspaceService'
 import { probeWorkflowSlots, slotSummary } from './workflowProbe'
 import type { WorkflowSlot } from './workflowProbe'
 
@@ -162,11 +161,6 @@ export function createWorkflowService(deps: {
       } catch {
         /* 记用户级库失败不影响导入本身 */
       }
-      const detected = detectModelCapabilityKey({ name, workflowId, graphJson })
-      commitAll(
-        projectPath,
-        `[⑥工作流] 导入: ${name}（文本 ${summary.text}/图 ${summary.image}/音 ${summary.audio}，能力 ${detected ?? '未知模型'} ${capability.maxImages}图/${capability.maxAudioClips}音/${capability.maxAudioSeconds}s）`
-      )
       return {
         id,
         name: name.trim(),
@@ -210,7 +204,6 @@ export function createWorkflowService(deps: {
         JSON.stringify(capability),
         id
       )
-      commitAll(projectPath, `[⑥工作流] 更新映射: ${id.slice(0, 8)}`)
       const fresh = db.prepare('SELECT * FROM workflow_profile WHERE id = ?').get(id) as Record<string, unknown>
       return rowToProfile(fresh)
     },
@@ -232,10 +225,6 @@ export function createWorkflowService(deps: {
           : { maxAudioSeconds: Math.max(0, capability.maxAudioSeconds) })
       }
       db.prepare('UPDATE workflow_profile SET capability = ? WHERE id = ?').run(JSON.stringify(merged), id)
-      commitAll(
-        projectPath,
-        `[⑥工作流] 能力上限: ${String(row['name'])}（${merged.maxImages}图/${merged.maxAudioClips}音/${merged.maxAudioSeconds}s）`
-      )
       const fresh = db.prepare('SELECT * FROM workflow_profile WHERE id = ?').get(id) as Record<string, unknown>
       return rowToProfile(fresh)
     }

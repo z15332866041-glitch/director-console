@@ -1,6 +1,20 @@
-import { PHASE_AUTO_LIMITS, SCRIPT_PACE_MODE_LABELS } from '@dc/contracts'
-import { ScriptExtractionSchema, appError } from '@dc/contracts'
-import type { LlmRequest, ScriptDialogueKind, ScriptExtraction, ScriptPaceMode, ScriptStructured } from '@dc/contracts'
+import {
+  DEFAULT_EPISODE_DURATION_PRESET,
+  EPISODE_DURATION_PRESET_SPECS,
+  PHASE_AUTO_LIMITS,
+  SCRIPT_PACE_MODE_LABELS,
+  ScriptExtractionSchema,
+  appError,
+  episodeDurationPresetOrDefault
+} from '@dc/contracts'
+import type {
+  EpisodeDurationPreset,
+  LlmRequest,
+  ScriptDialogueKind,
+  ScriptExtraction,
+  ScriptPaceMode,
+  ScriptStructured
+} from '@dc/contracts'
 import { capScriptPhases, isNarratorSpeaker } from '@dc/core'
 import { ethnicityConstraint, hasEthnicityConstraint, resolveStorySetting } from './storySetting'
 import { sceneNameOfTitle } from './sceneInference'
@@ -19,7 +33,7 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
   "suggestions": string[]
 }
 规则：
-1. dialogue 必须逐条列出剧本里的每一句台词，一行一条，不能返回空数组（除非剧本确实没有台词）。
+1. dialogue 列出用于拍摄的有效台词，一行一条，不能返回空数组（除非剧本确实没有台词）。若是自带分镜表（shotlist）或信息流模式，须逐句完整列出；若是短剧模式的普通文字剧本（prose/mixed），必须按下方「短剧模式源头精炼原则」去掉水话与非核心内心戏，只保留推动剧情与冲突的精炼台词。
 2. 识别格式：「小明：走。」「小明:走」「（画外）小明：…」「小明（低语）：…」都要抽；括号内是表演提示，不是台词。
 3. speaker 填说话人。台词分三类，kind 必须判准：
    - "dialogue" 对白：画面里的角色开口说话（有引号/冒号的对白，正常开口）；
@@ -29,7 +43,7 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
      例：「他心想」「心里默念」「我不能再等了」「他暗暗发誓」这类心理活动 → inner；
    - "action"：纯动作/画面描写不是台词，不要放进 dialogue（宁可省略）。
    判断口诀：开口说出来的 → dialogue；对观众讲的介绍叙述 → vo；只在心里想的 → inner。主角、配角都可以有心声。
-4. 台词 text 保留原句，不要改写、不要合并多句。心声只保留心里想的内容，不要加「他心想：」「（心声）」这类引导语；旁白不要加「旁白：」前缀。
+4. 心声只保留心里想的内容，不要加「他心想：」「（心声）」这类引导语；旁白不要加「旁白：」前缀。信息流模式与自带分镜表逐字保留原句；短剧普通文字剧本允许在保留核心原意与人物语气的前提下，精炼压缩冗长口水句与重复表达，避免把废台词带入后续分镜和视频生成浪费算力。
 5. 场景名尽量用剧本里的叫法；无法确定说话人写“未知”。
    5.1 scenes 只列不同地点，按剧本首次出现顺序编号（第 1 个场景 = 1）；同一地点多次出现只留一条。
    5.2 dialogue.sceneIndex 必须填这句台词所在场景在 scenes 数组中的序号（从 1 开始，不能填 0）。
@@ -57,8 +71,8 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
      口音 北方口音/京腔/东北口音/川渝口音/江浙口音/港台腔。
    - 只写情绪底色（克制/温和/冷淡/疲惫/紧绷/热络/谄媚/疏离/带压迫感），绝不写此刻的表演（正在哭/正在吼/正在崩溃）。
      禁止：明星或知名角色名、主观评价（好听/有魅力/帅）、自相矛盾、纯文学比喻当主描述、中英混写、一条描述两个人；"不要 XXX" 最多 2 条。
-   - voicePreview 是会被真实念出来做参考音的第一人称自我介绍，46–56 字（约 10–12 秒）：必须含 1 个数字、1 个专有名词、1 个问句收尾；
-     不要直接抄剧里台词，每句不超过 14 字，不要生僻字/多音字/中英混排人名/成语堆砌。
+   - voicePreview 是会被真实念出来做参考音的中性试听句，28–38 字（约 6–8 秒，确保 ≥5s 高保真音色克隆，同时多人场景自动裁剪为 10s/5s）：
+     不要出现角色姓名（避免视频模型把人名串词念进成片）、不要直接抄剧里台词，用自然平实的日常句子即可（如「今天下午天气不错，窗外风很轻，我先把桌上的东西收拾整齐，待会儿再出门逛逛。」），不要生僻字/多音字/中英混排。
    - 旁白单独写一条 character（name 固定填「旁白」），按「非主角旁白」写：四十岁上下的男性旁白，中低音，音色干净稳，共鸣位置靠前，
      咬字标准但不端播音腔，语速中等偏慢、句末留白，语气冷静旁观、略带悲悯，用于短剧开场与段落过场，不要播音腔，不要戏剧化表演。
    - 同性别角色至少在音高档位 / 语速档位 / 口音咬字 / 音质 / 能量里拉开 2 项；主角要有一个可反复认出的声学锚点（沙哑颗粒/鼻腔共鸣/尾音上扬/气声多），配角不得与主角同锚点。
@@ -72,14 +86,21 @@ export const EXTRACTION_SYSTEM = `你是短剧剧本结构化助手。只输出�
 不要编造不存在的角色或台词。`
 
 const PACE_MODE_EXTRACT_HINT: Record<ScriptPaceMode, string> = {
-  drama: `【当前拆解模式：短剧模式（drama）】
+  drama: `【当前拆解模式：短剧模式（drama）— 源头精炼去水，拒绝算力浪费】
 - 输出 "paceMode": "drama"。
 - 说话人名称必须与 characters[].name 保持完全一致（有别名记在 aliases，不要一会儿用本名一会儿用简称）。
-- 对白按短剧紧凑节拍逐句拆出，不拖沓合并，保留完整情绪与戏剧冲突。`,
+- 如果原剧本已自带清晰分镜表（镜头编号/时间轴/景别动作），docType 填 "shotlist"，完整尊重原分镜台词，scenes[].name 尽量沿用剧本里的简称。
+- 如果原剧本是普通文字剧本/小说风剧本（docType 为 "prose" 或 "mixed"），请在抽取阶段就以「爆款短剧编剧」标准做源头提纯，避免后续生成大量无聊废画面浪费算力：
+  1. 【保核心灵魂，砍水话过渡】：核心人物关系、主线冲突升级、关键反转与爽点/悬念钩子必须完整保留；无冲突寒暄、重复铺垫、自我重复的解释句一律精炼或删减，不硬塞进 dialogue。
+  2. 【只保留核心内心戏（严格降噪）】：普通心理描写、情绪铺垫、复述画面已发生事实的心理活动一律**不要抽成 inner**（留给分镜通过眼神、微表情、动作、道具演出来）；只有真正制造强烈反差、揭露隐情或引爆反转的**核心内心金句**才抽为 inner，且每条尽量精炼在 15 字以内，严禁连续堆砌多条 inner 独白。
+  3. 【精炼旁白（vo）】：能用画面或对手戏交代的背景，不要抽成大段说明式旁白；只保留必要的时间跳转或强悬念开场/收尾旁白。
+  4. 【写明提纯建议】：在 suggestions 中用 1–2 条说明本次精炼删减了哪些拖沓段落/非核心内心戏，以及如果原剧本内容量明显超出单集容量、建议先拆分成多集的提醒。`,
   infoflow: `【当前拆解模式：信息流模式（infoflow）】
 - 输出 "paceMode": "infoflow"。
 - 这是快节奏信息流/同城带货广告：按「钩子开场 → 品牌/活动 → 卖点/原价锚点 → 击穿现价 → 地标/催单收口」的短促气口逐句拆分 dialogue，每句短小有力、适合 4.5–5.5 字/秒快节奏口播，绝不把多个卖点揉成长句。
-- 说话人名称必须与 characters[].name 保持完全一致（例如角色名是「兰姐」就统一填「兰姐」，原名记在 aliases，避免后续音色与说话人编号错位）。
+- 如果原剧本已自带分镜表/逐镜头拆解（含镜头1/2/3、时间轴、景别、动作），docType 填 "shotlist"（或 "mixed"），并严格保证每句 dialogue.sceneIndex 对应它所属镜头的真实场景（例如镜头1室外=1，镜头2室内=2，镜头3室外=1）。
+- scenes[].name 必须简短且严格沿用剧本里的叫法（如「山西瑞康门店外」「超市室内货架前」），不要每次抽取随意拉长或换名字。
+- 说话人名称必须与 characters[].name 保持完全一致（例如角色名是「兰姐」就统一填「兰姐」，原名或昵称记在 aliases，避免后续音色与说话人编号错位）。
 - 主播角色的 voicePrompt 必须明确写出高能量、语速偏快、吐字干脆、热情有感染力的推销口播质感，不要写成平淡朗读或播音腔。
 - 核心商品/产品包装必须抽进 props 并写清包装主色调与外观特征；场景按实际出镜地点精简归并。`
 }
@@ -112,11 +133,21 @@ export function existingAssetsHint(existing: ExistingAssetNames | undefined): st
   return lines.join('\n')
 }
 
+function dramaDurationExtractHint(durationPreset: EpisodeDurationPreset): string {
+  const spec = EPISODE_DURATION_PRESET_SPECS[durationPreset]
+  if (durationPreset === 'unlimited') {
+    return `\n\n【短剧单集时长档位：${spec.label}】\n- 不硬限制总时长，但同样严格执行短剧源头精炼：删净无冲突水话、重复铺垫与非核心内心戏，保证每条进入分镜的台词都有戏可拍、不浪费视频生成算力。`
+  }
+  return `\n\n【短剧单集时长档位：${spec.label}（目标成片 ${spec.minSec}–${spec.maxSec} 秒，约 ${spec.segmentRangeHint}）】\n- 抽取 dialogue 时请按该单集时长控制体量（参考：${spec.dialogueCharHint}），优先保留高冲突、强推进、带钩子的核心台词与极少数核心内心金句。\n- 若原剧本有效高能剧情本身远超本档位单集容量，请在保留核心主线的同时，在 suggestions 里明确提示「原文内容超过单集容量，建议先用 AI 精炼分集再逐集抽取」。`
+}
+
 export function buildExtractionRequest(
   structured: ScriptStructured,
   paceMode: ScriptPaceMode = 'drama',
-  existing?: ExistingAssetNames
+  existing?: ExistingAssetNames,
+  durationPreset: EpisodeDurationPreset = DEFAULT_EPISODE_DURATION_PRESET
 ): LlmRequest {
+  const resolvedDuration = episodeDurationPresetOrDefault(durationPreset)
   const scenes: { index: number; title: string; text: string }[] = []
   let budget = MAX_CHARS
   for (const s of structured.scenes) {
@@ -127,15 +158,22 @@ export function buildExtractionRequest(
     scenes.push(item)
     budget -= size
   }
-  const payload = JSON.stringify({ paceMode, scenes })
+  const payload = JSON.stringify({
+    paceMode,
+    ...(paceMode === 'drama' ? { durationPreset: resolvedDuration } : {}),
+    scenes
+  })
   const truncated = scenes.length < structured.scenes.length
+  const durationHint = paceMode === 'drama' ? dramaDurationExtractHint(resolvedDuration) : ''
   return {
-    system: `${EXTRACTION_SYSTEM}\n\n${PACE_MODE_EXTRACT_HINT[paceMode]}${existingAssetsHint(existing)}`,
-    temperature: 0.1,
+    system: `${EXTRACTION_SYSTEM}\n\n${PACE_MODE_EXTRACT_HINT[paceMode]}${durationHint}${existingAssetsHint(existing)}`,
+    temperature: paceMode === 'drama' ? 0.2 : 0.1,
     messages: [
       {
         role: 'user',
-        content: `请按「${SCRIPT_PACE_MODE_LABELS[paceMode]}」结构化以下剧本${truncated ? `（只给了前 ${scenes.length} 场，后续场次不在本次范围）` : ''}：\n${payload}`
+        content: `请按「${SCRIPT_PACE_MODE_LABELS[paceMode]}${
+          paceMode === 'drama' ? ` / ${EPISODE_DURATION_PRESET_SPECS[resolvedDuration].label}` : ''
+        }」结构化以下剧本${truncated ? `（只给了前 ${scenes.length} 场，后续场次不在本次范围）` : ''}：\n${payload}`
       }
     ]
   }

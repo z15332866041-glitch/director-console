@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button, Select } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
@@ -50,19 +50,26 @@ export function UsagePage({ project }: { project: Project | null }): React.JSX.E
     ? `第 ${episodeNoLabel(episodeScope.currentEpisode.no)} 集`
     : '当前集'
 
+  const reqIdRef = useRef(0)
+
   const load = async (): Promise<void> => {
     if (!projectPath) return
+    const reqId = ++reqIdRef.current
     const epScope = episodeId ? { episodeId } : {}
     const [l, s] = await Promise.all([
       window.dc.usage.list({ projectPath, ...epScope, ...(kind ? { kind } : {}) }),
       window.dc.usage.summary({ projectPath, ...epScope })
     ])
+    if (reqId !== reqIdRef.current) return
     if (l.ok) setEntries(l.data as unknown as Entry[])
     if (s.ok) setSummary(s.data)
   }
 
   useEffect(() => {
     void load()
+    return () => {
+      reqIdRef.current++
+    }
   }, [projectPath, episodeId, kind])
 
   const displayRows = useMemo(() => groupUsageRows(entries), [entries])

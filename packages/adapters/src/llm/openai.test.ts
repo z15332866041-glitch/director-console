@@ -137,4 +137,92 @@ describe('openai llm', () => {
     expect(extractJsonText('前言 {"a":1} 后记')).toBe('{"a":1}')
     expect(extractJsonText('```json\n[1,2]\n```')).toBe('[1,2]')
   })
+
+  it('streams SSE chunks, ignores reasoning_content, and reports usage', async () => {
+    const seen: { promptTokens: number; completionTokens: number }[] = []
+    let sentBody: Record<string, unknown> = {}
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            'data: {"choices":[{"delta":{"reasoning_content":"先思考一下"}}]}\n\n' +
+              'data: {"choices":[{"delta":{"content":"{\\"ok\\":"}}]}\n\n'
+          )
+        )
+        controller.enqueue(
+          encoder.encode(
+            'data: {"choices":[{"delta":{"content":"true}"}}]}\n\n' +
+              'data: {"choices":[],"usage":{"prompt_tokens":4100,"completion_tokens":1300}}\n\n' +
+              'data: [DONE]\n\n'
+          )
+        )
+        controller.close()
+      }
+    })
+    const llm = createOpenAiLlm({
+      ...base,
+      onUsage: (u) => seen.push(u),
+      fetchImpl: (async (_u: string, init?: RequestInit) => {
+        sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' }
+        })
+      }) as unknown as typeof fetch
+    })
+    const r = await llm.completeJson({ messages: [{ role: 'user', content: 'hi' }] }, (v) => v as { ok: boolean })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.data).toEqual({ ok: true })
+    expect(sentBody['stream']).toBe(true)
+    expect(sentBody['stream_options']).toEqual({ include_usage: true })
+    expect(seen[0]).toEqual({ promptTokens: 4100, completionTokens: 1300 })
+  })
+
+  it('falls back when stream_options is rejected', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const llm = createOpenAiLlm({
+      ...base,
+      fetchImpl: (async (_u: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        bodies.push(body)
+        if (body['stream_options']) {
+          return new Response(JSON.stringify({ error: { message: 'Unknown parameter: stream_options' } }), { status: 400 })
+        }
+        return jsonResponse({ choices: [{ message: { content: 'ok' } }] })
+      }) as unknown as typeof fetch
+    })
+    const r = await llm.complete({ messages: [{ role: 'user', content: 'x' }] })
+    expect(r.ok).toBe(true)
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1]?.['stream']).toBe(true)
+    expect(bodies[1]?.['stream_options']).toBeUndefined()
+  })
+
+  it('keeps stream alive past idleTimeout when chunks arrive continuously', async () => {
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (const piece of ['{"v":', '1', '}']) {
+          await new Promise((r) => setTimeout(r, 35))
+          controller.enqueue(encoder.encode(`data: {"choices":[{"delta":{"content":${JSON.stringify(piece)}}}]}\n\n`))
+        }
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+        controller.close()
+      }
+    })
+    const llm = createOpenAiLlm({
+      ...base,
+      idleTimeoutMs: 70,
+      timeoutMs: 500,
+      fetchImpl: (async () =>
+        new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' }
+        })) as unknown as typeof fetch
+    })
+    const r = await llm.completeJson({ messages: [] }, (v) => v as { v: number })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.data.v).toBe(1)
+  })
 })

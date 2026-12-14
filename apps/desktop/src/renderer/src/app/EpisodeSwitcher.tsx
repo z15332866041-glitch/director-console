@@ -136,13 +136,13 @@ export function EpisodeSwitcher(): React.JSX.Element | null {
         onClick={() => setOpen((v) => !v)}
         title="切换集"
       >
-        <span>{label || '分集'}</span>
+        <span className="num">{label || '分集'}</span>
         <span className="episode-caret">{open ? '▴' : '▾'}</span>
       </button>
       {open ? (
         <div className="episode-menu" role="menu">
           <div className="episode-menu-head">
-            <span>共 {scope.episodes.length} 集</span>
+            <span className="num">共 {scope.episodes.length} 集</span>
             <button type="button" className="link" disabled={busy} onClick={createEpisode}>
               新建集
             </button>
@@ -176,7 +176,7 @@ export function EpisodeSwitcher(): React.JSX.Element | null {
                         setOpen(false)
                       }}
                     >
-                      <span className="episode-no">{episodeNoLabel(episode.no)}</span>
+                      <span className="episode-no num">{episodeNoLabel(episode.no)}</span>
                       <span className="episode-title">{episode.title}</span>
                     </button>
                   )}

@@ -18,6 +18,7 @@ export const IPC = {
     import: 'dc:script:import',
     importPath: 'dc:script:importPath',
     importEpisodesConfirm: 'dc:script:importEpisodesConfirm',
+    autoSplit: 'dc:script:autoSplit',
     seedDemo: 'dc:script:seedDemo',
     get: 'dc:script:get',
     extract: 'dc:script:extract',

@@ -1,5 +1,4 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -37,16 +36,15 @@ describe('projectService', () => {
     svc.close({ path: p.path })
   })
 
-  it('creates skeleton and initial commit', () => {
+  it('creates skeleton without touching version control', () => {
     const svc = makeService()
     const base = mkdtempSync(join(tmpdir(), 'dc-target-'))
     const { project, warnings } = svc.create({ name: '剧', path: join(base, 'proj') })
     expect(warnings).toEqual([])
-    expect(existsSync(join(project.path, '.git'))).toBe(true)
     expect(existsSync(join(project.path, '剧本', '迭代'))).toBe(true)
     expect(existsSync(join(project.path, '视频素材输出', '_历史版本'))).toBe(true)
-    const log = execFileSync('git', ['log', '--oneline'], { cwd: project.path, encoding: 'utf-8' })
-    expect(log).toContain('[①项目]')
+    expect(existsSync(join(project.path, '报告', '媒体清单.json'))).toBe(true)
+    expect(existsSync(join(project.path, '.git'))).toBe(false)
     svc.close({ path: project.path })
   })
 

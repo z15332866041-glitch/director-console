@@ -3,6 +3,7 @@ import type { AssetLike } from './assetsWall'
 import { Button } from '../ui/primitives'
 import { confirmDialog, toast } from '../ui/feedback'
 import { mediaUrl } from '../ui/media'
+import { useEpisode } from './EpisodeContext'
 
 const ROLE_LABEL: Record<string, string> = {
   main: '主视图',
@@ -27,6 +28,7 @@ export function SceneViewsSection({
   onChanged: () => void
 }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
+  const episodeId = useEpisode().currentEpisodeId ?? undefined
   const views = (asset.features?.sceneViews ?? {}) as Record<string, string>
   const order = ['main', 'reverse', 'top', 'oblique'].filter((role) => views[role])
 
@@ -39,7 +41,8 @@ export function SceneViewsSection({
     setBusy(true)
     const r = await window.dc.asset.generateSceneViews({
       projectPath,
-      name
+      name,
+      ...(episodeId ? { episodeId } : {})
     })
     setBusy(false)
     if (r.ok) {

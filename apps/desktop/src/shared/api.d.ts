@@ -78,6 +78,8 @@ export interface LlmConfigView {
   videoBaseUrl: string
   videoHeaders: Record<string, string>
   videoKeyProvider?: ProviderId
+  videoInstanceType: 'default' | 'plus' | 'ultra'
+  videoDynamicPruneSlots: boolean
   audioProvider: string
   audioBaseUrl: string
 }
@@ -98,6 +100,8 @@ export interface SetLlmInput {
   videoBaseUrl?: string
   videoHeaders?: Record<string, string>
   videoKeyProvider?: ProviderId
+  videoInstanceType?: 'default' | 'plus' | 'ultra'
+  videoDynamicPruneSlots?: boolean
   audioProvider?: string
   audioBaseUrl?: string
 }
@@ -417,6 +421,7 @@ export interface DcApi {
       sourcePath: string
       durationSec: number
       isLead?: boolean
+      priority?: number
       notes?: string
     }): Promise<DcResultOrError<{ id: string; character: string; durationSec: number | null; isLead: boolean }>>
     update(input: { projectPath: string; id: string; isLead?: boolean; priority?: number; notes?: string }): Promise<DcResultOrError<unknown>>
@@ -857,6 +862,14 @@ export interface DcApi {
           projectLevel: 'simple' | 'emotion' | 'detailed'
           genre: 'drama' | 'action'
           revs: number[]
+          ttsLines?: {
+            shotNo: number
+            startSec: number
+            endSec: number
+            kind: 'vo' | 'inner'
+            speaker: string
+            text: string
+          }[]
         }[]
       >
     >
@@ -964,6 +977,7 @@ export interface DcApi {
       mode: 'all' | 'batch'
       sceneFrom?: number
       sceneTo?: number
+      durationPreset?: '60s' | '120_180s' | 'unlimited'
     }): Promise<DcResultOrError<{ segments: number; shots: number; totalSec: number; notes: string[] }>>
     get(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<{ segments: unknown[] }>>
     save(input: { projectPath: string; episodeId?: string; shots: unknown[] }): Promise<
@@ -994,17 +1008,37 @@ export interface DcApi {
     listEnabled(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<ShotBoardShotView[]>>
   }
   script: {
-    importPath(input: { projectPath: string; sourcePath: string; episodeId?: string }): Promise<DcResultOrError<ScriptImportResultView>>
+    importPath(input: {
+      projectPath: string
+      sourcePath: string
+      confirm?: boolean
+      episodeId?: string
+    }): Promise<DcResultOrError<ScriptImportResultView>>
     importEpisodesConfirm(input: {
       projectPath: string
       episodes: { no: number; title: string; text: string }[]
       sourcePath?: string
       encoding?: string
     }): Promise<DcResultOrError<{ episodes: { id: string; no: number; title: string; chars: number }[] }>>
+    autoSplit(input: {
+      projectPath: string
+      episodeId?: string
+      durationPreset?: '60s' | '120_180s' | 'unlimited'
+    }): Promise<
+      DcResultOrError<{
+        episodes: { no: number; title: string; chars: number; text: string; summary?: string; hook?: string }[]
+        notes: string[]
+      }>
+    >
     seedDemo(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<ScriptImportResultView>>
     import(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<ScriptImportResultView>>
     get(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<unknown>>
-    extract(input: { projectPath: string; episodeId?: string }): Promise<DcResultOrError<ScriptExtraction>>
+    extract(input: {
+      projectPath: string
+      episodeId?: string
+      paceMode?: 'drama' | 'infoflow'
+      durationPreset?: '60s' | '120_180s' | 'unlimited'
+    }): Promise<DcResultOrError<ScriptExtraction>>
     transcribe(input: { projectPath: string; mediaPath: string }): Promise<DcResultOrError<{ text: string }>>
     reconcile(input: { projectPath: string; transcript: string }): Promise<
       DcResultOrError<{

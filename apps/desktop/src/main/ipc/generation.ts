@@ -50,8 +50,10 @@ export function registerGenerationChannels(
       return task
     }
   )
-  register(IPC.generation.cancel, project.extend({ id: z.string().min(1) }), (input) => {
+  register(IPC.generation.cancel, project.extend({ id: z.string().min(1) }), async (input) => {
       svc.cancel(input)
+      // 等当前运行中的执行器完成中断清理（含向 RunningHub 发 /task/openapi/cancel），避免立刻重跑与旧任务撞车
+      await svc.waitForCancel?.(input.id, 5000)
       audit?.record({ projectPath: input.projectPath, action: 'generation.cancel', target: input.id })
     })
   register(IPC.generation.retry, project.extend({ id: z.string().min(1) }), (input) => {

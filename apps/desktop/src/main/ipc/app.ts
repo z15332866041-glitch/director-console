@@ -7,6 +7,29 @@ import { register } from './register'
 
 const schema = z.object({ projectPath: z.string().min(1), relPath: z.string().min(1) })
 
+function isHttpOrHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+export const openExternalSchema = z.object({
+  url: z.string().url().refine(isHttpOrHttpsUrl, '只允许打开 http/https 链接')
+})
+
+export async function openExternalUrl(
+  url: string,
+  open: (target: string) => Promise<void> = (target) => shell.openExternal(target)
+): Promise<void> {
+  if (!isHttpOrHttpsUrl(url)) {
+    throw appError('validate', 'VALIDATION', '只允许打开 http/https 链接')
+  }
+  await open(url)
+}
+
 export function registerAppFileChannels(): void {
   register(IPC.generation.openPath, schema, async ({ projectPath, relPath }) => {
     const root = resolve(projectPath)
@@ -33,7 +56,7 @@ export function registerAppFileChannels(): void {
     }
     shell.showItemInFolder(target)
   })
-  register(IPC.app.openExternal, z.object({ url: z.string().url() }), async ({ url }) => {
-    await shell.openExternal(url)
+  register(IPC.app.openExternal, openExternalSchema, async ({ url }) => {
+    await openExternalUrl(url)
   })
 }

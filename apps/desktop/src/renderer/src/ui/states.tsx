@@ -34,7 +34,7 @@ export function ErrorState({
         </ul>
       ) : null}
       {onCopy ? (
-        <button type="button" className="btn" onClick={onCopy}>
+        <button type="button" className="btn btn-sm" onClick={onCopy}>
           复制诊断信息
         </button>
       ) : null}

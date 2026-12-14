@@ -269,8 +269,93 @@ export const ScriptDialogueSchema = z.object({
 })
 export type ScriptDialogue = z.infer<typeof ScriptDialogueSchema>
 
+export const ScriptPaceModeSchema = z.enum(['drama', 'infoflow'])
+export type ScriptPaceMode = z.infer<typeof ScriptPaceModeSchema>
+
+export const SCRIPT_PACE_MODE_LABELS: Record<ScriptPaceMode, string> = {
+  drama: '短剧模式',
+  infoflow: '信息流模式'
+}
+
+/**
+ * 短剧单集目标时长档位：
+ * - 60s：60 秒一集（高密度爽剧/强钩子快节奏）
+ * - 120_180s：2–3 分钟一集（标准短剧单集）
+ * - unlimited：不限时长（按剧情精炼提纯，不硬压总时长，但同样去废戏与冗余内心戏）
+ */
+export const EpisodeDurationPresetSchema = z.enum(['60s', '120_180s', 'unlimited'])
+export type EpisodeDurationPreset = z.infer<typeof EpisodeDurationPresetSchema>
+
+export const DEFAULT_EPISODE_DURATION_PRESET: EpisodeDurationPreset = '120_180s'
+
+export const EPISODE_DURATION_PRESET_LABELS: Record<EpisodeDurationPreset, string> = {
+  '60s': '60秒一集',
+  '120_180s': '2–3分钟一集',
+  unlimited: '不限时长'
+}
+
+export interface EpisodeDurationSpec {
+  label: string
+  /** 理想目标区间下限（秒）；unlimited 为 null */
+  minSec: number | null
+  /** 理想目标区间上限（秒）；unlimited 为 null */
+  maxSec: number | null
+  /** 超过该秒数触发后端自动 AI 压缩精修；unlimited 为 null */
+  compressTriggerSec: number | null
+  /** 校验器报超时告警的阈值（秒）；unlimited 为 null */
+  warnOverSec: number | null
+  /** 单集剧本原文字数超过此阈值时，提示用户可用「AI 精炼分集」；unlimited 为 null */
+  suggestSplitChars: number | null
+  /** 预计 15s 分段数提示 */
+  segmentRangeHint: string
+  /** 抽取阶段建议精炼后的单集台词总字数参考 */
+  dialogueCharHint: string
+}
+
+export const EPISODE_DURATION_PRESET_SPECS: Record<EpisodeDurationPreset, EpisodeDurationSpec> = {
+  '60s': {
+    label: '60秒一集',
+    minSec: 50,
+    maxSec: 65,
+    compressTriggerSec: 72,
+    warnOverSec: 75,
+    suggestSplitChars: 1200,
+    segmentRangeHint: '4–5 段（每段 ≤14s）',
+    dialogueCharHint: '约 180–260 字高密度金句'
+  },
+  '120_180s': {
+    label: '2–3分钟一集',
+    minSec: 120,
+    maxSec: 180,
+    compressTriggerSec: 195,
+    warnOverSec: 195,
+    suggestSplitChars: 2600,
+    segmentRangeHint: '9–13 段（每段 ≤14s）',
+    dialogueCharHint: '约 450–700 字精炼对白'
+  },
+  unlimited: {
+    label: '不限时长',
+    minSec: null,
+    maxSec: null,
+    compressTriggerSec: null,
+    warnOverSec: null,
+    suggestSplitChars: null,
+    segmentRangeHint: '按精炼剧情自然分段',
+    dialogueCharHint: '不硬限总字数，但必须删净水话与非核心内心戏'
+  }
+}
+
+export function episodeDurationPresetOrDefault(value: unknown): EpisodeDurationPreset {
+  const parsed = EpisodeDurationPresetSchema.safeParse(value)
+  return parsed.success ? parsed.data : DEFAULT_EPISODE_DURATION_PRESET
+}
+
 export const ScriptExtractionSchema = z.object({
   docType: z.enum(['prose', 'shotlist', 'mixed']),
+  /** 拆解节奏模式：短剧模式 / 信息流模式；旧数据没有该字段时默认为 drama。 */
+  paceMode: ScriptPaceModeSchema.optional(),
+  /** 短剧单集目标时长档位：60s / 120_180s / unlimited；旧数据没有该字段时默认按 120_180s。 */
+  durationPreset: EpisodeDurationPresetSchema.optional(),
   /** 故事设定：年代 / 国家 / 地域 / 题材。旧数据没有该字段时为 undefined。 */
   setting: StorySettingSchema.optional(),
   characters: z.array(ScriptCharacterSchema).default([]),
@@ -500,6 +585,7 @@ export const DEFAULT_MODEL_CAPABILITY: ModelCapabilityLimits = {
 /** 按工作流/模型名识别的内置能力表；未识别的模型回落到 9 / 3 / 15。 */
 export const MODEL_CAPABILITY_PRESETS: Record<string, ModelCapabilityLimits> = {
   'minimax-h3': { maxImages: 9, maxAudioClips: 3, maxAudioSeconds: 15 },
+  'minimax-h3-infoflow': { maxImages: 9, maxAudioClips: 3, maxAudioSeconds: 15 },
   'seedance-2.0': { maxImages: 9, maxAudioClips: 3, maxAudioSeconds: 15 },
   'seedance-2.5': { maxImages: 30, maxAudioClips: 10, maxAudioSeconds: 30 },
   'wan3.0': { maxImages: 10, maxAudioClips: 5, maxAudioSeconds: 15 }

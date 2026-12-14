@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { PROMPT_LEVELS, PROMPT_LEVEL_LABELS, SEGMENT_GENRE_LABELS } from '@dc/contracts'
 import type { PromptLevel, SegmentGenre } from '@dc/contracts'
-import { Button, Select } from '../ui/primitives'
+import { Button, Select, Tag } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { confirmDialog, toast } from '../ui/feedback'
 import { Pager } from '../ui/wallUi'
@@ -32,6 +32,15 @@ interface Style {
   model?: string
 }
 
+interface TtsLine {
+  shotNo: number
+  startSec: number
+  endSec: number
+  kind: 'vo' | 'inner'
+  speaker: string
+  text: string
+}
+
 interface Segment {
   no: number
   text: string
@@ -43,6 +52,16 @@ interface Segment {
   projectLevel: PromptLevel
   genre: SegmentGenre
   revs?: number[]
+  ttsLines?: TtsLine[]
+}
+
+function formatSegmentTtsCopy(segNo: number, lines: readonly TtsLine[]): string {
+  const head = `【第 ${String(segNo).padStart(2, '0')} 段 · 后期 TTS 配音文案】`
+  const body = lines.map((l) => {
+    const label = l.kind === 'vo' ? '旁白' : `心声·${l.speaker}`
+    return `[镜${l.shotNo} ${l.startSec}–${l.endSec}s · ${label}] ${l.text}`
+  })
+  return [head, ...body].join('\n')
 }
 
 interface VoiceClip {
@@ -100,6 +119,8 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   /** 生成范围：全部 / 当前页 / 指定段；默认不自动生成，必须手动点 */
   const [renderScope, setRenderScope] = useState<'all' | 'page' | 'segment'>('segment')
   const [scopeNo, setScopeNo] = useState('')
+  /** 档位/文戏武戏/模板改过但还没点「生成」：只提示，不自动重渲染。 */
+  const [pendingRender, setPendingRender] = useState(false)
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(6)
   const [selectedRev, setSelectedRev] = useState<Record<number, number>>({})
@@ -140,14 +161,18 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
   // 参考图格数跟随当前工作流档案能力（GeneratePage 会把选中的档案 id 记在 localStorage）
   const [maxRefs, setMaxRefs] = useState(9)
 
+  const reqIdRef = useRef(0)
+
   const load = async (): Promise<void> => {
     if (!projectPath) return
+    const reqId = ++reqIdRef.current
     const [pr, sb, sc, sl] = await Promise.all([
       window.dc.prompt.list({ projectPath, ...epScope }),
       window.dc.storyboard.get({ projectPath, ...epScope }),
       window.dc.script.get({ projectPath, ...epScope }),
       window.dc.selfLearn.getState({ projectPath })
     ])
+    if (reqId !== reqIdRef.current) return
     if (sl.ok) setSelfLearn(sl.data)
     if (!pr.ok) {
       toast.error(`${pr.error.code}: ${pr.error.message}`)
@@ -169,7 +194,12 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     // 说话人颜色跟剧本页角色顺序对齐，同一角色跳页不变色
     if (sc.ok && sc.data) {
       const doc = sc.data as {
-        structured?: { extraction?: { characters?: { name: string; aliases?: string[] }[] } } | null
+        structured?: {
+          extraction?: {
+            paceMode?: 'drama' | 'infoflow'
+            characters?: { name: string; aliases?: string[] }[]
+          }
+        } | null
       }
       const order: Record<string, number> = {}
       ;(doc.structured?.extraction?.characters ?? []).forEach((c, i) => {
@@ -177,6 +207,9 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
         for (const a of c.aliases ?? []) order[a] = i
       })
       setCharOrder(order)
+      if (doc.structured?.extraction?.paceMode === 'infoflow' && segs.every((s) => !s.styleId)) {
+        setStyleId((cur) => (cur === 'minimax-h3' ? 'minimax-h3-infoflow' : cur))
+      }
     } else {
       setCharOrder({})
     }
@@ -193,6 +226,9 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
   useEffect(() => {
     void load()
+    return () => {
+      reqIdRef.current++
+    }
   }, [projectPath, episodeId])
 
   // 自学习开启时生成范围强制锁「指定段」，关闭后不强行改回用户选择
@@ -382,6 +418,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       const r = await window.dc.prompt.render({ projectPath: project.path, ...epScope, styleId, no })
       setBusy(false)
       if (r.ok) {
+        setPendingRender(false)
         toast.ok(`已生成第 ${no} 段`)
         toastWarnings(r.data.warnings)
         void load()
@@ -406,6 +443,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       }
       setBusy(false)
       if (done > 0) {
+        setPendingRender(false)
         toast.ok(`已生成本页 ${done} 段`)
         if (warnings.length) toastWarnings([...new Set(warnings)])
         void load()
@@ -421,6 +459,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     const r = await window.dc.prompt.render({ projectPath: project.path, ...epScope, styleId })
     setBusy(false)
     if (r.ok) {
+      setPendingRender(false)
       toast.ok(`已生成 ${r.data.segments.length} 段（旧版本保留在 rev 历史）`)
       toastWarnings(r.data.warnings)
       void load()
@@ -531,14 +570,12 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       toast.error(`${saved.error.code}: ${saved.error.message}`)
       return
     }
-    const r = await window.dc.prompt.render({ projectPath, ...epScope, styleId })
     setBusy(false)
-    if (r.ok) {
-      setSelectedRev({})
-      toast.ok(`项目默认档位改为「${PROMPT_LEVEL_LABELS[level]}」，已按新档位重渲染 ${r.data.segments.length} 段`)
-      toastWarnings(r.data.warnings)
-      void load()
-    } else toast.error(`${r.error.code}: ${r.error.message}`)
+    // 改档位只落库，不自动重渲染：什么时候重写提示词由用户点「生成」决定
+    setPendingRender(true)
+    setSelectedRev({})
+    toast.ok(`项目默认档位已改为「${PROMPT_LEVEL_LABELS[level]}」，点「生成」后按新档位重写提示词`)
+    void load()
   }
 
   /** 段级档位：保存后只重渲染该段。 */
@@ -550,21 +587,12 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       toast.error(`${saved.error.code}: ${saved.error.message}`)
       return
     }
-    const r = await window.dc.prompt.render({ projectPath, ...epScope, styleId, no: seg.no })
     setBusy(false)
-    if (!r.ok) {
-      toast.error(`${r.error.code}: ${r.error.message}`)
-      return
-    }
-    setSelectedRev((prev) => {
-      const next = { ...prev }
-      delete next[seg.no]
-      return next
-    })
+    // 只改档位，不重渲染（重写提示词要用户点「生成」）
+    setPendingRender(true)
     toast.ok(
-      `第 ${seg.no} 段档位：${level ? PROMPT_LEVEL_LABELS[level] : `跟随项目默认（${PROMPT_LEVEL_LABELS[saved.data.projectLevel]}）`}`
+      `第 ${seg.no} 段档位已存为：${level ? PROMPT_LEVEL_LABELS[level] : `跟随项目默认（${PROMPT_LEVEL_LABELS[saved.data.projectLevel]}）`}，点「生成」后按新档位重写`
     )
-    toastWarnings(r.data.warnings)
     void load()
   }
 
@@ -577,19 +605,10 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
       toast.error(`${saved.error.code}: ${saved.error.message}`)
       return
     }
-    const r = await window.dc.prompt.render({ projectPath, ...epScope, styleId, no: seg.no })
     setBusy(false)
-    if (!r.ok) {
-      toast.error(`${r.error.code}: ${r.error.message}`)
-      return
-    }
-    setSelectedRev((prev) => {
-      const next = { ...prev }
-      delete next[seg.no]
-      return next
-    })
-    toast.ok(`第 ${seg.no} 段已改为${SEGMENT_GENRE_LABELS[genre]}并重渲染`)
-    toastWarnings(r.data.warnings)
+    // 只改类型，不重渲染：武戏规则等用户点「生成」时再写进提示词
+    setPendingRender(true)
+    toast.ok(`第 ${seg.no} 段已标记为${SEGMENT_GENRE_LABELS[genre]}，点「生成」后按新类型重写`)
     void load()
   }
 
@@ -686,6 +705,21 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
     return null
   }
 
+  const totalTtsLines = useMemo(
+    () => segments.reduce((sum, s) => sum + (s.ttsLines?.length ?? 0), 0),
+    [segments]
+  )
+
+  const copyAllTts = async (): Promise<void> => {
+    const blocks = segments
+      .filter((s) => (s.ttsLines?.length ?? 0) > 0)
+      .map((s) => formatSegmentTtsCopy(s.no, s.ttsLines!))
+    if (blocks.length === 0) return
+    const ok = await copyText(blocks.join('\n\n'))
+    if (ok) toast.ok(`已复制本集全部 ${totalTtsLines} 条旁白/心声 TTS 文案`)
+    else toast.error('复制失败')
+  }
+
   if (!project) {
     return (
       <section className="panel">
@@ -697,9 +731,12 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
 
   return (
     <section className="panel">
-      <div className="vis-top">
+      <div className="page-head">
         <div>
           <h2>提示词</h2>
+          {selfLearn.enabled ? (
+            <p className="subtitle num">自学习优化已开启 · 仅逐段 · 已确认经验 {selfLearn.lessons.length} 条</p>
+          ) : null}
         </div>
         <div className="vis-actions">
           <label
@@ -718,10 +755,33 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
             </span>
             <span>自学习优化</span>
           </label>
-          {selfLearn.enabled ? (
-            <span className="muted small">仅逐段 · 已确认经验 {selfLearn.lessons.length} 条</span>
+          <span className="toolbar-divider" aria-hidden="true" />
+          {totalTtsLines > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => void copyAllTts()}
+              disabled={busy}
+              title="一键复制本集所有旁白/心声文案及时间点，直接粘贴进 TTS 工具配音"
+            >
+              复制旁白/心声文案（{totalTtsLines}）
+            </Button>
           ) : null}
-          <span className="muted small">项目默认档位</span>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void consistency()} disabled={busy}>
+            一致性检查
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void exportDraft()} disabled={busy}>
+            导出草稿
+          </Button>
+        </div>
+      </div>
+
+      <div className="prompt-cmd-bar toolbar-sticky">
+        <div className="toolbar-group">
+          <span className="muted small" style={{ paddingLeft: 4 }}>
+            项目默认档位
+          </span>
           <Select
             value={projectLevel}
             onChange={(e) => void changeProjectLevel(e.target.value as PromptLevel)}
@@ -734,13 +794,23 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
               </option>
             ))}
           </Select>
-          <Select value={styleId} onChange={(e) => setStyleId(e.target.value)} aria-label="提示词模板">
+          <Select
+            value={styleId}
+            onChange={(e) => {
+              setStyleId(e.target.value)
+              setPendingRender(true)
+            }}
+            aria-label="提示词模板"
+          >
             {styles.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.displayName}（{s.version}）
               </option>
             ))}
           </Select>
+        </div>
+        <span className="toolbar-divider" aria-hidden="true" />
+        <div className="toolbar-group">
           <Select
             value={renderScope}
             onChange={(e) => setRenderScope(e.target.value as typeof renderScope)}
@@ -757,7 +827,7 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
           </Select>
           {renderScope === 'segment' ? (
             <input
-              className="input"
+              className="input num"
               style={{ width: 72 }}
               placeholder="段号"
               value={scopeNo}
@@ -765,40 +835,51 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
               aria-label="段号"
             />
           ) : null}
-          <Button type="button" onClick={() => void render()} disabled={busy}>
+          <Button type="button" variant="primary" onClick={() => void render()} disabled={busy}>
             {busy ? '生成中…' : renderScope === 'all' ? '生成全部' : renderScope === 'page' ? '生成本页' : '生成这一段'}
           </Button>
-          <Button type="button" variant="ghost" onClick={() => void consistency()} disabled={busy}>
-            一致性检查
-          </Button>
-          <Button type="button" variant="ghost" onClick={() => void exportDraft()} disabled={busy}>
-            导出草稿
-          </Button>
         </div>
+        {pendingRender ? (
+          <span className="prompt-cmd-status" role="status">
+            <Tag tone="warn" dot>
+              待重写
+            </Tag>
+            <span>设置已改，点上面的按钮后才会重写提示词</span>
+          </span>
+        ) : null}
       </div>
 
       <div className="vis-toolbar">
         <input
-          className="input"
+          className="input num"
           style={{ maxWidth: 200 }}
           placeholder="按段号筛选，如 12"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label="按段号筛选"
         />
-        <span className="muted">
+        <span className="muted num">
           共 {segments.length} 段 · 手改 {segments.filter((s) => s.edited).length} 段 · 当前页 {visible.length} 段
         </span>
-        <span className="muted" style={{ marginLeft: 'auto' }}>
-          {selfLearn.enabled
-            ? '自学习已开启：范围锁定「指定段」，批量/全部入口禁用'
-            : '生成范围可选指定段/当前页/全部；覆盖手改时旧版本保留在 rev 历史'}
+        <span
+          className="muted"
+          style={{ marginLeft: 'auto', fontSize: 11.5 }}
+          title={
+            selfLearn.enabled
+              ? '自学习已开启：范围锁定「指定段」，批量/全部入口禁用'
+              : '生成范围可选指定段/当前页/全部；覆盖手改时旧版本保留在 rev 历史'
+          }
+        >
+          {selfLearn.enabled ? '自学习已开启：仅逐段生成' : '覆盖手改时旧版保留在 rev 历史'}
         </span>
       </div>
 
       {selfLearn.lessons.length > 0 ? (
         <details className="panel details-panel selflearn-lessons">
-          <summary>本项目已确认的优化经验（{selfLearn.lessons.length}）</summary>
+          <summary>
+            本项目已确认的优化经验
+            <span className="details-count num">{selfLearn.lessons.length} 条</span>
+          </summary>
           <div className="panel-inner">
             <p className="muted small">这些经验会在后续生成/改写提示词时自动作为 LLM 约束参考。</p>
             <ul className="issue-list">
@@ -992,6 +1073,61 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                     ))}
                   </div>
 
+                  {(s.ttsLines?.length ?? 0) > 0 ? (
+                    <div
+                      className="callout callout-warn"
+                      data-tts-callout={s.no}
+                      style={{
+                        margin: '10px 0 8px',
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        background: 'rgba(245, 158, 11, 0.10)',
+                        border: '1px solid rgba(245, 158, 11, 0.35)'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                        <Tag tone="warn">后期 TTS 配音文案</Tag>
+                        <span className="muted small">本段旁白/心声只生纯画面、不出人声，请用下方文案自行 TTS 配音</span>
+                        <span className="spacer" />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            const plain = s.ttsLines!.map((l) => l.text).join('\n')
+                            void copyText(plain).then((ok) =>
+                              ok ? toast.ok(`已复制第 ${s.no} 段纯文案（${s.ttsLines!.length} 句）`) : toast.error('复制失败')
+                            )
+                          }}
+                        >
+                          复制纯文案
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            void copyText(formatSegmentTtsCopy(s.no, s.ttsLines!)).then((ok) =>
+                              ok ? toast.ok(`已复制第 ${s.no} 段带时间码文案`) : toast.error('复制失败')
+                            )
+                          }}
+                        >
+                          复制含时间码
+                        </Button>
+                      </div>
+                      <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>
+                        {s.ttsLines!.map((item, idx) => (
+                          <li key={idx} style={{ fontSize: 13, lineHeight: 1.5, userSelect: 'text' }}>
+                            <strong style={{ marginRight: 6 }}>
+                              [{item.kind === 'vo' ? '旁白' : `心声·${item.speaker}`} · 镜{item.shotNo} {item.startSec}–{item.endSec}s]
+                            </strong>
+                            <span>{item.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
                   <div className="vis-pbody">
                     <div className="vis-ptext">
                       {cmp ? (
@@ -1063,6 +1199,8 @@ export function PromptPage({ project }: { project: Project | null }): React.JSX.
                       <p className="vis-voice">
                         {voiceClips.length ? (
                           <>音色：{voiceClips.map((c) => `${c.character} ${Math.round(c.durationSec)}s`).join('、')}</>
+                        ) : (s.ttsLines?.length ?? 0) > 0 ? (
+                          <span className="none">音色：纯画面（旁白/心声后期 TTS）</span>
                         ) : (
                           <span className="none">音色：无</span>
                         )}

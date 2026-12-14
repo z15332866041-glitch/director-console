@@ -10,14 +10,11 @@ import { parseAssetFeatures } from './extractionAssetSync'
 import { createImageService } from './imageService'
 import type { ImageGenProvider } from './imageService'
 import { STORY_STYLE_KEY } from './storySetting'
-import { initRepo } from './workspaceService'
 
 function setup(): { db: DatabaseSync; dir: string } {
   const root = mkdtempSync(join(tmpdir(), 'dc-phase-'))
   const dir = join(root, 'proj')
   const db = openDatabase(join(dir, DB_DIR, DB_FILE))
-  // imageService 每次生成都会 commitAll，测试项目也要是 git 仓库
-  initRepo(dir)
   db.prepare('INSERT INTO project (id, name, path, aspect, fps, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
     'p-1',
     '剧',

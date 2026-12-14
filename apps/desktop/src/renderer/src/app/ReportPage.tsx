@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
@@ -28,8 +28,11 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
   const [costSource, setCostSource] = useState<'generation' | 'usage' | 'none'>('none')
   const [busy, setBusy] = useState(false)
 
+  const reqIdRef = useRef(0)
+
   const load = async (): Promise<void> => {
     if (!projectPath) return
+    const reqId = ++reqIdRef.current
     const [r, sb, ap, cost, usage] = await Promise.all([
       window.dc.report.get({ projectPath, ...epScope }),
       window.dc.storyboard.get({ projectPath, ...epScope }),
@@ -37,6 +40,7 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
       window.dc.cost.summary({ projectPath, ...epScope }),
       window.dc.usage.list({ projectPath, ...epScope })
     ])
+    if (reqId !== reqIdRef.current) return
     if (r.ok) setMd(r.data.md)
     if (sb.ok) {
       setSegments(
@@ -70,6 +74,9 @@ export function ReportPage({ project }: { project: Project | null }): React.JSX.
 
   useEffect(() => {
     void load()
+    return () => {
+      reqIdRef.current++
+    }
   }, [projectPath, episodeId])
 
   const stats = useMemo(

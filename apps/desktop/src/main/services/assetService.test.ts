@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createProjectService } from './projectService'
 import { DB_DIR, DB_FILE, openDatabase } from '../db/database'
-import { initRepo } from './workspaceService'
 import { assertSegmentScene, createAssetService } from './assetService'
 
 type Projects = ReturnType<typeof createProjectService>
@@ -13,13 +12,12 @@ async function setup() {
   const root = mkdtempSync(join(tmpdir(), 'dc-asset-'))
   const dir = join(root, 'proj')
   mkdirSync(dir, { recursive: true })
-  // 直接建库可跳过一次性的 Git 初始化，让 manifest 用例在 check 里更快
+  // 直接建库可跳过项目服务的一次性初始化，让 manifest 用例在 check 里更快
   const raw = openDatabase(join(dir, DB_DIR, DB_FILE))
   raw
     .prepare('INSERT INTO project (id, name, path, aspect, fps, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     .run('p-1', '剧', dir, '16:9', 24, new Date().toISOString())
   raw.close()
-  initRepo(dir)
   const projects = createProjectService({ recentFile: join(root, 'recent.json') })
   const project = projects.open({ path: dir })
   const db = projects.getDb(project.path)!
@@ -96,7 +94,7 @@ function setPrompt(projects: Projects, project: { path: string }, text: string, 
   ).run(`auto-prompt-${segmentNo}-${rev}`, seg, rev, text)
 }
 
-/** 直接写库 + 写项目内的图，跳过 upsert 的 Git 提交，让 manifest 用例保持毫秒级。 */
+/** 直接写库 + 写项目内的图，跳过 upsert 的落盘流程，让 manifest 用例保持毫秒级。 */
 function seedAsset(
   projects: Projects,
   project: { path: string },
@@ -448,6 +446,45 @@ describe('assetService', () => {
     expect(m.capability.maxImages).toBe(10)
     expect(m.refs).toHaveLength(10)
     expect(m.warnings.join()).toContain('超过 10 张上限')
+    projects.close({ path: project.path })
+  })
+
+  it('角色称呼（兰姐 ↔ 张菊兰）唯一命中时自动关联参考图，多人同字不误关联', async () => {
+    const { projects, project, assets } = await setup()
+    seedAsset(projects, project, 'scene', '山西瑞康门店外')
+    setScene(projects, project, '山西瑞康门店外')
+    seedAsset(projects, project, 'character', '张菊兰')
+    addShot(projects, project, '兰姐', 2)
+    const m1 = assets.manifest({ projectPath: project.path, segmentNo: 1 })
+    expect(m1.refs.map((r) => r.name)).toContain('张菊兰')
+    expect(m1.refs.find((r) => r.name === '张菊兰')?.manual).toBe(false)
+
+    // 再加一个同样含「兰」的角色：不唯一时绝不误关联
+    seedAsset(projects, project, 'character', '李美兰')
+    const m2 = assets.manifest({ projectPath: project.path, segmentNo: 1 })
+    expect(m2.refs.some((r) => r.name === '张菊兰' || r.name === '李美兰')).toBe(false)
+    projects.close({ path: project.path })
+  })
+
+  it('H3 档案按工作流最大槽位（9 张）保留全部实际参考图，不人为截断到 4 张（由执行层动态开接口）', async () => {
+    const { projects, project, assets } = await setup()
+    const db = dbOf(projects, project)
+    db.prepare(
+      "INSERT INTO workflow_profile (id, name, provider, workflow_id, slot_policy, mapping, capability) VALUES ('wf-h3', 'H3', 'runninghub', 'w', 'derive', '[]', ?)"
+    ).run(JSON.stringify({ maxImages: 9, maxAudioClips: 3, maxAudioSeconds: 15 }))
+    seedAsset(projects, project, 'scene', '出租屋')
+    setScene(projects, project, '出租屋')
+    seedAsset(projects, project, 'character', '林晚')
+    seedAsset(projects, project, 'character', '前台姑娘')
+    seedAsset(projects, project, 'prop', '银行卡')
+    seedAsset(projects, project, 'prop', '存折')
+    seedAsset(projects, project, 'prop', '计算器')
+    addShot(projects, project, '林晚', 2)
+    addShot(projects, project, '前台姑娘', 3)
+    db.prepare("UPDATE shot SET visual = '林晚拿着银行卡、存折和计算器与前台姑娘交谈'").run()
+
+    const m = assets.manifest({ projectPath: project.path, segmentNo: 1, profileId: 'wf-h3' })
+    expect(m.refs).toHaveLength(6)
     projects.close({ path: project.path })
   })
 })

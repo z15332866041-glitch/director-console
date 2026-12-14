@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DB_DIR, DB_FILE, openDatabase } from '../db/database'
-import { initRepo } from './workspaceService'
 import { createAssetService } from './assetService'
 
 function setup() {
@@ -18,7 +17,6 @@ function setup() {
     24,
     new Date().toISOString()
   )
-  initRepo(dir)
   db.prepare(
     'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(

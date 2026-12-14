@@ -18,7 +18,10 @@ describe('cameraMotion / cameraType', () => {
     expect(cameraType('摇左')).toBe('pans left')
     expect(cameraType('摇右')).toBe('pans right')
     expect(cameraType('俯')).toBe('tilts down')
+    expect(cameraType('轻微下摇')).toBe('tilts down')
+    expect(cameraType('前半段轻微下摇，后半段固定收尾')).toBe('tilts down')
     expect(cameraType('仰')).toBe('tilts up')
+    expect(cameraType('轻微上摇')).toBe('tilts up')
   })
 
   it('falls back to fixed camera for unknown or empty input', () => {

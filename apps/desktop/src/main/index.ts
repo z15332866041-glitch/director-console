@@ -896,10 +896,18 @@ ${lessons}`
         payload: { interrupted: interrupted.interrupted, finishedBatches: reconciled.finished }
       })
     }
-    const executorFor = (projectPath: string): ReturnType<typeof createRunningHubExecutor> =>
-      createRunningHubExecutor(projectPath, {
+    // RunningHub 素材上传缓存（跨段/重跑免重复传相同人设图/场景图/音色，30 分钟自动过期，失效自动重传）
+    const runningHubUploadCache = new Map<string, { fileName: string; cachedAt: number }>()
+    const executorFor = (projectPath: string): ReturnType<typeof createRunningHubExecutor> => {
+      const videoCfg = llmConfigService.get()
+      return createRunningHubExecutor(projectPath, {
         getDb: (p) => projectService.getDb(p),
         client: getRunningHub(),
+        instanceType: videoCfg.videoInstanceType,
+        dynamicPruneUnusedSlots: videoCfg.videoDynamicPruneSlots,
+        uploadCache: runningHubUploadCache,
+        uploadCacheNamespace: `${videoCfg.videoProvider}:${videoCfg.videoBaseUrl}`,
+        ffmpegPath: process.env['DC_FFMPEG'],
         silencePath: [join(process.resourcesPath, 'templates', 'silence-2s.wav'), join(app.getAppPath(), '..', '..', 'templates', 'silence-2s.wav')].find(
           (c) => existsSync(c)
         ),
@@ -919,6 +927,7 @@ ${lessons}`
           })
         }
       })
+    }
     registerGenerationChannels(generationService, executorFor, auditService)
     registerBatchChannels(batchService)
     registerCostChannels(createCostService({ getDb: (p) => projectService.getDb(p) }))

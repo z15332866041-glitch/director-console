@@ -23,7 +23,8 @@ function structured(texts: string[]): ScriptStructured {
 describe('extraction prompt', () => {
   it('asks for dialogue explicitly', () => {
     const req = buildExtractionRequest(structured(['小明：走。']))
-    expect(req.system).toContain('dialogue 必须逐条列出')
+    expect(req.system).toContain('dialogue 列出用于拍摄的有效台词')
+    expect(req.system).toContain('一行一条')
     expect(String(req.messages[0]?.content)).toContain('小明：走。')
   })
 
@@ -59,8 +60,8 @@ describe('extraction prompt', () => {
     expect(EXTRACTION_SYSTEM).toContain('voicePrompt')
     expect(EXTRACTION_SYSTEM).toContain('voicePreview')
     expect(EXTRACTION_SYSTEM).toContain('六槽位')
-    expect(EXTRACTION_SYSTEM).toContain('46–56 字')
-    expect(EXTRACTION_SYSTEM).toContain('第一人称自我介绍')
+    expect(EXTRACTION_SYSTEM).toContain('28–38 字')
+    expect(EXTRACTION_SYSTEM).toContain('中性试听句')
     expect(EXTRACTION_SYSTEM).toContain('旁白单独写一条')
     expect(EXTRACTION_SYSTEM).toContain('非主角旁白')
     expect(EXTRACTION_SYSTEM).toContain('同性别角色至少')

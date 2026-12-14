@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { clampPage, pageCount, pageSlice, pageTokens } from './wall'
+import { isTopOverlay, nextOverlayId, popOverlay, pushOverlay, shouldHandleEscape } from './modalKeys'
 
 export function Chips<T extends string>({
   value,
@@ -48,7 +49,7 @@ export function Pager({
   const cur = clampPage(page, pages)
   return (
     <div className="pager">
-      <button type="button" className="btn btn-ghost" onClick={() => onPage(cur - 1)} disabled={cur <= 1}>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => onPage(cur - 1)} disabled={cur <= 1}>
         ‹
       </button>
       <div className="pages">
@@ -58,13 +59,13 @@ export function Pager({
               …
             </span>
           ) : (
-            <button key={t} type="button" className={t === cur ? 'page on' : 'page'} onClick={() => onPage(t)}>
+            <button key={t} type="button" className={t === cur ? 'page on num' : 'page num'} onClick={() => onPage(t)}>
               {t}
             </button>
           )
         )}
       </div>
-      <button type="button" className="btn btn-ghost" onClick={() => onPage(cur + 1)} disabled={cur >= pages}>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => onPage(cur + 1)} disabled={cur >= pages}>
         ›
       </button>
       <select className="select" value={String(size)} onChange={(e) => onSize(Number(e.target.value))} aria-label="每页数量">
@@ -74,7 +75,7 @@ export function Pager({
           </option>
         ))}
       </select>
-      <span className="total">
+      <span className="total num">
         第 {cur} / {pages} 页
       </span>
     </div>
@@ -100,14 +101,25 @@ export function Drawer({
   children?: ReactNode
   footer?: ReactNode
 }): React.JSX.Element {
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
   useEffect(() => {
     if (!open) return
+    const overlayId = pushOverlay(nextOverlayId('drawer'))
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      if (shouldHandleEscape(e) && isTopOverlay(overlayId)) {
+        e.preventDefault()
+        e.stopPropagation()
+        onCloseRef.current()
+      }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+    return () => {
+      popOverlay(overlayId)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
 
   return (
     <aside className={open ? (wide ? 'drawer open wide' : 'drawer open') : 'drawer'} aria-hidden={!open}>
@@ -115,7 +127,7 @@ export function Drawer({
         <strong>{title}</strong>
         {badge}
         <span style={{ flex: 1 }} />
-        <button type="button" className="btn btn-ghost" onClick={onClose}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
           关闭
         </button>
       </div>

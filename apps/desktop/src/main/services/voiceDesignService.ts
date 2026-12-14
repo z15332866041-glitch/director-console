@@ -6,7 +6,6 @@ import { appError } from '@dc/contracts'
 import type { MinimaxAudioClient } from '@dc/adapters'
 import { NARRATOR_NAME } from '@dc/core'
 import type { VoiceService } from './voiceService'
-import { commitAll } from './workspaceService'
 
 /**
  * 音色设计（参考音生成）服务。
@@ -540,35 +539,31 @@ export function createVoiceDesignService(deps: VoiceDesignDeps): VoiceDesignServ
       mkdirSync(dir, { recursive: true })
       const client = deps.getAudio()
       const created: VoiceDesignCandidate[] = []
-      try {
-        for (let i = 0; i < total; i++) {
-          await waitForSlot()
-          const { voiceId, audio } = await client.designVoice({ prompt: text, previewText: preview })
-          const id = randomUUID()
-          const ext = audioExtOf(audio)
-          const fileName = `${safeFilePart(character.name)}-${id}.${ext}`
-          const rel = join('资产', '音色', '候选', fileName)
-          writeFileSync(join(projectPath, rel), audio)
-          const createdAt = new Date(now()).toISOString()
-          db.prepare(
-            'INSERT INTO voice_design_candidate (id, project_id, character_id, prompt, preview_text, voice_id, trial_path, duration_s, status, activated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)'
-          ).run(id, projectId, character.name, text, preview, voiceId, rel, 'candidate', createdAt)
-          created.push({
-            id,
-            projectId,
-            characterId: character.name,
-            prompt: text,
-            previewText: preview,
-            voiceId,
-            trialPath: rel,
-            durationSec: null,
-            status: 'candidate',
-            activatedAt: null,
-            createdAt
-          })
-        }
-      } finally {
-        if (created.length) commitAll(projectPath, `[⑩音色] 生成 ${character.name} 参考音（${created.length} 候选）`)
+      for (let i = 0; i < total; i++) {
+        await waitForSlot()
+        const { voiceId, audio } = await client.designVoice({ prompt: text, previewText: preview })
+        const id = randomUUID()
+        const ext = audioExtOf(audio)
+        const fileName = `${safeFilePart(character.name)}-${id}.${ext}`
+        const rel = join('资产', '音色', '候选', fileName)
+        writeFileSync(join(projectPath, rel), audio)
+        const createdAt = new Date(now()).toISOString()
+        db.prepare(
+          'INSERT INTO voice_design_candidate (id, project_id, character_id, prompt, preview_text, voice_id, trial_path, duration_s, status, activated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)'
+        ).run(id, projectId, character.name, text, preview, voiceId, rel, 'candidate', createdAt)
+        created.push({
+          id,
+          projectId,
+          characterId: character.name,
+          prompt: text,
+          previewText: preview,
+          voiceId,
+          trialPath: rel,
+          durationSec: null,
+          status: 'candidate',
+          activatedAt: null,
+          createdAt
+        })
       }
       // 用量台账：音色设计按次记（只记成功生成的候选数），归属当前集
       if (created.length > 0) {
@@ -597,7 +592,7 @@ export function createVoiceDesignService(deps: VoiceDesignDeps): VoiceDesignServ
       const abs = absoluteTrialPath(projectPath, candidate.trialPath)
       if (!abs || !existsSync(abs)) throw appError('validate', 'NOT_FOUND', '候选音频文件不存在，请重新生成')
 
-      // 1) 入库（voice.add 负责落盘 + git commit）；本服务绝不调合成
+      // 1) 入库（voice.add 负责落盘 + 写库）；本服务绝不调合成
       const added = deps.voice.add({
         projectPath,
         character: candidate.characterId,
@@ -617,7 +612,6 @@ export function createVoiceDesignService(deps: VoiceDesignDeps): VoiceDesignServ
       db.prepare(
         "UPDATE voice_design_candidate SET status = 'discarded' WHERE character_id = ? AND id <> ? AND status = 'candidate'"
       ).run(candidate.characterId, candidate.id)
-      commitAll(projectPath, `[⑩音色] 采用 ${candidate.characterId} 参考音 ${durationSec}s`)
       return {
         sampleId: added.id,
         voiceId: candidate.voiceId,
@@ -650,7 +644,6 @@ export function createVoiceDesignService(deps: VoiceDesignDeps): VoiceDesignServ
           /* 文件被占用时保留，状态已作废 */
         }
       }
-      commitAll(projectPath, `[⑩音色] 丢弃 ${candidate.characterId} 候选`)
       return { discarded: true }
     },
 
@@ -696,7 +689,6 @@ export function createVoiceDesignService(deps: VoiceDesignDeps): VoiceDesignServ
           removed++
         }
       }
-      if (removed > 0) commitAll(projectPath, `[⑩音色] 清理过期候选 ${removed} 个`)
       return { removed }
     }
   }

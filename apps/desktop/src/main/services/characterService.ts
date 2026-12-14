@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { isNarratorSpeaker, NARRATOR_NAME } from '@dc/core'
-import { commitAll } from './workspaceService'
 import { ensureNarrator, readNarrator, setNarratorUseLead } from './narrator'
 
 export type CharacterImportance = 'lead' | 'support' | 'npc'
@@ -202,7 +201,6 @@ export function createCharacterService(deps: { getDb: (path: string) => Database
           notes ?? null
         )
       }
-      commitAll(projectPath, `[④角色] 保存: ${name}${importance && !narrator ? ` (${importance})` : ''}`)
       return rowOf(projectPath, db, name)
     },
 
@@ -214,7 +212,6 @@ export function createCharacterService(deps: { getDb: (path: string) => Database
       if (!exists) throw appError('validate', 'NOT_FOUND', `找不到角色：${name}`)
       if (Number(exists.is_narrator) === 1) return rowOf(projectPath, db, name)
       db.prepare('UPDATE character SET importance = ? WHERE id = ?').run(importance, exists.id)
-      commitAll(projectPath, `[④角色] 重要度: ${name} → ${importance}`)
       return rowOf(projectPath, db, name)
     },
 
@@ -222,7 +219,6 @@ export function createCharacterService(deps: { getDb: (path: string) => Database
       const db = dbOf(deps.getDb(projectPath))
       const narrator = setNarratorUseLead(db, useLead)
       if (!narrator) throw appError('local', 'PROJECT_NOT_FOUND', '请先打开项目')
-      commitAll(projectPath, `[④角色] 旁白使用主角音色: ${useLead ? '开' : '关'}`)
       return rowOf(projectPath, db, narrator.name)
     },
 
@@ -235,7 +231,6 @@ export function createCharacterService(deps: { getDb: (path: string) => Database
         throw appError('validate', 'VALIDATION', '旁白是固定条目，不能删除')
       }
       db.prepare('DELETE FROM character WHERE id = ?').run(id)
-      commitAll(projectPath, `[④角色] 删除: ${id}`)
     }
   }
 }

@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Project } from '@dc/contracts'
 import { Button, Input } from '../ui/primitives'
 import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
+import { useEpisode } from './EpisodeContext'
 
 interface Turn {
   role: 'user' | 'assistant'
@@ -24,6 +25,20 @@ export function AssistantPage({ project }: { project: Project | null }): React.J
   const [planResults, setPlanResults] = useState<string[]>([])
   const [authLabel, setAuthLabel] = useState('未授权付费操作')
 
+  const scope = useEpisode()
+  const episodeId = scope.currentEpisodeId ?? undefined
+  const epScope = episodeId ? { episodeId } : {}
+  const projectPath = project?.path ?? ''
+
+  useEffect(() => {
+    setTurns([])
+    setDraft('')
+    setProposal(null)
+    setPlan(null)
+    setPlanResults([])
+    setAuthLabel('未授权付费操作')
+  }, [projectPath])
+
   if (!project) return <EmptyState title="尚未打开项目" hint="先到「项目」页新建或打开一个项目。" />
 
   const send = async (): Promise<void> => {
@@ -32,7 +47,7 @@ export function AssistantPage({ project }: { project: Project | null }): React.J
     setBusy(true)
     setTurns((prev) => [...prev, { role: 'user', content: text }])
     setDraft('')
-    const r = await window.dc.agent.chat({ projectPath: project.path, message: text })
+    const r = await window.dc.agent.chat({ projectPath: project.path, message: text, ...epScope })
     setBusy(false)
     if (!r.ok) {
       toast.error(`${r.error.code}: ${r.error.message}`)
@@ -48,7 +63,7 @@ export function AssistantPage({ project }: { project: Project | null }): React.J
   const runPlan = async (): Promise<void> => {
     if (!plan || plan.length === 0) return
     setBusy(true)
-    const r = await window.dc.agent.runPlan({ projectPath: project.path, steps: plan })
+    const r = await window.dc.agent.runPlan({ projectPath: project.path, steps: plan, ...epScope })
     setBusy(false)
     if (!r.ok) toast.error(`${r.error.code}: ${r.error.message}`)
     else {
@@ -68,7 +83,7 @@ export function AssistantPage({ project }: { project: Project | null }): React.J
   const execute = async (): Promise<void> => {
     if (!proposal) return
     setBusy(true)
-    const r = await window.dc.agent.execute({ projectPath: project.path, tool: proposal.tool, args: proposal.args })
+    const r = await window.dc.agent.execute({ projectPath: project.path, tool: proposal.tool, args: proposal.args, ...epScope })
     setBusy(false)
     if (!r.ok) toast.error(`${r.error.code}: ${r.error.message}`)
     else {

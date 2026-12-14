@@ -179,4 +179,14 @@ describe('旁白', () => {
     expect(targets.some((c) => c.isNarrator)).toBe(false)
     expect(targets.map((c) => c.name)).toEqual(['路人甲', '保安', '服务员', '司机'])
   })
+
+  it('音色有效口径统一为 8–15s（9.3s 有效，7.9s 与 16s 无效）', () => {
+    expect(sampleValid(9.3)).toBe(true)
+    expect(sampleValid(8)).toBe(true)
+    expect(sampleValid(15)).toBe(true)
+    expect(sampleValid(7.9)).toBe(false)
+    expect(sampleValid(15.1)).toBe(false)
+    expect(voiceBadge([{ durationSec: 9.3 }])).toEqual({ text: '9.3s 音色', tone: 'ok' })
+    expect(voiceBadge([{ durationSec: 16 }])).toEqual({ text: '16s 无效', tone: 'bad' })
+  })
 })

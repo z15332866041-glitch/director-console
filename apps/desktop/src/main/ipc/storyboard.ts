@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { IPC, ShotDraftSchema } from '@dc/contracts'
+import { EpisodeDurationPresetSchema, IPC, ShotDraftSchema } from '@dc/contracts'
 import { register } from './register'
 import type { LlmLike } from '../services/scriptService'
 import type { StoryboardService } from '../services/storyboardService'
@@ -11,6 +11,8 @@ const schema = z.object({
   mode: z.enum(['all', 'batch']),
   sceneFrom: z.number().int().positive().optional(),
   sceneTo: z.number().int().positive().optional(),
+  /** 短剧单集目标时长档位：60s / 120_180s / unlimited */
+  durationPreset: EpisodeDurationPresetSchema.optional(),
   /** 不传 = 默认集（第 1 集）；多集之后分镜必须按集生成 */
   episodeId
 })

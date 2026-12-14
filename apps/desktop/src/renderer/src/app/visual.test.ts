@@ -1,5 +1,18 @@
 import { describe, expect, it, beforeEach } from 'vitest'
-import { bubbleFits, colorVar, generationLabel, generationPlan, rulerTicks, segmentSeconds, speakerTone, statusLabel, trackLayout } from './visualTimeline'
+import {
+  bubbleFits,
+  colorVar,
+  generationLabel,
+  generationPlan,
+  resolveShotSceneRef,
+  rulerTicks,
+  segmentSceneNames,
+  segmentSeconds,
+  shotSceneName,
+  speakerTone,
+  statusLabel,
+  trackLayout
+} from './visualTimeline'
 import { beforeTextFromDiff, diffStats, lineDiff, normalizeRevs, previousRev } from './promptDiff'
 import { knownRevs, recallRev, rememberRev, resetRevCache } from './promptRevs'
 import { characterColor, characterInitial, nameIndex, highlightText, dialogueKindLabel } from './scriptHighlight'
@@ -185,14 +198,44 @@ describe('scriptHighlight', () => {
 
 describe('generationLabel', () => {
   it('内容窗 + 前后气口，封顶 15s', () => {
-    expect(generationLabel(12.67)).toBe('生成 13.67s（12.67 + 前后 0.5s）')
-    expect(generationLabel(20)).toBe('生成 15s（20 + 前后 0.5s，封顶 15s）')
+    expect(generationLabel(12.67)).toBe('生成 13.17s（12.67 + 前后 0.25s）')
+    expect(generationLabel(20)).toBe('生成 15s（20 + 前后 0.25s，封顶 15s）')
     expect(generationLabel(0)).toBeNull()
   })
 
   it('帧数按 fps 四舍五入', () => {
-    expect(generationPlan(12.67, 24)?.frames).toBe(328)
+    expect(generationPlan(12.67, 24)?.frames).toBe(316)
     expect(generationPlan(20, 24)?.frames).toBe(360)
-    expect(generationPlan(12.67, 30)?.frames).toBe(410)
+    expect(generationPlan(12.67, 30)?.frames).toBe(395)
+  })
+})
+
+describe('multi-scene segment timeline', () => {
+  it('segmentSceneNames 按镜头顺序去重汇总一段内所有场景，resolveShotSceneRef 按镜头匹配对应场景图', () => {
+    const sceneNames = ['山西瑞康门店门头正门外', '超市室内货架前']
+    const seg = {
+      no: 1,
+      scene: '山西瑞康门店门头正门外',
+      status: 'pending',
+      version: 0,
+      timing: { requestedSec: 14, actualSec: 13.7, contentSec: 12.7 },
+      shots: [
+        { no: 1, durSec: 5.3, visual: '门头外', sceneIndex: 1 },
+        { no: 2, durSec: 3.6, visual: '货架前', sceneIndex: 2 },
+        { no: 3, durSec: 3.3, visual: '切回门头外', sceneIndex: 1 }
+      ]
+    }
+    expect(segmentSceneNames(seg, sceneNames)).toEqual(['山西瑞康门店门头正门外', '超市室内货架前'])
+    expect(shotSceneName(2, sceneNames)).toBe('超市室内货架前')
+    const blocks = trackLayout(seg.shots, 14)
+    expect(blocks.map((b) => b.sceneIndex)).toEqual([1, 2, 1])
+
+    const refs = [
+      { name: '山西瑞康门店外', path: '资产/scene/门头.png', exists: true, source: '场景:山西瑞康门店门头正门外' },
+      { name: '超市室内货架前', path: '资产/scene/货架.png', exists: true, source: '场景:超市室内货架前' },
+      { name: '张菊兰', path: '资产/char/兰姐.png', exists: true, source: '角色:张菊兰' }
+    ]
+    expect(resolveShotSceneRef(refs, '山西瑞康门店门头正门外')?.path).toBe('资产/scene/门头.png')
+    expect(resolveShotSceneRef(refs, '超市室内货架前')?.path).toBe('资产/scene/货架.png')
   })
 })

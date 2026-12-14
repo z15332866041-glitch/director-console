@@ -103,11 +103,43 @@ function fmtDur(sec: number): string {
   return `${sec.toFixed(2)}s`
 }
 
+interface TtsLineItem {
+  shotNo: number
+  startSec: number
+  endSec: number
+  kind: 'vo' | 'inner'
+  speaker: string
+  text: string
+}
+
+async function copyClipboardText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    /* fallback */
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
+}
+
 export function GeneratePage({ project }: { project: Project | null }): React.JSX.Element {
   const [segments, setSegments] = useState<SegmentLike[]>([])
   const [tasks, setTasks] = useState<GenTaskLike[]>([])
   const [approvals, setApprovals] = useState<ApprovalLike[]>([])
   const [prompts, setPrompts] = useState<Record<number, string>>({})
+  const [ttsBySeg, setTtsBySeg] = useState<Record<number, TtsLineItem[]>>({})
   const [refsCount, setRefsCount] = useState<Record<number, number>>({})
   const [costBySeg, setCostBySeg] = useState<Record<number, number>>({})
   const [costUnit, setCostUnit] = useState('')
@@ -138,6 +170,9 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   const [nowTick, setNowTick] = useState(() => Date.now())
   /** load() 的最新引用：供轮询 effect 稳定调用，不把 load 塞进依赖导致定时器反复重建。 */
   const loadRef = useRef<() => Promise<void>>(async () => {})
+  const reqIdRef = useRef(0)
+  /** 防双击重复提交（生成/重试/取消/审批/单镜头生成） */
+  const inFlightRef = useRef<Set<string>>(new Set())
 
   const [boardOpen, setBoardOpen] = useState(false)
   const [boardShots, setBoardShots] = useState<ShotBoardShotView[]>([])
@@ -187,6 +222,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
 
   const load = async (profileOverride?: string): Promise<void> => {
     if (!projectPath) return
+    const reqId = ++reqIdRef.current
     const p = projectPath
     const activeProfile = profileOverride ?? profileId
     const [sb, gen, appr, pr, wf, dash, cs, b, a, sl] = await Promise.all([
@@ -196,11 +232,12 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       window.dc.prompt.list({ projectPath: p, ...epScope }),
       window.dc.workflow.list({ projectPath: p }),
       window.dc.cost.dashboard({ projectPath: p, topN: 5 }),
-      window.dc.cost.summary({ projectPath: p }),
+      window.dc.cost.summary({ projectPath: p, ...epScope }),
       window.dc.batch.list({ projectPath: p }),
       window.dc.audit.list({ projectPath: p, limit: 50 }),
       window.dc.selfLearn.getState({ projectPath: p })
     ])
+    if (reqId !== reqIdRef.current) return
     if (sl.ok) setSelfLearn(sl.data)
     if (sb.ok) {
       const list = sb.data.segments as unknown as SegmentLike[]
@@ -214,7 +251,9 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
             ...(activeProfile ? { profileId: activeProfile } : {})
           }).then((r) => [seg.no, r.ok ? r.data.refs.length : 0] as const)
         )
-      ).then((entries) => setRefsCount(Object.fromEntries(entries)))
+      ).then((entries) => {
+        if (reqId === reqIdRef.current) setRefsCount(Object.fromEntries(entries))
+      })
     }
     // generation.list 实际返回带 errorMessage 的任务行，共享声明里只列了 errorCode
     if (gen.ok) {
@@ -244,7 +283,10 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       }
     }
     if (appr.ok) setApprovals(appr.data as unknown as ApprovalLike[])
-    if (pr.ok) setPrompts(Object.fromEntries(pr.data.map((x) => [x.no, x.text])))
+    if (pr.ok) {
+      setPrompts(Object.fromEntries(pr.data.map((x) => [x.no, x.text])))
+      setTtsBySeg(Object.fromEntries(pr.data.filter((x) => (x.ttsLines?.length ?? 0) > 0).map((x) => [x.no, x.ttsLines!])))
+    }
     if (wf.ok) {
       setProfiles(wf.data)
       setCaps(
@@ -286,6 +328,9 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
 
   useEffect(() => {
     void load()
+    return () => {
+      reqIdRef.current++
+    }
   }, [projectPath, episodeId])
 
   // 切集：勾选与抽屉都属于上一集，清掉避免把同号段当成新集选中
@@ -550,65 +595,72 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
    * 需要记录不满意项的场景走 openRerunDialog（抽屉里的「反馈后重跑」）。
    */
   const generateOne = async (card: SegmentCard): Promise<void> => {
-    const text = await ensureFreshPrompt(card.no)
-    if (!text) {
-      toast.warn('该段还没有提示词，先到「提示词」页渲染')
-      return
-    }
-    const m = await window.dc.asset.manifest({
-      projectPath,
-      segmentNo: card.no,
-      ...epScope,
-      ...(profileId ? { profileId } : {})
-    })
-    if (m.ok && m.data.blocking) {
-      toast.error(m.data.blocking.message)
-      return
-    }
-    const refs = m.ok ? m.data.refs.length : 0
-    if (refs === 0) {
-      const go = await confirmDialog('本段没有参考图', '没有人设图/场景图，生成结果可能跑偏。仍然继续？')
-      if (!go) return
-    }
-    // 有上一版成片时先确认提示词改过没有：没改就提示先去改，用户仍可继续重跑
-    if (card.taskId) {
-      const drift = await window.dc.generation.promptDrift({
+    const key = `gen:${card.no}`
+    if (inFlightRef.current.has(key)) return
+    inFlightRef.current.add(key)
+    try {
+      const text = await ensureFreshPrompt(card.no)
+      if (!text) {
+        toast.warn('该段还没有提示词，先到「提示词」页渲染')
+        return
+      }
+      const m = await window.dc.asset.manifest({
         projectPath,
+        segmentNo: card.no,
         ...epScope,
-        segmentNo: card.no
+        ...(profileId ? { profileId } : {})
       })
-      if (drift.ok && drift.data.hasPrevious && !drift.data.changed) {
-        const last = drift.data.lastVersion
-        const go = await confirmDialog(
-          '提示词没改过',
-          `第 ${card.no} 段的提示词和上一版成片${last ? `（V${last}）` : ''}用的是同一份，直接重跑多半还是类似结果。建议先去「提示词」页改动，改完再回来重跑。`,
-          { confirmText: '继续重跑', cancelText: '先去改提示词', danger: false }
-        )
-        if (!go) {
-          location.hash = '#/prompt'
-          return
+      if (m.ok && m.data.blocking) {
+        toast.error(m.data.blocking.message)
+        return
+      }
+      const refs = m.ok ? m.data.refs.length : 0
+      if (refs === 0) {
+        const go = await confirmDialog('本段没有参考图', '没有人设图/场景图，生成结果可能跑偏。仍然继续？')
+        if (!go) return
+      }
+      // 有上一版成片时先确认提示词改过没有：没改就提示先去改，用户仍可继续重跑
+      if (card.taskId) {
+        const drift = await window.dc.generation.promptDrift({
+          projectPath,
+          ...epScope,
+          segmentNo: card.no
+        })
+        if (drift.ok && drift.data.hasPrevious && !drift.data.changed) {
+          const last = drift.data.lastVersion
+          const go = await confirmDialog(
+            '提示词没改过',
+            `第 ${card.no} 段的提示词和上一版成片${last ? `（V${last}）` : ''}用的是同一份，直接重跑多半还是类似结果。建议先去「提示词」页改动，改完再回来重跑。`,
+            { confirmText: '继续重跑', cancelText: '先去改提示词', danger: false }
+          )
+          if (!go) {
+            location.hash = '#/prompt'
+            return
+          }
         }
       }
+      const r = await window.dc.generation.start({
+        projectPath,
+        ...epScope,
+        segmentNo: card.no,
+        prompt: text,
+        ...(profileId ? { profileId } : {})
+      })
+      if (!r.ok) {
+        toast.error(`${r.error.code}: ${r.error.message}`)
+        return
+      }
+      const version = Number((r.data as { version?: number }).version ?? 0)
+      toast.ok(
+        card.taskId
+          ? `第 ${card.no} 段已按最新提示词重跑${version ? `（V${version}）` : ''}`
+          : `第 ${card.no} 段已加入队列`
+      )
+      void load()
+      await runQueue()
+    } finally {
+      inFlightRef.current.delete(key)
     }
-    const r = await window.dc.generation.start({
-      projectPath,
-      ...epScope,
-      segmentNo: card.no,
-      prompt: text,
-      ...(profileId ? { profileId } : {})
-    })
-    if (!r.ok) {
-      toast.error(`${r.error.code}: ${r.error.message}`)
-      return
-    }
-    const version = Number((r.data as { version?: number }).version ?? 0)
-    toast.ok(
-      card.taskId
-        ? `第 ${card.no} 段已按最新提示词重跑${version ? `（V${version}）` : ''}`
-        : `第 ${card.no} 段已加入队列`
-    )
-    void load()
-    await runQueue()
   }
 
   const openRerunDialog = (card: SegmentCard): void => {
@@ -674,37 +726,58 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
   }
 
   const approveOne = async (card: SegmentCard): Promise<void> => {
-    const r = await window.dc.approval.submit({ projectPath, ...epScope, segmentNo: card.no, verdict: 'pass' })
-    if (r.ok) {
-      toast.ok(`第 ${card.no} 段已通过`)
-      void load()
-    } else toast.error(`${r.error.code}: ${r.error.message}`)
+    const key = `approve:${card.no}`
+    if (inFlightRef.current.has(key)) return
+    inFlightRef.current.add(key)
+    try {
+      const r = await window.dc.approval.submit({ projectPath, ...epScope, segmentNo: card.no, verdict: 'pass' })
+      if (r.ok) {
+        toast.ok(`第 ${card.no} 段已通过`)
+        void load()
+      } else toast.error(`${r.error.code}: ${r.error.message}`)
+    } finally {
+      inFlightRef.current.delete(key)
+    }
   }
 
   const retryOne = async (card: SegmentCard): Promise<void> => {
     if (!card.taskId) return
-    const r = await window.dc.generation.retry({ projectPath, id: card.taskId })
-    if (r.ok) {
-      toast.ok(`第 ${card.no} 段已重新入队`)
-      void load()
-      // 重试只把状态改回 queued；不接着跑队列的话任务会一直停在「排队中」，
-      // RunningHub 后台照样查无记录（和点「生成」后必须 runQueue 是同一个道理）。
-      await runQueue()
-    } else toast.error(`${r.error.code}: ${r.error.message}`)
+    const key = `retry:${card.taskId}`
+    if (inFlightRef.current.has(key)) return
+    inFlightRef.current.add(key)
+    try {
+      const r = await window.dc.generation.retry({ projectPath, id: card.taskId })
+      if (r.ok) {
+        toast.ok(`第 ${card.no} 段已重新入队`)
+        void load()
+        // 重试只把状态改回 queued；不接着跑队列的话任务会一直停在「排队中」，
+        // RunningHub 后台照样查无记录（和点「生成」后必须 runQueue 是同一个道理）。
+        await runQueue()
+      } else toast.error(`${r.error.code}: ${r.error.message}`)
+    } finally {
+      inFlightRef.current.delete(key)
+    }
   }
 
   const cancelOne = async (card: SegmentCard): Promise<void> => {
     if (!card.taskId) return
-    const go = await confirmDialog(
-      '中断生成',
-      '中断会立即停止本地队列，之后不再落库、不再记账。\n\n注意：已经提交到 RunningHub 的远程任务无法退款，仍会在远端继续执行到结束；已中断的卡片可稍后重试。'
-    )
-    if (!go) return
-    const r = await window.dc.generation.cancel({ projectPath, id: card.taskId })
-    if (r.ok) {
-      toast.ok(`第 ${card.no} 段已中断`)
-      void load()
-    } else toast.error(`${r.error.code}: ${r.error.message}`)
+    const key = `cancel:${card.taskId}`
+    if (inFlightRef.current.has(key)) return
+    inFlightRef.current.add(key)
+    try {
+      const go = await confirmDialog(
+        '中断生成',
+        '中断会立即停止本地队列，之后不再落库、不再记账。\n\n注意：已经提交到 RunningHub 的远程任务无法退款，仍会在远端继续执行到结束；已中断的卡片可稍后重试。'
+      )
+      if (!go) return
+      const r = await window.dc.generation.cancel({ projectPath, id: card.taskId })
+      if (r.ok) {
+        toast.ok(`第 ${card.no} 段已中断`)
+        void load()
+      } else toast.error(`${r.error.code}: ${r.error.message}`)
+    } finally {
+      inFlightRef.current.delete(key)
+    }
   }
 
   const saveCapability = async (p: Profile): Promise<void> => {
@@ -984,57 +1057,99 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
       toast.warn('该镜头还没有确认分镜图：先到提示词页生成并「确认使用」')
       return
     }
+    const key = `shot:${shot.shotId}`
+    if (inFlightRef.current.has(key)) return
+    inFlightRef.current.add(key)
     setBoardBusyId(shot.shotId)
-    const r = await window.dc.generation.startShot({
-      projectPath,
-      shotId: shot.shotId,
-      ...(profileId ? { profileId } : {})
-    })
-    setBoardBusyId(null)
-    if (!r.ok) {
-      toast.error(`${r.error.code}: ${r.error.message}`)
-      return
+    try {
+      const r = await window.dc.generation.startShot({
+        projectPath,
+        shotId: shot.shotId,
+        ...(profileId ? { profileId } : {})
+      })
+      if (!r.ok) {
+        toast.error(`${r.error.code}: ${r.error.message}`)
+        return
+      }
+      const version = Number((r.data as { version?: number }).version ?? 0)
+      toast.ok(
+        `已加入队列：第 ${shot.segmentNo} 段镜 ${shot.shotNo}${version ? `（V${version}）` : ''}，产物到 生成/第NN集/分镜/`
+      )
+      void load()
+      void loadBoardShots()
+      await runQueue()
+    } finally {
+      setBoardBusyId(null)
+      inFlightRef.current.delete(key)
     }
-    const version = Number((r.data as { version?: number }).version ?? 0)
-    toast.ok(
-      `已加入队列：第 ${shot.segmentNo} 段镜 ${shot.shotNo}${version ? `（V${version}）` : ''}，产物到 生成/第NN集/分镜/`
-    )
-    void load()
-    void loadBoardShots()
   }
 
   return (
     <>
       <section className="panel">
-        <div className="wall-head">
-          <Select
-            value={profileId}
-            onChange={(e) => {
-              const next = e.target.value
-              setProfileId(next)
-              localStorage.setItem(PROFILE_KEY, next)
-              void load(next)
-            }}
-            style={{ minWidth: 200 }}
-            aria-label="工作流档案"
-          >
-            {profiles.length === 0 ? <option value="">（还没有工作流档案）</option> : null}
-            {profiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}（图 {p.summary.image} / 音 {p.summary.audio}）
-              </option>
-            ))}
-          </Select>
-          {profiles.length === 0 ? (
-            <>
-              <span className="wall-warn" role="status">
-                本项目还没有工作流档案，点了也提交不到 RunningHub
-              </span>
-              <Button type="button" onClick={openProfileImport} data-open-profile-import>
-                导入工作流档案
-              </Button>
-            </>
-          ) : null}
+        <div className="page-head">
+          <div className="row" style={{ gap: 12 }}>
+            <h2>生成</h2>
+            <Select
+              value={profileId}
+              onChange={(e) => {
+                const next = e.target.value
+                setProfileId(next)
+                localStorage.setItem(PROFILE_KEY, next)
+                void load(next)
+              }}
+              style={{ minWidth: 210 }}
+              aria-label="工作流档案"
+            >
+              {profiles.length === 0 ? <option value="">（还没有工作流档案）</option> : null}
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}（图 {p.summary.image} / 音 {p.summary.audio}）
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => void createBatchFromSelection()}
+              disabled={busy || batchEntryDisabled(selfLearn.enabled)}
+              title={selfLearn.enabled ? '自学习优化开启时只支持逐段生成，批量入口已禁用' : undefined}
+            >
+              建批次生成
+            </Button>
+            <Button
+              type="button"
+              onClick={openBoardShots}
+              disabled={busy}
+              data-shot-board-entry
+              title="列出已开启分镜图、还没单独出片的镜头，按单镜头生成"
+            >
+              生成分镜镜头
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => void openEpisodeFolder()}
+              data-open-folder
+              title="在资源管理器里打开本集成片目录（生成/第NN集）"
+            >
+              打开成片文件夹
+            </Button>
+          </div>
+        </div>
+
+        {profiles.length === 0 ? (
+          <div className="callout callout-warn" role="status" style={{ marginBottom: 10 }}>
+            <span className="wall-warn">本项目还没有工作流档案，点了也提交不到 RunningHub</span>
+            <Button type="button" size="sm" onClick={openProfileImport} data-open-profile-import>
+              导入工作流档案
+            </Button>
+          </div>
+        ) : null}
+
+        <div className="wall-head toolbar-sticky">
           <Chips
             value={filter}
             options={SEG_FILTERS}
@@ -1052,42 +1167,17 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
             }}
             style={{ width: 150, flex: 'none', minWidth: 120 }}
           />
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => void createBatchFromSelection()}
-            disabled={busy || batchEntryDisabled(selfLearn.enabled)}
-            title={selfLearn.enabled ? '自学习优化开启时只支持逐段生成，批量入口已禁用' : undefined}
-          >
-            建批次生成
-          </Button>
-          <Button
-            type="button"
-            onClick={openBoardShots}
-            disabled={busy}
-            data-shot-board-entry
-            title="列出已开启分镜图、还没单独出片的镜头，按单镜头生成"
-          >
-            生成分镜镜头
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => void openEpisodeFolder()}
-            data-open-folder
-            title="在资源管理器里打开本集成片目录（生成/第NN集）"
-          >
-            打开成片文件夹
-          </Button>
-          <span className="wall-summary">
+          <span className="wall-summary num">
             共 {stats.total} 段 · 当前筛选 {filtered.length} 段
           </span>
         </div>
 
         {selfLearn.enabled ? (
-          <div className="selflearn-banner">
-            <Tag tone="ok">自学习优化</Tag>
-            <span>
+          <div className="selflearn-banner callout callout-info">
+            <Tag tone="ok" dot>
+              自学习优化
+            </Tag>
+            <span className="num">
               一次只生成一段：批量/全片入口已禁用，单段出片后 AI 自动看片复盘。已确认经验 {selfLearn.lessons.length} 条。
             </span>
           </div>
@@ -1095,23 +1185,24 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
 
         {selected.size > 0 ? (
           <div className="batchbar">
-            已选 <b>{selected.size}</b> 段
+            已选 <b className="num">{selected.size}</b> 段
             <Button
               type="button"
               variant="ghost"
+              size="sm"
               onClick={() => void batchRerun()}
               disabled={busy || batchEntryDisabled(selfLearn.enabled)}
               title={selfLearn.enabled ? '自学习优化开启时只支持逐段生成，批量重跑已禁用' : undefined}
             >
               批量重跑
             </Button>
-            <Button type="button" variant="ghost" onClick={() => void batchApprove()} disabled={busy}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => void batchApprove()} disabled={busy}>
               批量审批
             </Button>
-            <Button type="button" variant="ghost" onClick={toggleAllVisible}>
+            <Button type="button" variant="ghost" size="sm" onClick={toggleAllVisible}>
               全选本页
             </Button>
-            <Button type="button" variant="ghost" onClick={() => setSelected(new Set())}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
               取消选择
             </Button>
           </div>
@@ -1158,6 +1249,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                   missingRefs={(refsCount[card.no] ?? 0) === 0}
                   strippedShots={card.strippedShots ?? 0}
                   allStripped={card.allShotsStripped === true}
+                  ttsCount={ttsBySeg[card.no]?.length ?? 0}
                 />
               ))}
             </div>
@@ -1257,6 +1349,49 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
                 <p className="inline-note">该段还没有成片。选好工作流后点底部「重跑」会先入队。</p>
               )}
             </div>
+            {(ttsBySeg[openCard.no]?.length ?? 0) > 0 ? (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(245, 158, 11, 0.10)',
+                  border: '1px solid rgba(245, 158, 11, 0.35)'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                  <div className="section-title" style={{ margin: 0 }}>
+                    后期 TTS 配音文案（{ttsBySeg[openCard.no]!.length} 句）
+                  </div>
+                  <span className="spacer" />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      const text = ttsBySeg[openCard.no]!.map((l) => l.text).join('\n')
+                      void copyClipboardText(text).then((ok) =>
+                        ok ? toast.ok('已复制本段旁白/心声纯文案') : toast.error('复制失败')
+                      )
+                    }}
+                  >
+                    复制纯文案
+                  </Button>
+                </div>
+                <p className="inline-note" style={{ margin: '0 0 6px' }}>
+                  本段旁白/心声采用纯画面出片（视频不出人声），请用下面文案自行 TTS 配音：
+                </p>
+                <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>
+                  {ttsBySeg[openCard.no]!.map((item, idx) => (
+                    <li key={idx} style={{ fontSize: 13, lineHeight: 1.5, userSelect: 'text' }}>
+                      <strong style={{ marginRight: 6 }}>
+                        [{item.kind === 'vo' ? '旁白' : `心声·${item.speaker}`} · 镜{item.shotNo} {item.startSec}–{item.endSec}s]
+                      </strong>
+                      <span>{item.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <div>
               <div className="section-title">提示词</div>
               <div className="prompt-box">{prompts[openCard.no] || '该段还没有提示词；先到「提示词」页渲染。'}</div>
@@ -1512,8 +1647,12 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         onConfirmed={onRerunConfirmed}
       />
 
-      <details className="panel" style={{ marginTop: 12 }} ref={profileImportRef} id="profile-import">
-        <summary>工作流档案与导入（{profiles.length}）</summary>
+      <div className="generate-drawers">
+      <details className="panel details-panel" ref={profileImportRef} id="profile-import">
+        <summary>
+          工作流档案与导入
+          <span className="details-count num">{profiles.length} 个档案</span>
+        </summary>
         <div className="row">
           <Input placeholder="档案名（如 H3 标准）" value={name} onChange={(e) => setName(e.target.value)} />
           <Input placeholder="workflowId" value={workflowId} onChange={(e) => setWorkflowId(e.target.value)} />
@@ -1616,8 +1755,11 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         )}
       </details>
 
-      <details className="panel" style={{ marginTop: 12 }}>
-        <summary>批次与成本</summary>
+      <details className="panel details-panel">
+        <summary>
+          批次与成本
+          <span className="details-count num">已完成 {cost?.tasks ?? 0} 个任务</span>
+        </summary>
         <div className="row">
           <Button type="button" variant="ghost" onClick={() => void runPreflight()} disabled={busy}>
             预检（选中段优先）
@@ -1683,8 +1825,11 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
         )}
       </details>
 
-      <details className="panel" style={{ marginTop: 12 }}>
-        <summary>质检与审计</summary>
+      <details className="panel details-panel">
+        <summary>
+          质检与审计
+          <span className="details-count num">{audits.length} 条记录</span>
+        </summary>
         <h3 className="subtitle">字幕/文字检测（OCR 结果 JSON）</h3>
         <textarea
           className="prompt-editor"
@@ -1745,6 +1890,7 @@ export function GeneratePage({ project }: { project: Project | null }): React.JS
           </table>
         )}
       </details>
+      </div>
     </>
   )
 }
@@ -1762,6 +1908,7 @@ function SegmentTile({
   missingRefs,
   strippedShots,
   allStripped,
+  ttsCount,
   liveElapsedMs
 }: {
   card: SegmentCard
@@ -1776,6 +1923,7 @@ function SegmentTile({
   missingRefs: boolean
   strippedShots: number
   allStripped: boolean
+  ttsCount: number
   liveElapsedMs: number | null
 }): React.JSX.Element {
   const { src, ref } = useFirstFrame(card.file)
@@ -1829,6 +1977,11 @@ function SegmentTile({
       {strippedShots > 0 ? (
         <div className={allStripped ? 'card-board all' : 'card-board'} data-card-stripped={strippedShots}>
           本段剥离 {strippedShots} 镜（单独生成）{allStripped ? ' · 整段已不可再生成' : ''}
+        </div>
+      ) : null}
+      {ttsCount > 0 ? (
+        <div className="card-board" style={{ color: '#b45309' }}>
+          纯画面出片 · 需后期 TTS 配音 {ttsCount} 句（点开复制文案）
         </div>
       ) : null}
       <div className="card-foot">

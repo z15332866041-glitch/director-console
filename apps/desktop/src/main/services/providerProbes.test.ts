@@ -15,6 +15,8 @@ function config(overrides: Partial<LlmConfig> = {}): LlmConfig {
     videoProvider: 'runninghub',
     videoBaseUrl: 'https://video.mock.local',
     videoHeaders: {},
+    videoInstanceType: 'plus',
+    videoDynamicPruneSlots: true,
     audioProvider: 'minimax-intl',
     audioBaseUrl: 'https://audio.mock.local/v1',
     ...overrides

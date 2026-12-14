@@ -5,7 +5,6 @@ import { buildPhaseImagePrompt, phaseTreeOrder } from '@dc/core'
 import { buildStorySettingPrompt, readStorySetting, readStoryStyle } from './storySetting'
 import { parseAssetFeatures } from './extractionAssetSync'
 import { latestPhaseImage, readAssetPhases } from './assetPhaseRefs'
-import { commitAll } from './workspaceService'
 import type { ImageGenProvider, ImageGenerateResult, ImageService } from './imageService'
 
 export interface StoredPhaseImage {
@@ -286,7 +285,6 @@ export function createAssetPhaseService(deps: {
     else delete features['coverPhaseId']
 
     db.prepare('UPDATE asset SET features = ? WHERE id = ?').run(JSON.stringify(features), input.assetId)
-    commitAll(input.projectPath, `[⑤资产] 阶段: ${row.kind}/${row.name}（${phases.length}）`)
     return { assetId: input.assetId, phases, ...(coverPhaseId ? { coverPhaseId } : {}) }
   }
 

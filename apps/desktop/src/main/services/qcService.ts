@@ -4,7 +4,6 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import { checkFaceConsistency, detectTextViolations } from '@dc/core'
 import type { FaceIssue, FaceReference, FaceSample, OcrEvent, OcrFrame } from '@dc/core'
-import { commitAll } from './workspaceService'
 
 export interface QcService {
   ocrCheck(input: { projectPath: string; json: string }): {
@@ -36,7 +35,6 @@ export function createQcService(deps: { getDb: (path: string) => DatabaseSync | 
       const result = checkFaceConsistency(parsed.references, parsed.samples)
       mkdirSync(join(projectPath, '质检'), { recursive: true })
       writeFileSync(join(projectPath, '质检', '人脸一致性.json'), JSON.stringify(result, null, 2), 'utf-8')
-      commitAll(projectPath, `[⑦质检] 人脸一致性: 检查 ${result.checked}，可疑 ${result.flagged} 段`)
       return result
     },
 
@@ -58,10 +56,6 @@ export function createQcService(deps: { getDb: (path: string) => DatabaseSync | 
       const result = detectTextViolations(frames)
       mkdirSync(join(projectPath, '质检'), { recursive: true })
       writeFileSync(join(projectPath, '质检', '字幕检测.json'), JSON.stringify(result, null, 2), 'utf-8')
-      commitAll(
-        projectPath,
-        `[⑦质检] 字幕检测: 字幕 ${result.subtitleCount} / 画面文字 ${result.overlayCount}`
-      )
       return result
     }
   }

@@ -66,11 +66,27 @@ export interface AudioLine {
 
 const MIN_SAMPLE_SEC = 8
 
-/** 某角色可用的有效样本（≥8s）；与「≥8s 有效，没有就不给」口径一致。 */
-function pickValidSample(samples: VoiceSample[], character: string, perClipMax: number): VoiceSample | null {
+/** 优先挑选音色完整度高（≥5s，且在 5–10s 甜区）的有效音频样本。 */
+function sampleScore(s: VoiceSample, minSec: number): number {
+  if (minSec <= 5 && s.durationSec >= 5 && s.durationSec <= 10.5) return 0
+  return 1
+}
+
+/** 某角色可用的有效样本（≥minSec）；与「不足不给」口径一致。 */
+function pickValidSample(
+  samples: VoiceSample[],
+  character: string,
+  perClipMax: number,
+  minSec = MIN_SAMPLE_SEC
+): VoiceSample | null {
   const candidates = samples
-    .filter((s) => s.character === character && s.durationSec >= MIN_SAMPLE_SEC && s.durationSec <= perClipMax)
-    .sort((a, b) => (b.isLead ? 1 : 0) - (a.isLead ? 1 : 0) || a.durationSec - b.durationSec)
+    .filter((s) => s.character === character && s.durationSec >= minSec && s.durationSec <= perClipMax)
+    .sort(
+      (a, b) =>
+        sampleScore(a, minSec) - sampleScore(b, minSec) ||
+        (b.isLead ? 1 : 0) - (a.isLead ? 1 : 0) ||
+        a.durationSec - b.durationSec
+    )
   return candidates[0] ?? null
 }
 
@@ -79,13 +95,14 @@ function pickLeadSample(
   samples: VoiceSample[],
   importance: Record<string, 'lead' | 'support' | 'npc'> | undefined,
   narratorName: string,
-  perClipMax: number
+  perClipMax: number,
+  minSec = MIN_SAMPLE_SEC
 ): VoiceSample | null {
   const leadNames = Object.keys(importance ?? {}).filter(
     (name) => importance?.[name] === 'lead' && name !== narratorName
   )
   for (const name of leadNames) {
-    const sample = pickValidSample(samples, name, perClipMax)
+    const sample = pickValidSample(samples, name, perClipMax, minSec)
     if (sample) return sample
   }
   const inferred = samples
@@ -93,10 +110,10 @@ function pickLeadSample(
       (s) =>
         s.character !== narratorName &&
         s.isLead === true &&
-        s.durationSec >= MIN_SAMPLE_SEC &&
+        s.durationSec >= minSec &&
         s.durationSec <= perClipMax
     )
-    .sort((a, b) => a.durationSec - b.durationSec)
+    .sort((a, b) => sampleScore(a, minSec) - sampleScore(b, minSec) || a.durationSec - b.durationSec)
   return inferred[0] ?? null
 }
 
@@ -244,8 +261,16 @@ export function allocateAudioRefs(
     narrator?: NarratorAudioConfig
     /** 每句台词的分类；不给时按「全部开口对白」的老规则处理 */
     lines?: AudioLine[]
+    /** 终极版音画解耦：旁白（vo）与心声（inner）不向视频模型分配参考音频，交由后期自行 TTS 配音 */
+    skipOffScreenAudio?: boolean
+    /** 最短可用参考音频秒数（默认 8s 兼容旧口径；H3 实测短于 5s 模仿效果变差，传 5） */
+    minSampleSec?: number
+    /** 多人对白保主配（主角 10s + 配角 5s = 合计 ≤ 15s；其他 NPC 不配音色） */
+    multiSpeakerLeadSupport?: boolean
   } = {}
 ): AudioAllocation {
+  const minSampleSec = opts.minSampleSec ?? MIN_SAMPLE_SEC
+  const maxClips = opts.maxClips ?? 3
   const maxTotalSec = opts.maxTotalSec ?? 15
   const perClipMax = opts.perClipMax ?? 15
   const all = unique(speakers.filter((s) => s && s !== '未知'))
@@ -262,48 +287,70 @@ export function allocateAudioRefs(
   const dialogueSpeakers = lines.length ? speakersOf('dialogue') : all
   const innerSpeakers = lines.length ? speakersOf('inner') : []
 
-  const narratorSpeaker = all.find((c) => isNarratorSpeaker(c, narratorAliases))
-  if (voSpeakers.length > 0 || narratorSpeaker) {
-    return allocateNarratorAudio({
-      speakers: all,
-      samples,
-      narratorName,
-      narratorAliases,
-      useLead: opts.narrator?.useLead === true,
-      perClipMax,
-      maxTotalSec,
-      importance: opts.importance
-    })
-  }
-
-  // 整段只有动作描写，没有出声台词 → 不发参考音频
-  if (lines.length > 0 && dialogueSpeakers.length === 0 && innerSpeakers.length === 0) {
-    return {
-      clips: [],
-      totalSec: 0,
-      missing: all,
-      truncatedCharacters: [],
-      note: '本段没有出声台词（只有动作描写），不分配参考音频'
+  // 终极版音画解耦：旁白（vo）和心声（inner）只生画面、不喂人声给视频模型，彻底杜绝抢口型与乱码人声。
+  if (opts.skipOffScreenAudio && lines.length > 0) {
+    const hasOffScreen = voSpeakers.length > 0 || innerSpeakers.length > 0
+    if (dialogueSpeakers.length === 0) {
+      return {
+        clips: [],
+        totalSec: 0,
+        missing: [],
+        truncatedCharacters: [],
+        note: hasOffScreen
+          ? '本段为旁白/心声（纯画面出片，不传参考音频；旁白/心声文案请后期自行 TTS 配音）'
+          : '本段没有出声台词（只有动作描写），不分配参考音频'
+      }
     }
-  }
+    // 混合段（既有开口对白又有旁白/心声）：只给开口对白分配参考音，不走旁白/心声分支
+  } else {
+    const narratorSpeaker = all.find((c) => isNarratorSpeaker(c, narratorAliases))
+    if (voSpeakers.length > 0 || narratorSpeaker) {
+      return allocateNarratorAudio({
+        speakers: all,
+        samples,
+        narratorName,
+        narratorAliases,
+        useLead: opts.narrator?.useLead === true,
+        perClipMax,
+        maxTotalSec,
+        importance: opts.importance
+      })
+    }
 
-  // 只有心声（没有开口对白）：用本人音色，没有就不给
-  if (dialogueSpeakers.length === 0 && innerSpeakers.length > 0) {
-    return allocateInnerAudio({
-      inner: innerSpeakers,
-      speakers: all,
-      samples,
-      perClipMax,
-      maxTotalSec,
-      importance: opts.importance
-    })
+    // 整段只有动作描写，没有出声台词 → 不发参考音频
+    if (lines.length > 0 && dialogueSpeakers.length === 0 && innerSpeakers.length === 0) {
+      return {
+        clips: [],
+        totalSec: 0,
+        missing: all,
+        truncatedCharacters: [],
+        note: '本段没有出声台词（只有动作描写），不分配参考音频'
+      }
+    }
+
+    // 只有心声（没有开口对白）：用本人音色，没有就不给
+    if (dialogueSpeakers.length === 0 && innerSpeakers.length > 0) {
+      return allocateInnerAudio({
+        inner: innerSpeakers,
+        speakers: all,
+        samples,
+        perClipMax,
+        maxTotalSec,
+        importance: opts.importance
+      })
+    }
   }
 
   const impOf = (c: string): 'lead' | 'support' | 'npc' | undefined => opts.importance?.[c]
   const byChar = (c: string): VoiceSample[] =>
     samples
-      .filter((s) => s.character === c && s.durationSec >= MIN_SAMPLE_SEC)
-      .sort((a, b) => (b.isLead ? 1 : 0) - (a.isLead ? 1 : 0) || a.durationSec - b.durationSec)
+      .filter((s) => s.character === c && s.durationSec >= minSampleSec)
+      .sort(
+        (a, b) =>
+          sampleScore(a, minSampleSec) - sampleScore(b, minSampleSec) ||
+          (b.isLead ? 1 : 0) - (a.isLead ? 1 : 0) ||
+          a.durationSec - b.durationSec
+      )
 
   const tenSec = (c: string): VoiceSample | null => {
     const cand = byChar(c)
@@ -311,9 +358,69 @@ export function allocateAudioRefs(
     return cand.find((s) => s.durationSec <= perClipMax) ?? null
   }
 
-  // 只挑一个人：主角 > 配角 > （无重要度时按样本 isLead 推断）> 首个非 NPC
-  // 「三人同框保主角」只看开口对白的人，旁白/心声不计入。
   const basis = dialogueSpeakers.length ? dialogueSpeakers : all
+  const offScreenNames = unique([...voSpeakers, ...innerSpeakers])
+  const innerNote = opts.skipOffScreenAudio
+    ? offScreenNames.length
+      ? `；旁白/心声（${offScreenNames.join('、')}）走后期自行 TTS 配音，视频本段只给开口对白`
+      : ''
+    : innerSpeakers.length
+      ? `；心声（${innerSpeakers.join('、')}）另需本人样本，本段只给开口对白`
+      : ''
+
+  const npcOnly = basis.length > 0 && basis.every((c) => impOf(c) === 'npc')
+  if (npcOnly) {
+    return {
+      clips: [],
+      totalSec: 0,
+      missing: all,
+      truncatedCharacters: [],
+      note: 'NPC 不参与音色分配' + innerNote
+    }
+  }
+
+  // 多人对白保主配模式（用户定稿）：短于 5s 不配；多人对话保主角 10s + 配角 5s（共 ≤ 15s），其他 NPC 不配音色
+  if (opts.multiSpeakerLeadSupport && maxClips >= 2) {
+    const nonNpcBasis = basis.filter((c) => impOf(c) !== 'npc')
+    const rankOf = (c: string): number => {
+      if (impOf(c) === 'lead') return 0
+      if (impOf(c) === 'support') return 1
+      return samples.some((s) => s.character === c && s.isLead) ? 0 : 1
+    }
+    const orderedCandidates = [...nonNpcBasis].sort((a, b) => rankOf(a) - rankOf(b))
+    const validPairs: { character: string; sample: VoiceSample; isLeadRole: boolean }[] = []
+    for (const c of orderedCandidates) {
+      const s = tenSec(c)
+      if (s) validPairs.push({ character: c, sample: s, isLeadRole: rankOf(c) === 0 })
+    }
+    if (validPairs.length >= 2 && maxTotalSec >= minSampleSec * 2) {
+      const primary = validPairs[0]!
+      const secondary = validPairs[1]!
+      const secondaryDur = Math.round(Math.min(secondary.sample.durationSec, 5, perClipMax) * 10) / 10
+      const primaryMax = Math.max(minSampleSec, Math.min(10, maxTotalSec - secondaryDur))
+      const primaryDur = Math.round(Math.min(primary.sample.durationSec, primaryMax, perClipMax) * 10) / 10
+      if (primaryDur >= minSampleSec && secondaryDur >= minSampleSec && primaryDur + secondaryDur <= maxTotalSec + 0.01) {
+        const pickedChars = new Set([primary.character, secondary.character])
+        const clips: VoiceSample[] = [
+          { ...primary.sample, durationSec: primaryDur },
+          { ...secondary.sample, durationSec: secondaryDur }
+        ]
+        const total = Math.round((primaryDur + secondaryDur) * 10) / 10
+        const primaryLabel = primary.isLeadRole ? '主角' : '配角'
+        return {
+          clips,
+          totalSec: total,
+          missing: all.filter((c) => !pickedChars.has(c)),
+          truncatedCharacters: [],
+          note:
+            `多人对白保主配：${primaryLabel}「${primary.character}」${primaryDur}s + 配角「${secondary.character}」${secondaryDur}s（共 ${total}s，NPC 不配音色）` +
+            innerNote
+        }
+      }
+    }
+  }
+
+  // 单人或仅有一人有 ≥minSampleSec 样本：只挑一个人（主角 > 配角 > 推断主角 > 首个非 NPC）
   const leadChar = basis.find((c) => impOf(c) === 'lead')
   const supportChar = basis.find((c) => impOf(c) === 'support')
   const untyped = basis.filter((c) => impOf(c) === undefined)
@@ -321,16 +428,13 @@ export function allocateAudioRefs(
   const chosen =
     leadChar ?? supportChar ?? inferredLead ?? untyped.find((c) => tenSec(c)) ?? null
 
-  const innerNote = innerSpeakers.length ? `；心声（${innerSpeakers.join('、')}）另需本人样本，本段只给开口对白` : ''
-
-  const npcOnly = basis.length > 0 && basis.every((c) => impOf(c) === 'npc')
-  if (npcOnly || !chosen) {
+  if (!chosen) {
     return {
       clips: [],
       totalSec: 0,
       missing: all,
       truncatedCharacters: [],
-      note: (npcOnly ? 'NPC 不参与音色分配' : `没有可用的 ≥${MIN_SAMPLE_SEC}s 音色样本，本段不出声`) + innerNote
+      note: `没有可用的 ≥${minSampleSec}s 音色样本，本段不出声` + innerNote
     }
   }
 
@@ -341,12 +445,12 @@ export function allocateAudioRefs(
       totalSec: 0,
       missing: all,
       truncatedCharacters: [chosen],
-      note: `「${chosen}」没有 ≥${MIN_SAMPLE_SEC}s 的音色样本；按规则本段不分配${innerNote}`
+      note: `「${chosen}」没有 ≥${minSampleSec}s 的音色样本；按规则本段不分配${innerNote}`
     }
   }
 
   const duration = Math.min(sample.durationSec, perClipMax, maxTotalSec)
-  const clips = duration >= MIN_SAMPLE_SEC ? [{ ...sample, durationSec: Math.round(duration * 10) / 10 }] : []
+  const clips = duration >= minSampleSec ? [{ ...sample, durationSec: Math.round(duration * 10) / 10 }] : []
   return {
     clips,
     totalSec: clips.length ? (clips[0]?.durationSec ?? 0) : 0,
@@ -354,6 +458,6 @@ export function allocateAudioRefs(
     truncatedCharacters: clips.length ? [] : [chosen],
     note: (clips.length
       ? `只给「${chosen}」${clips[0]?.durationSec ?? ''}s（${impOf(chosen) === 'lead' ? '主角' : impOf(chosen) === 'support' ? '配角' : '默认'}）`
-      : `「${chosen}」样本不足 ${MIN_SAMPLE_SEC}s，按规则不分配`) + innerNote
+      : `「${chosen}」样本不足 ${minSampleSec}s，按规则不分配`) + innerNote
   }
 }

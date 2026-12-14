@@ -47,10 +47,37 @@ export function createPreflightService(deps: { getDb: (path: string) => Database
       if (!episode) throw appError('local', 'DB_CORRUPTED', '项目缺少集记录')
       const segs = db
         .prepare(
-          'SELECT id, no, status, "cast" FROM segment WHERE (episode_id = ? OR episode_id IS NULL) AND no BETWEEN ? AND ? ORDER BY no'
+          'SELECT id, no, status, scene, "cast", ref_override FROM segment WHERE (episode_id = ? OR episode_id IS NULL) AND no BETWEEN ? AND ? ORDER BY no'
         )
-        .all(episode.id, from, to) as { id: string; no: number; status: string; cast: string | null }[]
+        .all(episode.id, from, to) as {
+        id: string
+        no: number
+        status: string
+        scene: string | null
+        cast: string | null
+        ref_override: string | null
+      }[]
       if (segs.length === 0) push('error', 'NO_SEGMENT', '范围内没有分段')
+
+      const sceneAssets = db
+        .prepare("SELECT name, images FROM asset WHERE kind = 'scene'")
+        .all() as { name: string; images: string | null }[]
+      const hasReadySceneAsset = (sceneName: string | null): boolean => {
+        const target = (sceneName ?? '').trim()
+        if (!target) return false
+        return sceneAssets.some((a) => {
+          const imgs = a.images ? (JSON.parse(a.images) as { path: string }[]) : []
+          const rel = imgs[imgs.length - 1]?.path
+          if (!rel || !existsSync(join(projectPath, rel))) return false
+          const name = a.name.trim()
+          if (name === target || name.includes(target) || target.includes(name)) return true
+          const [short, long] = name.length <= target.length ? [name, target] : [target, name]
+          if (short.length < 3) return false
+          let i = 0
+          for (let j = 0; j < long.length && i < short.length; j++) if (short[i] === long[j]) i++
+          return i === short.length
+        })
+      }
 
       let unlocked = 0
       for (const seg of segs) {
@@ -61,7 +88,17 @@ export function createPreflightService(deps: { getDb: (path: string) => Database
         if (!rev?.text) push('error', 'NO_PROMPT', `第 ${seg.no} 段没有提示词`, seg.no)
 
         const cast = seg.cast ? (JSON.parse(seg.cast) as string[]) : []
-        if (cast.length === 0) {
+        let overrideItems: { name?: string; path?: string }[] = []
+        if (seg.ref_override) {
+          try {
+            const parsed = JSON.parse(seg.ref_override) as unknown
+            if (Array.isArray(parsed)) overrideItems = parsed as { name?: string; path?: string }[]
+          } catch {
+            overrideItems = []
+          }
+        }
+        const autoSceneReady = hasReadySceneAsset(seg.scene)
+        if (cast.length === 0 && overrideItems.length === 0 && !autoSceneReady) {
           push('warn', 'NO_REF', `第 ${seg.no} 段未绑定参考图`, seg.no)
         }
         for (const id of cast) {
@@ -72,6 +109,11 @@ export function createPreflightService(deps: { getDb: (path: string) => Database
           const rel = images[0]?.path
           if (!rel || !existsSync(join(projectPath, rel))) {
             push('error', 'REF_MISSING', `第 ${seg.no} 段参考图缺图：${a?.name ?? id}`, seg.no)
+          }
+        }
+        for (const item of overrideItems) {
+          if (!item.path || !existsSync(join(projectPath, item.path))) {
+            push('error', 'REF_MISSING', `第 ${seg.no} 段手动参考图缺图：${item.name ?? item.path ?? '未知'}`, seg.no)
           }
         }
       }

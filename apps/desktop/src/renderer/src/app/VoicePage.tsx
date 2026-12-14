@@ -9,6 +9,7 @@ import { AUDIO_RULES } from '../ui/roleRules'
 import type { Importance } from '../ui/roleRules'
 import { Waveform } from '../ui/charts'
 import { useEpisode } from './EpisodeContext'
+import { sampleValid } from './characterWall'
 import {
   adoptableSec,
   buildVoiceCards,
@@ -63,7 +64,7 @@ type VoiceFilter = 'all' | 'ok' | 'invalid' | 'none' | 'npc'
 
 const VOICE_FILTERS: { key: VoiceFilter; label: string }[] = [
   { key: 'all', label: '全部' },
-  { key: 'ok', label: '有效 10s' },
+  { key: 'ok', label: '有效样本' },
   { key: 'invalid', label: '无效样本' },
   { key: 'none', label: '未绑' },
   { key: 'npc', label: 'NPC' }
@@ -214,7 +215,8 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
       characterId: replaceFor,
       prompt,
       previewText: preview,
-      count: 1
+      count: 1,
+      ...(episodeId ? { episodeId } : {})
     })
     if (!made.ok || made.data.length === 0) {
       setReplaceAi((prev) => ({
@@ -505,12 +507,16 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
   return (
     <>
       <section className="panel">
-        <h2>角色音色</h2>
-        <p className="subtitle">
-          样本统一 10s；&lt;10s 视为无效（标红），不参与分配；H3 一次最多 3 条、合计 ≤15s。{AUDIO_RULES.join('')}
-        </p>
+        <div className="page-head">
+          <div>
+            <h2>角色音色</h2>
+            <p className="subtitle" style={{ marginTop: 4, fontSize: 12 }}>
+              样本建议 10s；8–15s 有效，&lt;8s 或 &gt;15s 视为无效（标红）不参与分配；H3 一次最多 3 条、合计 ≤15s。{AUDIO_RULES.join('')}
+            </p>
+          </div>
+        </div>
 
-        <div className="wall-head">
+        <div className="wall-head toolbar-sticky">
           <Chips
             value={filter}
             options={VOICE_FILTERS}
@@ -522,7 +528,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
             onChange={(e) => setQuery(e.target.value)}
             style={{ width: 160, flex: 'none', minWidth: 120 }}
           />
-          <span className="wall-summary">
+          <span className="wall-summary num">
             {stats.total} 个角色 · 有效 {stats.ok} · 无效 {stats.invalid} · 未绑 {stats.none} · NPC {stats.npc}
           </span>
         </div>
@@ -552,7 +558,10 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
       </section>
 
       <details className="panel details-panel">
-        <summary>音频分配核算（{alloc.length ? `${alloc.length} 段` : '点开计算'}）</summary>
+        <summary>
+          音频分配核算
+          <span className="details-count num">{alloc.length ? `${alloc.length} 段` : '点开计算'}</span>
+        </summary>
         <div className="row">
           <Select value={target} onChange={(e) => setTarget(e.target.value as 'h3' | 'seedance-2.0' | 'seedance-2.5')}>
             <option value="h3">H3（≤3 条 / 15s）</option>
@@ -593,7 +602,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
             </tbody>
           </table>
         ) : (
-          <p className="muted">还没算过：点「计算本片音频分配」逐段核对 10s 样本够不够。</p>
+          <p className="muted">还没算过：点「计算本片音频分配」逐段核对 8–15s 有效样本够不够。</p>
         )}
       </details>
 
@@ -640,11 +649,11 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
             </Button>
           </div>
         </div>
-        <div>
+        <div className="drawer-section">
           <div className="section-title">时长与角色</div>
           <div className="row row-tight">
             <Select value={String(duration)} onChange={(e) => setDuration(Number(e.target.value))}>
-              <option value="10">10s（唯一有效口径）</option>
+              <option value="10">10s（推荐，8–15s 均有效）</option>
             </Select>
             <label className="muted">
               <input type="checkbox" checked={isLead} onChange={(e) => setIsLead(e.target.checked)} /> 主角
@@ -652,7 +661,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
           </div>
           {duration < 8 ? <p className="issue-warn">不足 8s 的样本无效，不参与分配。</p> : null}
         </div>
-        <div className="replace-ai">
+        <div className="replace-ai drawer-section">
           <div className="section-title">AI 生成音色</div>
           <div className="replace-ai-row">
             <Button type="button" onClick={() => void generateReplaceOne()} disabled={replaceAi.busy}>
@@ -721,7 +730,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
             />
             <p className="inline-note">{designPrompt.trim().length}/300 字</p>
           </div>
-          <div>
+          <div className="drawer-section">
             <div className="section-title">试听文本</div>
             <textarea
               className="prompt-editor"
@@ -733,7 +742,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
               onChange={(e) => setDesignPreview(e.target.value)}
               placeholder="10–63 字，第一人称自述更稳"
             />
-            <p className={designLimit.warn ? 'issue-warn' : 'inline-note'}>
+            <p className={designLimit.warn ? 'issue-warn num' : 'inline-note num'}>
               预计 {designLimit.sec}s（{designLimit.chars} 字 / 4.2）
               {designLimit.reason ? ` · ${designLimit.reason}` : ''}
             </p>
@@ -743,7 +752,7 @@ export function VoicePage({ project }: { project: Project | null }): React.JSX.E
         </div>
 
         {designPhase !== 'edit' ? (
-          <div className="design-candidates">
+          <div className="design-candidates drawer-section">
             <div className="section-title">
               候选 {designCandidates.length}/{designSlots.length || 3}
               {designPhase === 'generating' ? ` · 正在生成 ${progressInfo.current}/${progressInfo.total}…` : ''}
@@ -847,7 +856,7 @@ function VoiceCardTile({
           <p className="inline-note">还没有样本；点「生成参考音」按角色卡生成一条试听参考音。</p>
         ) : (
           card.samples.map((s) => {
-            const bad = s.durationSec < 10
+            const bad = !sampleValid(s.durationSec)
             return (
               <div key={s.id} className={bad ? 'voice-sample bad' : 'voice-sample'}>
                 <span className="dur" title="样本时长">

@@ -9,7 +9,6 @@ import {
 } from '@dc/contracts'
 import type { ShotBoardCandidate, ShotBoardDraft, ShotBoardShotView, ShotBoardView } from '@dc/contracts'
 import { currentProjectId, resolveEpisode } from './episodeService'
-import { commitAll } from './workspaceService'
 import { readStoryStyle } from './storySetting'
 import { MAX_IMAGE_REFERENCES } from './imageService'
 import type { ImageGenProvider, ImageGenerateResult, ImageService } from './imageService'
@@ -284,7 +283,6 @@ export function createStoryboardFrameService(deps: {
       const db = dbOf(projectPath)
       const info = shotInfo(db, shotId)
       const view = save(db, info, { enabled })
-      commitAll(projectPath, `[④提示词] 分镜图: 第 ${info.segmentNo} 段镜 ${info.shotNo} ${enabled ? '启用' : '关闭'}`)
       return view
     },
 
@@ -293,7 +291,6 @@ export function createStoryboardFrameService(deps: {
       const info = shotInfo(db, shotId)
       const text = prompt.trim()
       const view = save(db, info, { prompt: text || null })
-      commitAll(projectPath, `[④提示词] 分镜图提示词: 第 ${info.segmentNo} 段镜 ${info.shotNo}`)
       return view
     },
 
@@ -302,7 +299,6 @@ export function createStoryboardFrameService(deps: {
       const info = shotInfo(db, shotId)
       const ids = validateRefIds(db, info.projectId, assetIds)
       const view = save(db, info, { refAssetIds: ids })
-      commitAll(projectPath, `[④提示词] 分镜图参考: 第 ${info.segmentNo} 段镜 ${info.shotNo} ${ids.length} 张`)
       return view
     },
 
@@ -408,10 +404,6 @@ export function createStoryboardFrameService(deps: {
       }
       const candidates = [...view.candidates, ...created].slice(-SHOT_BOARD_MAX_CANDIDATES)
       const next = { ...save(db, info, { candidates }), ...(notice ? { notice } : {}) }
-      commitAll(
-        projectPath,
-        `[④提示词] 分镜图: 第 ${info.segmentNo} 段镜 ${info.shotNo} 抽 ${created.length} 张`
-      )
       return next
     },
 
@@ -426,7 +418,6 @@ export function createStoryboardFrameService(deps: {
         throw appError('validate', 'NOT_FOUND', '找不到这张候选图（可能已被新的候选覆盖），请刷新后重选')
       }
       const next = save(db, info, { pickedPath: path })
-      commitAll(projectPath, `[④提示词] 分镜图确认: 第 ${info.segmentNo} 段镜 ${info.shotNo}`)
       return next
     },
 
@@ -439,7 +430,6 @@ export function createStoryboardFrameService(deps: {
       }
       // picked_path 已落库；这里只把开关置 1（apply 后该镜从整段生成中剥离）
       const next = save(db, info, { enabled: true, pickedPath: view.pickedPath })
-      commitAll(projectPath, `[④提示词] 分镜图应用: 第 ${info.segmentNo} 段镜 ${info.shotNo}`)
       return next
     },
 

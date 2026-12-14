@@ -2,7 +2,6 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
-import { commitAll } from './workspaceService'
 
 export interface VlmFinding {
   image: string
@@ -58,7 +57,6 @@ export function createVlmService(deps: { getDb: (path: string) => DatabaseSync |
       const payload = { at: new Date().toISOString(), images, findings: r.data, cost }
       mkdirSync(join(projectPath, '质检'), { recursive: true })
       writeFileSync(join(projectPath, '质检', 'VLM抽检.json'), JSON.stringify(payload, null, 2), 'utf-8')
-      commitAll(projectPath, `[⑦质检] VLM 抽检: ${images.length} 张，可疑 ${r.data.filter((f) => f.verdict === 'suspect').length}`)
       return { enabled: true, findings: r.data, cost }
     }
   }

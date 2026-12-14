@@ -35,13 +35,13 @@ function setup() {
 }
 
 describe('audioAssignService', () => {
-  it('allocates only the lead 10s for a two-speaker segment', () => {
+  it('多人对白保主配：主角 10s + 配角 5s = 15s（NPC 不配音色）', () => {
     const { projects, project, assign } = setup()
     const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
     expect(r.speakers).toEqual(['小明', '小红'])
-    expect(r.totalSec).toBe(10)
-    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
-    expect(r.clips.map((c) => c.durationSec)).toEqual([10])
+    expect(r.totalSec).toBe(15)
+    expect(r.clips.map((c) => c.character)).toEqual(['小明', '小红'])
+    expect(r.clips.map((c) => c.durationSec)).toEqual([10, 5])
     projects.close({ path: project.path })
   })
 
@@ -94,92 +94,65 @@ describe('audioAssignService', () => {
   })
 })
 
-describe('audioAssignService 旁白', () => {
-  it('段里有旁白时优先旁白样本（即使主角也在场）', () => {
+describe('audioAssignService 旁白（终极版：旁白走后期 TTS，不抢视频开口对白音频槽）', () => {
+  it('段里既有开口主角又有旁白时：只给开口主角分配视频参考音，旁白提示后期 TTS', () => {
     const { projects, project, db, src, voice, assign } = setup()
     db.prepare("UPDATE shot SET speaker = '旁白' WHERE id = 'h2'").run()
     voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 10 })
     const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
     expect(r.speakers).toEqual(['小明', '旁白'])
-    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
+    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
     expect(r.totalSec).toBe(10)
+    expect(r.note).toContain('TTS')
     projects.close({ path: project.path })
   })
 
-  it('勾选「旁白使用主角音色」后回退主角的 10s 样本', () => {
-    const { projects, project, db, src, voice, characters, assign } = setup()
+  it('纯旁白段（无开口对白）不分配任何视频参考音', () => {
+    const { projects, project, db, src, voice, assign } = setup()
+    db.prepare("DELETE FROM shot WHERE id = 'h1'").run()
     db.prepare("UPDATE shot SET speaker = '旁白' WHERE id = 'h2'").run()
     voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 10 })
-    characters.setNarratorUseLead({ projectPath: project.path, useLead: true })
-    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
-    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
-    expect(r.note).toContain('主角音色')
-    projects.close({ path: project.path })
-  })
-
-  it('旁白没有有效样本时回退主角', () => {
-    const { projects, project, db, src, voice, assign } = setup()
-    db.prepare("UPDATE shot SET speaker = '旁白' WHERE id = 'h2'").run()
-    voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 5 })
-    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
-    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
-    expect(r.note).toContain('回退主角')
-    projects.close({ path: project.path })
-  })
-
-  it('旁白和主角都没有 ≥8s 样本 → 本段不分配', () => {
-    const { projects, project, db, assign } = setup()
-    db.prepare("DELETE FROM voice_profile WHERE character_id = '小明'").run()
-    db.prepare("UPDATE shot SET speaker = '旁白' WHERE id = 'h1'").run()
     const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
     expect(r.clips).toHaveLength(0)
-    expect(r.note).toContain('都没有 ≥8s')
+    expect(r.missing).toHaveLength(0)
+    expect(r.note).toContain('TTS')
     projects.close({ path: project.path })
   })
 
-  it('抽取出的叙述者说话时也用旁白样本', () => {
+  it('抽取出的叙述者（旁白别名）同样走后期 TTS，不抢主角开口音频槽', () => {
     const { projects, project, db, src, voice, assign } = setup()
     db.prepare("UPDATE shot SET speaker = '叙述者' WHERE id = 'h2'").run()
     voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 10 })
     const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
-    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
+    expect(r.clips.map((c) => c.character)).toEqual(['小明'])
+    expect(r.note).toContain('TTS')
     projects.close({ path: project.path })
   })
 })
 
-describe('audioAssignService 台词三分类', () => {
-  it('配角心声也用它本人的 10s 音色', () => {
+describe('audioAssignService 台词三分类（终极版：旁白/心声纯画面出片，后期自行 TTS）', () => {
+  it('纯心声段不向视频模型分配参考音频，提示后期自行 TTS', () => {
     const { projects, project, db, src, voice, characters, assign } = setup()
     db.prepare("DELETE FROM shot WHERE id = 'h1'").run()
     db.prepare("UPDATE shot SET line_kind = 'inner' WHERE id = 'h2'").run()
     voice.add({ projectPath: project.path, character: '小红', sourcePath: src, durationSec: 10 })
     characters.upsert({ projectPath: project.path, name: '小红', importance: 'support' })
     const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
-    expect(r.clips.map((c) => c.character)).toEqual(['小红'])
-    expect(r.note).toContain('本人')
-    projects.close({ path: project.path })
-  })
-
-  it('心声没有本人 10s 样本时不借用主角音色，本段不给参考音频', () => {
-    const { projects, project, db, assign } = setup()
-    db.prepare("DELETE FROM shot WHERE id = 'h1'").run()
-    db.prepare("UPDATE shot SET line_kind = 'inner' WHERE id = 'h2'").run()
-    db.prepare("DELETE FROM voice_profile WHERE character_id = '小红'").run()
-    const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
     expect(r.clips).toHaveLength(0)
-    expect(r.missing).toContain('小红')
-    expect(r.note).toContain('不借用')
+    expect(r.missing).toHaveLength(0)
+    expect(r.note).toContain('TTS')
     projects.close({ path: project.path })
   })
 
-  it('旁白段（vo）用旁白音色，画面人物不占', () => {
+  it('纯旁白+心声段同样不分配参考音频', () => {
     const { projects, project, db, src, voice, assign } = setup()
     db.prepare("UPDATE shot SET speaker = '旁白', line_kind = 'vo' WHERE id = 'h1'").run()
     db.prepare("UPDATE shot SET line_kind = 'inner' WHERE id = 'h2'").run()
     voice.add({ projectPath: project.path, character: '旁白', sourcePath: src, durationSec: 10 })
     const r = assign.allocateSegment({ projectPath: project.path, segmentNo: 1 })
-    expect(r.clips.map((c) => c.character)).toEqual(['旁白'])
-    expect(r.totalSec).toBe(10)
+    expect(r.clips).toHaveLength(0)
+    expect(r.totalSec).toBe(0)
+    expect(r.note).toContain('TTS')
     projects.close({ path: project.path })
   })
 

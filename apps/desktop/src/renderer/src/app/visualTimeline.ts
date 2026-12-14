@@ -13,6 +13,8 @@ export interface ShotLike {
   /** 台词分类：dialogue 对白 / vo 旁白 / inner 心声 / action 动作 */
   lineKind?: string | null
   sound?: string | null
+  /** 该镜头所属剧本场次（1 起） */
+  sceneIndex?: number | null
   /** true = 该镜已开启分镜图，将从整段生成中剥离 */
   boardEnabled?: boolean
 }
@@ -30,6 +32,7 @@ export interface TrackBlock {
   /** shot 表 id；旧数据/空态可能没有 */
   id: string
   no: number
+  sceneIndex: number | null
   size: string
   camera: string
   durSec: number
@@ -63,9 +66,9 @@ export function segmentSeconds(seg: SegmentLike): number {
   return seg.shots.reduce((a, s) => a + (Number(s.durSec) || 0), 0) || 15
 }
 
-/** 生成时长口径（与主进程 generationDuration 一致）：内容窗 + 前后各 0.5s 气口，封顶 15s。 */
+/** 生成时长口径（与主进程 generationDuration 一致）：内容窗 + 前后各 0.25s 气口（共 0.5s），封顶 15s。 */
 export const GEN_MAX_SEC = 15
-export const GEN_PADDING_SEC = 1
+export const GEN_PADDING_SEC = 0.5
 
 export interface GenerationPlan {
   targetSec: number
@@ -86,13 +89,13 @@ export function generationPlan(contentSec: number, fps = 24): GenerationPlan | n
   }
 }
 
-/** 分镜段标题旁的一句话：生成 13.67s（12.67 + 前后 0.5s） */
+/** 分镜段标题旁的一句话：生成 13.17s（12.67 + 前后 0.25s） */
 export function generationLabel(contentSec: number, fps = 24): string | null {
   const plan = generationPlan(contentSec, fps)
   if (!plan) return null
   const content = Math.round(Number(contentSec) * 100) / 100
   const cap = plan.capped ? `，封顶 ${GEN_MAX_SEC}s` : ''
-  return `生成 ${plan.targetSec}s（${content} + 前后 0.5s${cap}）`
+  return `生成 ${plan.targetSec}s（${content} + 前后 0.25s${cap}）`
 }
 
 /**
@@ -112,6 +115,7 @@ export function trackLayout(shots: ShotLike[], totalSec: number): TrackBlock[] {
     return {
       id: s.id ?? '',
       no: s.no,
+      sceneIndex: s.sceneIndex ?? null,
       boardEnabled: s.boardEnabled === true,
       size: (s.size ?? '').trim(),
       camera: (s.camera ?? '').trim(),
@@ -172,4 +176,56 @@ export function statusTone(status: string): StatusTone {
 /** 一个镜头在轨道里能不能放下气泡文字（窄镜头只留色点，避免压字）。 */
 export function bubbleFits(widthPct: number, trackPx = 900): boolean {
   return (widthPct / 100) * trackPx >= 96
+}
+
+/** 根据 1 起 sceneIndex 查场景名；查不到返回 null。 */
+export function shotSceneName(sceneIndex: number | null | undefined, sceneNames: string[]): string | null {
+  const idx = Number(sceneIndex)
+  if (!Number.isInteger(idx) || idx < 1) return null
+  const name = (sceneNames[idx - 1] ?? '').trim()
+  return name || null
+}
+
+/** 收集一段内实际用到的所有场景名（去重保序）；镜头未标 sceneIndex 时退回 seg.scene。 */
+export function segmentSceneNames(seg: SegmentLike, sceneNames: string[]): string[] {
+  const out: string[] = []
+  for (const sh of seg.shots) {
+    const name = shotSceneName(sh.sceneIndex, sceneNames)
+    if (name && !out.includes(name)) out.push(name)
+  }
+  if (out.length === 0 && seg.scene?.trim()) out.push(seg.scene.trim())
+  return out
+}
+
+export interface PreviewRefLike {
+  name: string
+  path: string
+  exists: boolean
+  source?: string
+}
+
+/**
+ * 为单镜头挑预览参考图：当一段包含多个场景时，按镜头自己的场景名匹配对应 `场景:xxx` 参考图，
+ * 匹配不到再退回本段第一张可用参考图。
+ */
+export function resolveShotSceneRef<T extends PreviewRefLike>(
+  refs: T[] | undefined,
+  sceneName: string | null | undefined
+): T | null {
+  if (!refs || refs.length === 0) return null
+  const existing = refs.filter((r) => r.exists)
+  if (existing.length === 0) return null
+  const target = (sceneName ?? '').trim()
+  if (target) {
+    const sceneRefs = existing.filter((r) => (r.source ?? '').startsWith('场景:'))
+    const labelOf = (r: T) => (r.source ?? '').replace(/^场景:/, '').replace(/（.*$/, '').trim()
+    const exact = sceneRefs.find((r) => labelOf(r) === target || r.name === target)
+    if (exact) return exact
+    const fuzzy = sceneRefs.find((r) => {
+      const lbl = labelOf(r)
+      return (lbl && (lbl.includes(target) || target.includes(lbl))) || r.name.includes(target) || target.includes(r.name)
+    })
+    if (fuzzy) return fuzzy
+  }
+  return existing[0] ?? null
 }

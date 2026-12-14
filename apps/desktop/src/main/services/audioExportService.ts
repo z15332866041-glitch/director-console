@@ -4,7 +4,6 @@ import type { DatabaseSync } from 'node:sqlite'
 import { appError } from '@dc/contracts'
 import type { AudioTarget } from '@dc/core'
 import { createAudioAssignService } from './audioAssignService'
-import { commitAll } from './workspaceService'
 
 export interface AudioExportResult {
   files: string[]
@@ -38,8 +37,17 @@ export function createAudioExportService(deps: { getDb: (path: string) => Databa
         '| 段 | 角色 | 样本 | 时长 | 主角 | 试听结论 |',
         '|---|---|---|---|---|---|'
       ]
+      const epCountRow = db.prepare('SELECT COUNT(*) AS c FROM episode').get() as { c: number } | undefined
+      const distinctEpisodes = new Set(allocations.map((a) => a.episodeId ?? `ep:${a.episodeNo ?? 1}`))
+      const multiEpisode =
+        Number(epCountRow?.c ?? 0) > 1 ||
+        distinctEpisodes.size > 1 ||
+        allocations.some((a) => (a.episodeNo ?? 1) > 1)
+
       let clips = 0
       for (const a of allocations) {
+        const epNo = a.episodeNo ?? 1
+        const epPrefix = multiEpisode ? `第${String(epNo).padStart(2, '0')}集-` : ''
         for (const c of a.clips) {
           const src = join(projectPath, c.path)
           if (!existsSync(src)) {
@@ -47,7 +55,11 @@ export function createAudioExportService(deps: { getDb: (path: string) => Databa
             continue
           }
           const safe = c.character.replace(/[\\/:*?"<>|]/g, '_')
-          const rel = join('交付', '配音轨', `段${String(a.segmentNo).padStart(2, '0')}-${safe}-${c.durationSec}s${extname(c.path) || '.wav'}`)
+          const rel = join(
+            '交付',
+            '配音轨',
+            `${epPrefix}段${String(a.segmentNo).padStart(2, '0')}-${safe}-${c.durationSec}s${extname(c.path) || '.wav'}`
+          )
           copyFileSync(src, join(projectPath, rel))
           files.push(rel)
           clips++
@@ -66,7 +78,6 @@ export function createAudioExportService(deps: { getDb: (path: string) => Databa
       writeFileSync(manifestFile, JSON.stringify(allocations, null, 2), 'utf-8')
       files.push(join('交付', '音频分配.json'))
 
-      commitAll(projectPath, `[⑩音色] 导出配音轨: ${clips} 条 / ${allocations.length} 段`)
       return { files, segments: allocations.length, clips, missingFiles }
     }
   }

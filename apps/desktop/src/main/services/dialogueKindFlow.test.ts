@@ -77,35 +77,31 @@ describe('台词三分类真机链路', () => {
     const seg2 = dialogueBlock(2)
     const seg3 = dialogueBlock(3)
 
-    // 台词行（模板里的「本段台词」标题行不算，模板是通用的类型说明）
-    const lineOf = (block: string, label: string): string =>
-      block.split(/\r?\n/).find((l) => l.includes(label)) ?? ''
-    // 旁白段：标画外、画面人物不开口，且不写口型幅度
-    expect(seg1).toContain('画外')
-    expect(seg1).toContain('<d>[Chinese] 二〇二一年三月十三号，他在这家便利店借过两千一百块钱</d>')
-    expect(lineOf(seg1, '两千一百块钱')).not.toContain('口型幅度')
-    // 主角心声：标内心独白（画外），本人不开口
-    expect(seg2).toContain('画外')
-    expect(seg2).toContain('<d>[Chinese] 我不能再等了</d>')
-    expect(lineOf(seg2, '我不能再等了')).not.toContain('口型幅度')
-    // 配角心声：同样不开口
-    expect(seg3).toContain('画外')
-    expect(seg3).toContain('<d>[Chinese] 这孩子，终究还是回来了</d>')
-    expect(lineOf(seg3, '终究还是回来了')).not.toContain('口型幅度')
+    // 终极版音画解耦 + V2 英文骨架：旁白与心声全部纯画面出片（不写 <d> 也不传 <Audio>），文案单独提取到 ttsLines 供后期 TTS
+    expect(seg1).not.toContain('<d>')
+    expect(seg1).not.toContain('<Audio')
+    expect(seg1).toContain('Ambient sound only.')
+    expect(seg1).toContain('No one speaks.')
+    expect(seg2).not.toContain('<d>')
+    expect(seg2).not.toContain('<Audio')
+    expect(seg3).not.toContain('<d>')
+    expect(seg3).not.toContain('<Audio')
+
+    const list = prompt.list({ projectPath: project.path })
+    expect(list.find((s) => s.no === 1)?.ttsLines?.[0]?.text).toContain('两千一百块钱')
+    expect(list.find((s) => s.no === 2)?.ttsLines?.[0]?.text).toBe('我不能再等了')
+    expect(list.find((s) => s.no === 3)?.ttsLines?.[0]?.text).toBe('这孩子，终究还是回来了')
 
     const assign = createAudioAssignService({ getDb: (p) => projects.getDb(p) })
     const [a1, a2, a3] = assign.allocateAll({ projectPath: project.path })
 
-    // 旁白段：走旁白音色
-    expect(a1!.clips.map((c) => c.character)).toEqual(['旁白'])
-    expect(a1!.totalSec).toBe(10)
-    // 主角心声：用主角本人的 10s 音色
-    expect(a2!.clips.map((c) => c.character)).toEqual(['李明'])
-    expect(a2!.note).toContain('心声用本人')
-    // 配角心声：没有本人 10s 样本 → 不分配，不借用主角/旁白
+    // 三段都是旁白或心声：全部纯画面出片，不向视频模型分配参考音频
+    expect(a1!.clips).toHaveLength(0)
+    expect(a1!.note).toContain('TTS')
+    expect(a2!.clips).toHaveLength(0)
+    expect(a2!.note).toContain('TTS')
     expect(a3!.clips).toHaveLength(0)
-    expect(a3!.note).toContain('不借用')
-    expect(a3!.missing).toContain('王婶')
+    expect(a3!.note).toContain('TTS')
 
     // 打印真机结果，便于人工核对
     const report = [

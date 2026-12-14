@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -22,7 +21,9 @@ export interface DiagPaths {
 }
 
 export interface DiagnosticsService {
-  run(input: { projectPath?: string }): Promise<{ items: DiagItem[]; okCount: number; failCount: number }>
+  run(input: {
+    projectPath?: string
+  }): Promise<{ items: DiagItem[]; okCount: number; failCount: number; optionalFail: number }>
   exportBundle(input: { projectPath?: string }): Promise<{ file: string }>
 }
 
@@ -59,13 +60,6 @@ export function createDiagnosticsService(deps: {
         `${process.versions['electron'] ?? '—'} / Node ${process.versions.node} / Chromium ${process.versions.chrome ?? '—'}`
       )
 
-      try {
-        const out = execFileSync('git', ['--version'], { encoding: 'utf-8' }).trim()
-        add('Git', true, out)
-      } catch (e) {
-        add('Git', false, `不可用：${e instanceof Error ? e.message : String(e)}`, '安装 Git 并确认在 PATH 中')
-      }
-
       const ping = await deps.pingSidecar()
       add('Python sidecar', ping.ok, ping.ok ? `pong ${ping.version ?? ''}` : (ping.message ?? '无响应'), '重装应用或查看安装目录下 sidecar', true)
 
@@ -89,9 +83,21 @@ export function createDiagnosticsService(deps: {
       const face = firstExisting(paths.face)
       add('人脸模型', Boolean(face), face ?? '未找到 yunet.onnx/w600k_r50.onnx', '随安装包分发；也可用 DC_FACE_MODEL 指定目录')
       const asrModel = firstExisting(paths.asrModel)
-      add('ASR 模型', Boolean(asrModel), asrModel ?? '未找到 SenseVoice', '把 SenseVoice 放到纯 ASCII 路径，并用 DC_ASR_MODEL 指定')
+      add(
+        'ASR 模型',
+        Boolean(asrModel),
+        asrModel ?? '未找到 SenseVoice（仅本地音频转写质检用，不影响出片）',
+        '把 SenseVoice 放到纯 ASCII 路径，并用 DC_ASR_MODEL 指定',
+        true
+      )
       const python = firstExisting(paths.python)
-      add('ASR Python', Boolean(python), python ?? '未找到带 funasr 的 Python', '设置 DC_ASR_PYTHON 指向可用 Python')
+      add(
+        'ASR Python',
+        Boolean(python),
+        python ?? '未找到带 funasr 的 Python（仅本地音频转写质检用，不影响出片）',
+        '设置 DC_ASR_PYTHON 指向可用 Python',
+        true
+      )
       const ffmpeg = firstExisting(paths.ffmpeg)
       add('ffmpeg', Boolean(ffmpeg), ffmpeg ?? '未找到', '设置 DC_FFMPEG，或把 ffmpeg 放进 PATH')
 

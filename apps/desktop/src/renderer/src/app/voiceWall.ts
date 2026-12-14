@@ -1,5 +1,5 @@
-/** 音色页音频卡的纯逻辑：角色合并、10s 口径、波形模拟。无 DOM。 */
-import { VOICE_MIN_SEC, voiceBadge } from './characterWall'
+/** 音色页音频卡的纯逻辑：角色合并、8–15s 有效口径、波形模拟。无 DOM。 */
+import { sampleValid, voiceBadge } from './characterWall'
 import type { VoiceBadge } from './characterWall'
 import type { Importance } from '../ui/roleRules'
 
@@ -41,16 +41,17 @@ export function buildVoiceCards(input: {
     if (!name || seen.has(name)) continue
     seen.add(name)
     const samples = [...(input.samples[name] ?? [])].sort(
-      (a, b) => Number(b.durationSec >= VOICE_MIN_SEC) - Number(a.durationSec >= VOICE_MIN_SEC) || b.durationSec - a.durationSec
+      (a, b) => Number(sampleValid(b.durationSec)) - Number(sampleValid(a.durationSec)) || b.durationSec - a.durationSec
     )
     const longest = samples.reduce((m, s) => Math.max(m, Number(s.durationSec) || 0), 0)
+    const hasValid = samples.some((s) => sampleValid(s.durationSec))
     const importance = importanceOf(name, input.importance, samples)
     cards.push({
       name,
       importance,
       samples,
       longest,
-      valid: longest >= VOICE_MIN_SEC && longest <= 15,
+      valid: hasValid,
       badge: voiceBadge(samples.map((s) => ({ durationSec: s.durationSec }))),
       npc: importance === 'npc'
     })

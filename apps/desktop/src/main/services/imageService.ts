@@ -4,7 +4,6 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError, buildPropPrompt } from '@dc/contracts'
 import { resolveSegmentRef } from './episodeService'
-import { commitAll } from './workspaceService'
 import { readStoryStyle } from './storySetting'
 
 export interface ImageGenProvider {
@@ -234,7 +233,6 @@ export function createImageService(deps: {
           'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(id, project.id, kind, assetName, JSON.stringify([]), JSON.stringify(images), JSON.stringify(features), 'ready')
       }
-      commitAll(projectPath, `[⑤资产] 生成: ${kind}/${assetName} ← ${rel}（参考 ${referencesUsed.length}）`)
       deps.onUsage?.({
         projectPath,
         assetId: id,

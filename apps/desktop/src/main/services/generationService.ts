@@ -62,6 +62,8 @@ export type GenerationExecutor = (task: {
   audioRefs?: string[]
   /** 单镜头任务：该镜头的 id / 镜号 / 时长；段任务为 undefined */
   shot?: { id: string; no: number; durSec: number }
+  /** 本次运行专属的中断信号：cancel() 同步触发，绝不受后续 retry() 改库竞态影响 */
+  signal?: AbortSignal
 }) => Promise<
   | { ok: true; file: string; cost?: GenerationCost; elapsedMs?: number; remoteTaskId?: string }
   | {
@@ -105,6 +107,8 @@ export interface GenerationService {
     profileId?: string
   }): GenerationTask
   cancel(input: { projectPath: string; id: string }): void
+  /** 等待被中断任务的运行器完成清理（含通知 RunningHub 取消远程任务），最多等 timeoutMs */
+  waitForCancel?(id: string, timeoutMs?: number): Promise<void>
   retry(input: { projectPath: string; id: string }): void
   rerun(input: { projectPath: string; id: string }): GenerationTask
   recover(input: { projectPath: string }): { interrupted: number }
@@ -384,6 +388,9 @@ export function createGenerationService(deps: {
     episodeId?: string
   ) => string[]
 }): GenerationService {
+  /** 正在执行中的任务中断控制器：cancel() 同步触发 abort，彻底避免「中断后立刻重试改回 queued 导致旧任务没停」竞态。 */
+  const activeRuns = new Map<string, { controller: AbortController; done: Promise<void> }>()
+
   function rowToTask(row: Record<string, unknown>): GenerationTask {
     return {
       id: String(row['id']),
@@ -505,6 +512,7 @@ export function createGenerationService(deps: {
       if (Number(board.enabled) !== 1) {
         throw appError('validate', 'VALIDATION', '该镜头的分镜图未启用：请先点「确认使用」再单独生成')
       }
+      const effectiveProfileId = resolveProfileIdForRun(db, profileId)
       // 参考图顺序：已确认分镜图（首帧主参考）→ 手选场景/人物/道具，受档案 maxImages 截断
       const references = [String(board.picked_path)]
       for (const assetId of parseIdArray(board.ref_asset_ids)) {
@@ -517,8 +525,8 @@ export function createGenerationService(deps: {
         if (!first) throw appError('validate', 'VALIDATION', `资产「${asset.name}」还没有可用图片`)
         if (!references.includes(first)) references.push(first)
       }
-      const maxImages = profileId
-        ? resolveProfileCapability(db, profileId).maxImages
+      const maxImages = effectiveProfileId
+        ? resolveProfileCapability(db, effectiveProfileId).maxImages
         : MAX_IMAGE_REFERENCES
       const limited = references.slice(0, Math.max(1, maxImages))
 
@@ -529,7 +537,7 @@ export function createGenerationService(deps: {
         deps.shotAudioRefsFor?.(
           projectPath,
           { segmentNo: ctx.segmentNo, speaker: ctx.shot.speaker },
-          profileId,
+          effectiveProfileId,
           ctx.episodeId ?? undefined
         ) ?? []
       const max = db.prepare('SELECT MAX(version) AS v FROM generation WHERE segment_id = ?').get(ctx.segmentId) as {
@@ -544,7 +552,7 @@ export function createGenerationService(deps: {
         durationSec,
         shot: { id: shotId, no: ctx.shot.no, durSec: durationSec }
       }
-      applyAudioRequest(db, request, audioClips, profileId)
+      applyAudioRequest(db, request, audioClips, effectiveProfileId)
       const id = randomUUID()
       db.prepare(
         'INSERT INTO generation (id, segment_id, episode_id, version, provider, workflow_profile_id, request, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -554,7 +562,7 @@ export function createGenerationService(deps: {
         ctx.episodeId,
         version,
         'runninghub',
-        profileId ?? null,
+        effectiveProfileId,
         JSON.stringify(request),
         'queued'
       )
@@ -584,6 +592,24 @@ export function createGenerationService(deps: {
         throw appError('validate', 'VALIDATION', '只有排队中/运行中的任务可以中断；已完成、已失败或已中断的任务请用重试')
       }
       db.prepare("UPDATE generation SET state = 'cancelled' WHERE id = ?").run(id)
+      // 同步立刻唤醒运行中的执行器：0ms 终止轮询并向 RunningHub 发 cancel，不再等 2s 定时检查
+      activeRuns.get(id)?.controller.abort()
+    },
+
+    async waitForCancel(id, timeoutMs = 5000) {
+      const active = activeRuns.get(id)
+      if (!active) return
+      let timer: NodeJS.Timeout | null = null
+      try {
+        await Promise.race([
+          active.done,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, Math.max(0, timeoutMs))
+          })
+        ])
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
     },
 
     retry({ projectPath, id }) {
@@ -613,7 +639,11 @@ export function createGenerationService(deps: {
         | { rev: number; text: string }
         | undefined
       const genRow = db
-        .prepare('SELECT version, request FROM generation WHERE segment_id = ? ORDER BY version DESC LIMIT 1')
+        .prepare(
+          `SELECT version, request FROM generation
+           WHERE segment_id = ? AND (request IS NULL OR request NOT LIKE '%"shotId"%')
+           ORDER BY version DESC LIMIT 1`
+        )
         .get(ref.id) as { version: number; request: string | null } | undefined
       const currentRev = revRow ? Number(revRow.rev) : null
       if (!genRow) {
@@ -771,11 +801,11 @@ export function createGenerationService(deps: {
       const fail = db.prepare(
         "UPDATE generation SET state = 'failed', error_code = ?, error_message = ?, remote_task_id = COALESCE(?, remote_task_id), raw_error = ? WHERE id = ? AND state = 'running'"
       )
-      const cancelStmt = db.prepare("UPDATE generation SET state = 'cancelled' WHERE id = ?")
+      const cancelStmt = db.prepare("UPDATE generation SET state = 'cancelled' WHERE id = ? AND state = 'running'")
       const stateStmt = db.prepare('SELECT state FROM generation WHERE id = ?')
       const isCancelled = (id: string): boolean =>
         (stateStmt.get(id) as { state?: string } | undefined)?.state === 'cancelled'
-      const argsOf = (task: GenerationTask): Parameters<GenerationExecutor>[0] => {
+      const argsOf = (task: GenerationTask, signal: AbortSignal): Parameters<GenerationExecutor>[0] => {
         const req = task.request ?? {}
         return {
           id: task.id,
@@ -786,6 +816,7 @@ export function createGenerationService(deps: {
           prompt: String(req['prompt'] ?? ''),
           references: (req['references'] as string[] | undefined) ?? [],
           audioRefs: (req['audio'] as { clips?: string[] } | undefined)?.clips ?? [],
+          signal,
           ...(isShotRequest(req)
             ? (() => {
                 const raw = req['shot'] as { id?: unknown; no?: unknown; durSec?: unknown } | undefined
@@ -807,22 +838,37 @@ export function createGenerationService(deps: {
           if (isCancelled(task.id)) continue
           processed++
 
-          let result = await executor(argsOf(task))
-          let attempt = 1
-          while (!result.ok && result.retryable && !result.cancelled && attempt < attempts) {
-            if (isCancelled(task.id)) break
-            onRetry?.({ taskId: task.id, attempt, code: result.code })
-            retried++
-            if (delayBase > 0) await new Promise((r) => setTimeout(r, delayBase * 2 ** (attempt - 1)))
-            if (isCancelled(task.id)) break
-            attempt++
-            result = await executor(argsOf(task))
+          const controller = new AbortController()
+          let resolveDone!: () => void
+          const donePromise = new Promise<void>((resolve) => {
+            resolveDone = resolve
+          })
+          const runEntry = { controller, done: donePromise }
+          activeRuns.set(task.id, runEntry)
+
+          let result: Awaited<ReturnType<GenerationExecutor>>
+          try {
+            result = await executor(argsOf(task, controller.signal))
+            let attempt = 1
+            // 已经拿到 remoteTaskId 的任务绝不自动重提交（防止 RunningHub 后台已完成/仍在跑时重复扣费）
+            while (!result.ok && result.retryable && !result.remoteTaskId && !result.cancelled && !controller.signal.aborted && attempt < attempts) {
+              if (controller.signal.aborted || isCancelled(task.id)) break
+              onRetry?.({ taskId: task.id, attempt, code: result.code })
+              retried++
+              if (delayBase > 0) await new Promise((r) => setTimeout(r, delayBase * 2 ** (attempt - 1)))
+              if (controller.signal.aborted || isCancelled(task.id)) break
+              attempt++
+              result = await executor(argsOf(task, controller.signal))
+            }
+          } finally {
+            if (activeRuns.get(task.id) === runEntry) activeRuns.delete(task.id)
+            resolveDone()
           }
 
-          // 等待期间被中断：远程任务无法退款，但本地不再落库/记账
-          if (isCancelled(task.id) || (!result.ok && result.cancelled === true)) {
+          // 等待期间被中断：本次运行权威看 controller.signal.aborted，绝不被后续 retry() 改回 queued 蒙蔽
+          if (controller.signal.aborted || isCancelled(task.id) || (!result.ok && result.cancelled === true)) {
             cancelled++
-            if (!isCancelled(task.id)) cancelStmt.run(task.id)
+            cancelStmt.run(task.id)
             continue
           }
           if (result.ok) {

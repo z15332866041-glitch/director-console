@@ -1,10 +1,18 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
 
 export function Button(
-  props: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'default' | 'ghost' | 'primary' | 'danger' }
+  props: ButtonHTMLAttributes<HTMLButtonElement> & {
+    variant?: 'default' | 'ghost' | 'primary' | 'danger'
+    size?: 'sm' | 'md'
+  }
 ): React.JSX.Element {
-  const { variant = 'default', className, ...rest } = props
-  return <button className={['btn', `btn-${variant}`, className ?? ''].join(' ').trim()} {...rest} />
+  const { variant = 'default', size = 'md', className, ...rest } = props
+  return (
+    <button
+      className={['btn', `btn-${variant}`, size === 'sm' ? 'btn-sm' : '', className ?? ''].filter(Boolean).join(' ')}
+      {...rest}
+    />
+  )
 }
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>): React.JSX.Element {
@@ -15,8 +23,21 @@ export function Select(props: SelectHTMLAttributes<HTMLSelectElement>): React.JS
   return <select className={['select', props.className ?? ''].join(' ').trim()} {...props} />
 }
 
-export function Tag({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'ok' | 'warn' | 'danger' }): React.JSX.Element {
-  return <span className={`tag tag-${tone}`}>{children}</span>
+export function Tag({
+  children,
+  tone = 'neutral',
+  dot = false
+}: {
+  children: ReactNode
+  tone?: 'neutral' | 'ok' | 'warn' | 'danger'
+  dot?: boolean
+}): React.JSX.Element {
+  return (
+    <span className={`tag tag-${tone}`}>
+      {dot ? <span className="tag-dot" aria-hidden="true" /> : null}
+      {children}
+    </span>
+  )
 }
 
 export function ProgressBar({ value, max = 100 }: { value: number; max?: number }): React.JSX.Element {

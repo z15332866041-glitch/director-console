@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { BUILTIN_PROMPT_STYLES, validatePromptStyle } from './prompt-style'
 
 describe('prompt styles', () => {
-  it('has four builtin styles', () => {
+  it('has five builtin styles including minimax-h3-infoflow', () => {
     expect(Object.keys(BUILTIN_PROMPT_STYLES)).toEqual([
       'minimax-h3',
+      'minimax-h3-infoflow',
       'seedance-2.0',
       'seedance-2.5',
       'neutral'

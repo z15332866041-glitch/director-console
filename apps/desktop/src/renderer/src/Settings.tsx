@@ -147,6 +147,8 @@ export default function Settings({ project }: { project: Project | null }): Reac
   const [videoHeaders, setVideoHeaders] = useState('{}')
   const [savedVideoHeaders, setSavedVideoHeaders] = useState<Record<string, string>>({})
   const [videoKeyProvider, setVideoKeyProvider] = useState<ProviderId>('runninghub')
+  const [videoInstanceType, setVideoInstanceType] = useState<'default' | 'plus' | 'ultra'>('plus')
+  const [videoDynamicPruneSlots, setVideoDynamicPruneSlots] = useState(true)
   const [showVideoKey, setShowVideoKey] = useState(false)
   const [videoStatus, setVideoStatus] = useState<InlineStatus | null>(null)
   const [videoSaving, setVideoSaving] = useState(false)
@@ -222,6 +224,8 @@ export default function Settings({ project }: { project: Project | null }): Reac
             loadedCatalog.video.find((p) => p.id === config.videoProvider)?.keyProvider ??
             'runninghub'
         )
+        setVideoInstanceType(config.videoInstanceType ?? 'plus')
+        setVideoDynamicPruneSlots(config.videoDynamicPruneSlots !== false)
         setProxy(config.proxy ?? '')
         setAudioProvider(config.audioProvider)
         setAudioBaseUrl(config.audioBaseUrl)
@@ -428,7 +432,9 @@ export default function Settings({ project }: { project: Project | null }): Reac
       videoProvider,
       videoBaseUrl: videoBaseUrl.trim(),
       videoHeaders: headers,
-      videoKeyProvider
+      videoKeyProvider,
+      videoInstanceType,
+      videoDynamicPruneSlots
     })
     setVideoSaving(false)
     if (result.ok) {
@@ -586,12 +592,43 @@ export default function Settings({ project }: { project: Project | null }): Reac
 
   const busyOnRows = rowBusy !== null || deleteBusy !== null
 
+  const navSections = [
+    { id: 'settings-llm-title', label: '文本模型' },
+    { id: 'settings-image-title', label: '生图模型' },
+    { id: 'settings-video-title', label: '生视频模型' },
+    { id: 'settings-audio-title', label: '音色设计' },
+    { id: 'settings-engine-title', label: '本地引擎与质量' },
+    { id: 'settings-keys-title', label: '已保存密钥' }
+  ]
+
+  function jumpToSection(id: string): void {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
     <div className="settings-page">
-      <h1 className="settings-title">设置</h1>
+      <div className="page-head">
+        <div>
+          <h1 className="settings-title">设置</h1>
+          <p className="subtitle">模型接入、音色服务、本地引擎与供应商密钥集中管理</p>
+        </div>
+      </div>
+
+      <nav className="settings-nav toolbar-sticky" aria-label="设置分区跳转">
+        {navSections.map((sec) => (
+          <button
+            key={sec.id}
+            type="button"
+            className="settings-nav-btn"
+            onClick={() => jumpToSection(sec.id)}
+          >
+            {sec.label}
+          </button>
+        ))}
+      </nav>
 
       {pageError ? (
-        <p className="notice notice-warn" role="alert">
+        <p className="callout callout-warn" role="alert">
           {pageError}
         </p>
       ) : null}
@@ -994,6 +1031,50 @@ export default function Settings({ project }: { project: Project | null }): Reac
             </div>
           </div>
 
+          {videoProvider === 'runninghub' ? (
+            <>
+              <div className="settings-row">
+                <label className="settings-label" htmlFor="video-instance-type">
+                  算力档位
+                </label>
+                <div className="settings-control">
+                  <Select
+                    id="video-instance-type"
+                    value={videoInstanceType}
+                    onChange={(e) => {
+                      setVideoInstanceType(e.target.value as 'default' | 'plus' | 'ultra')
+                      setVideoStatus(null)
+                    }}
+                  >
+                    <option value="plus">48G Plus（推荐，出片更快、不易爆显存）</option>
+                    <option value="default">24G 标准档（默认）</option>
+                    <option value="ultra">96G Ultra（超大显存）</option>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <label className="settings-label" htmlFor="video-dynamic-prune">
+                  空槽动态裁剪
+                </label>
+                <div className="settings-control">
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                    <input
+                      id="video-dynamic-prune"
+                      type="checkbox"
+                      checked={videoDynamicPruneSlots}
+                      onChange={(e) => {
+                        setVideoDynamicPruneSlots(e.target.checked)
+                        setVideoStatus(null)
+                      }}
+                    />
+                    <span>按实际参考图/音频数量动态裁掉空槽位（不传 example.png / 静音占位）</span>
+                  </label>
+                </div>
+              </div>
+            </>
+          ) : null}
+
           {showVideoHeaders ? (
             <div className="settings-row">
               <label className="settings-label" htmlFor="video-headers">
@@ -1251,7 +1332,7 @@ export default function Settings({ project }: { project: Project | null }): Reac
               return (
                 <li className="key-row" key={provider}>
                   <span className="key-name">{providerName(provider)}</span>
-                  <span className="key-tail">****{info.tail4}</span>
+                  <span className="key-tail num">****{info.tail4}</span>
                   <div className="key-actions">
                     <Button
                       type="button"

@@ -17,7 +17,7 @@ interface Ctx {
   close: () => void
 }
 
-/** 用项目服务建库：commitAll 需要 git 仓库，直接 openDatabase 会让保存路径报 GIT_UNAVAILABLE。 */
+/** 用项目服务建库：借它把项目目录骨架与数据库一次性建好，直接 openDatabase 会缺骨架目录。 */
 function setup(): Ctx {
   const root = mkdtempSync(join(tmpdir(), 'dc-ref-override-'))
   const projects = createProjectService({ recentFile: join(root, 'recent.json') })

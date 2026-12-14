@@ -1,10 +1,10 @@
 {
   "id": "minimax-h3",
-  "displayName": "MiniMax H3（六段式）",
+  "displayName": "MiniMax H3（英文骨架 V3 · 对白零串词）",
   "provider": "runninghub",
   "model": "MiniMax-H3",
   "officialDocUrl": "https://platform.minimax.cn/docs/guides/video-generation",
-  "version": "2026-11",
+  "version": "2026-12-v3.1",
   "refSyntax": "at-image",
   "dialoguePolicy": "in-prompt"
 }

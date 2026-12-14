@@ -7,13 +7,11 @@ import { DB_DIR, DB_FILE, openDatabase } from '../db/database'
 import { createImageService } from './imageService'
 import type { ImageGenProvider } from './imageService'
 import { createSceneViewsService } from './assetSceneViews'
-import { initRepo } from './workspaceService'
 
 function setup(): { db: DatabaseSync; dir: string } {
   const root = mkdtempSync(join(tmpdir(), 'dc-sceneviews-'))
   const dir = join(root, 'proj')
   const db = openDatabase(join(dir, DB_DIR, DB_FILE))
-  initRepo(dir)
   db.prepare('INSERT INTO project (id, name, path, aspect, fps, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
     'p-1',
     '剧',

@@ -267,7 +267,7 @@ export function HomePage({ version, project }: { version: string; project: Proje
             <strong>填密钥</strong>：设置页填 LLM / RunningHub / Agnes；填完点「测试」。
           </li>
           <li>
-            <strong>建项目</strong>：项目管理 → 新建，选画幅与 FPS，目录会自带 Git 版本管理。
+            <strong>建项目</strong>：项目管理 → 新建，选画幅与 FPS，自动生成本地项目目录与数据库。
           </li>
           <li>
             <strong>导剧本</strong>：剧本页导入 txt / md / docx，抽取人物与台词，核对后保存。

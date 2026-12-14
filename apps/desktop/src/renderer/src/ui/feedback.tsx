@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { modalKeyAction, nextFocusIndex } from './modalKeys'
+import { isTopOverlay, modalKeyAction, nextFocusIndex, nextOverlayId, popOverlay, pushOverlay } from './modalKeys'
 
 export type ToastTone = 'info' | 'ok' | 'warn' | 'error'
 
@@ -82,6 +82,7 @@ export function Modal({
   onCloseRef.current = onClose
   useEffect(() => {
     if (!open) return
+    const overlayId = pushOverlay(nextOverlayId('modal'))
     const prev = document.activeElement as HTMLElement | null
     const focusables = (): HTMLElement[] =>
       Array.from(
@@ -95,12 +96,14 @@ export function Modal({
       ref.current?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled])')
     ;(firstField ?? focusables()[0])?.focus()
     const onKey = (e: KeyboardEvent): void => {
+      if (!isTopOverlay(overlayId)) return
       const list = focusables()
       const active = list.indexOf(document.activeElement as HTMLElement)
       const action = modalKeyAction({
         key: e.key,
         shiftKey: e.shiftKey,
         isComposing: e.isComposing,
+        keyCode: e.keyCode,
         atFirst: active === 0,
         atLast: active === list.length - 1,
         focusableCount: list.length
@@ -119,6 +122,7 @@ export function Modal({
     }
     window.addEventListener('keydown', onKey)
     return () => {
+      popOverlay(overlayId)
       window.removeEventListener('keydown', onKey)
       prev?.focus()
     }
@@ -130,7 +134,7 @@ export function Modal({
       <div ref={ref} className={wide ? 'modal modal-wide' : 'modal'} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <strong>{title}</strong>
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
             关闭
           </button>
         </div>

@@ -5,6 +5,7 @@ import { EmptyState } from '../ui/states'
 import { toast } from '../ui/feedback'
 import { mediaUrl } from '../ui/media'
 import { Chips } from '../ui/wallUi'
+import { isTopOverlay, nextOverlayId, popOverlay, pushOverlay, shouldHandleEscape } from '../ui/modalKeys'
 import { useFirstFrame } from '../ui/thumb'
 import { formatSec } from '../ui/charts'
 import { buildSegmentCards } from './generateWall'
@@ -31,15 +32,18 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
   const [notes, setNotes] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const noteRef = useRef<HTMLInputElement | null>(null)
+  const reqIdRef = useRef(0)
   const [zoom, setZoom] = useState(false)
 
   const load = async (): Promise<void> => {
     if (!projectPath) return
+    const reqId = ++reqIdRef.current
     const [sb, gen, appr] = await Promise.all([
       window.dc.storyboard.get({ projectPath, ...epScope }),
       window.dc.generation.list({ projectPath, ...epScope }),
       window.dc.approval.list({ projectPath, ...epScope })
     ])
+    if (reqId !== reqIdRef.current) return
     if (sb.ok && gen.ok && appr.ok) {
       setCards(
         buildSegmentCards({
@@ -57,6 +61,9 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
 
   useEffect(() => {
     void load()
+    return () => {
+      reqIdRef.current++
+    }
   }, [projectPath, episodeId])
 
   // 切集：驳回原因与选中段都属于上一集，清掉避免误带到新集同号段
@@ -143,16 +150,30 @@ export function ApprovalPage({ project }: { project: Project | null }): React.JS
     } else toast.error(`${r.error.code}: ${r.error.message}`)
   }
 
+  // 全屏放大层纳入弹层栈：Esc 只关最顶层且屏蔽输入法组合态
+  useEffect(() => {
+    if (!zoom) return
+    const overlayId = pushOverlay(nextOverlayId('approval-zoom'))
+    const onKey = (e: KeyboardEvent): void => {
+      if (shouldHandleEscape(e) && isTopOverlay(overlayId)) {
+        e.preventDefault()
+        e.stopPropagation()
+        setZoom(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      popOverlay(overlayId)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [zoom])
+
   // 键盘：J/K 切段，A 通过，R 驳回（输入框里不触发）
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return
       if (busy) return
       const el = e.target as HTMLElement | null
-      if (e.key === 'Escape') {
-        setZoom(false)
-        return
-      }
       if (isTypingTarget(el?.tagName ?? '', el?.isContentEditable ?? false)) return
       const action = shortcutOf(e.key)
       if (!action) return

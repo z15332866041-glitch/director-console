@@ -2,7 +2,6 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { appError, ScriptStructuredSchema } from '@dc/contracts'
-import { commitAll } from './workspaceService'
 
 export interface ExportResult {
   files: string[]
@@ -28,10 +27,25 @@ export function createExportService(deps: { getDb: (path: string) => DatabaseSyn
         .all() as Record<string, unknown>[]
       if (segs.length === 0) throw appError('validate', 'VALIDATION', '还没有分镜，先到分镜页生成')
 
-      const rows = db
-        .prepare('SELECT structured FROM script_doc WHERE structured IS NOT NULL ORDER BY rowid DESC LIMIT 1')
-        .get() as { structured: string } | undefined
-      const dialogue = rows ? (ScriptStructuredSchema.parse(JSON.parse(rows.structured)).extraction?.dialogue ?? []) : []
+      const docRows = db
+        .prepare(
+          `SELECT d.episode_id, d.structured, COALESCE(e.no, 1) AS episode_no
+           FROM script_doc d LEFT JOIN episode e ON e.id = d.episode_id
+           WHERE d.structured IS NOT NULL
+           ORDER BY COALESCE(e.no, 1) ASC, d.rowid DESC`
+        )
+        .all() as { episode_id: string | null; structured: string; episode_no: number }[]
+      const seenEpisodes = new Set<string>()
+      const dialogue: { sceneIndex: number; speaker: string; text: string; kind: string }[] = []
+      for (const row of docRows) {
+        const key = row.episode_id ?? '__default__'
+        if (seenEpisodes.has(key)) continue
+        seenEpisodes.add(key)
+        const parsed = ScriptStructuredSchema.parse(JSON.parse(row.structured))
+        for (const d of parsed.extraction?.dialogue ?? []) {
+          dialogue.push(d)
+        }
+      }
 
       const dir = join(projectPath, '交付')
       mkdirSync(dir, { recursive: true })
@@ -42,7 +56,12 @@ export function createExportService(deps: { getDb: (path: string) => DatabaseSyn
       let totalShots = 0
       for (const seg of segs) {
         const gen = db
-          .prepare("SELECT version, file FROM generation WHERE segment_id = ? AND state = 'done' ORDER BY version DESC LIMIT 1")
+          .prepare(
+            `SELECT version, file FROM generation
+             WHERE segment_id = ? AND state = 'done'
+               AND (request IS NULL OR request NOT LIKE '%"shotId"%')
+             ORDER BY version DESC LIMIT 1`
+          )
           .get(String(seg['id'])) as { version: number; file: string | null } | undefined
         const appr = db
           .prepare('SELECT verdict FROM approval WHERE segment_id = ? ORDER BY rowid DESC LIMIT 1')
@@ -99,7 +118,6 @@ export function createExportService(deps: { getDb: (path: string) => DatabaseSyn
       writeFileSync(csvFile, '\uFEFF' + csv.join('\r\n'), 'utf-8')
       files.push(csvFile)
 
-      commitAll(projectPath, `[⑨交付] 导出: 成片清单/配音脚本/时间码表（${segs.length} 段）`)
       return {
         files,
         counts: { segments: segs.length, shots: totalShots, dialogue: dialogue.length }

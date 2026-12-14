@@ -37,4 +37,23 @@ describe('audioExportService', () => {
     expect(readFileSync(join(project.path, '交付', '音色试听清单.md'), 'utf-8')).toContain('小明')
     projects.close({ path: project.path })
   })
+
+  it('namespaces audio filenames by episode when multiple episodes exist', () => {
+    const { projects, project, exp } = setup()
+    const db = projects.getDb(project.path)!
+    const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
+    const ep1 = (db.prepare('SELECT id FROM episode ORDER BY no LIMIT 1').get() as { id: string }).id
+    db.prepare("INSERT INTO episode (id, project_id, no, title, created_at, updated_at) VALUES ('ep2', ?, 2, '第2集', '2026-01-02', '2026-01-02')").run(pid)
+    db.prepare("UPDATE segment SET episode_id = ? WHERE id = 's1'").run(ep1)
+    db.prepare(
+      "INSERT INTO segment (id, project_id, episode_id, no, requested_sec, frames, actual_sec, content_sec, status, current_version) VALUES ('s2', ?, 'ep2', 1, 15, 362, 15.08, 14.08, 'locked', 1)"
+    ).run(pid)
+    db.prepare("INSERT INTO shot (id, segment_id, no, dur_sec, visual, size, camera, line, speaker) VALUES ('h2','s2',1,15,'b','中景','固定','回。','小明')").run()
+
+    const r = exp.exportTracks({ projectPath: project.path })
+    expect(r.clips).toBe(2)
+    expect(existsSync(join(project.path, '交付', '配音轨', '第01集-段01-小明-10s.wav'))).toBe(true)
+    expect(existsSync(join(project.path, '交付', '配音轨', '第02集-段01-小明-10s.wav'))).toBe(true)
+    projects.close({ path: project.path })
+  })
 })

@@ -42,7 +42,7 @@ Add-Check '工作区可写' {
   'ok'
 }
 Add-Check '语料目录' {
-  $p = 'D:\工作\短剧素材\智启泽州\素材'
+  $p = 'D:\工作\短剧素材\示例项目\素材'
   if (-not (Test-Path $p)) { throw "缺少语料目录 $p" }
   $n = (Get-ChildItem $p -Recurse -File).Count
   "$n files"

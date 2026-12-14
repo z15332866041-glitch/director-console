@@ -11,7 +11,6 @@ export type CameraSpeed = 'slow' | 'medium' | 'fast'
 export function cameraType(camera: string | null): string {
   const text = (camera ?? '').trim()
   if (!text) return 'fixed camera'
-  if (text.includes('固定')) return 'fixed camera'
   // 「后退跟」要在「跟拍」之前判断，否则会被「跟」抢先命中成 tracks forward
   if (text.includes('后退跟')) return 'tracks backward'
   if (text.includes('跟拍')) return 'tracks forward'
@@ -21,8 +20,9 @@ export function cameraType(camera: string | null): string {
   if (text.includes('摇右')) return 'pans right'
   if (text.includes('推')) return 'pushes in'
   if (text.includes('拉') || text.includes('后拉')) return 'pulls back'
-  if (text.includes('俯')) return 'tilts down'
-  if (text.includes('仰')) return 'tilts up'
+  if (text.includes('俯') || text.includes('下摇')) return 'tilts down'
+  if (text.includes('仰') || text.includes('上摇')) return 'tilts up'
+  if (text.includes('固定')) return 'fixed camera'
   return 'fixed camera'
 }
 

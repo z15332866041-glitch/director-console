@@ -23,6 +23,7 @@ export interface ShotRow {
   /** dialogue / vo / inner / action；旧数据为 null */
   line_kind: string | null
   sound: string | null
+  scene_index?: number | null
 }
 
 export interface ShotTimingPlan {
@@ -32,6 +33,8 @@ export interface ShotTimingPlan {
   excluded: number
   /** 剩余参与整段生成的镜头数 */
   remaining: number
+  /** 剩余镜头真实 dur_sec 之和（用于精确注入生成帧数，避免容器取整多出 1.5s 空白尾巴） */
+  contentSumSec: number
   /** 剩余镜头的段容器时长；remaining = 0 时为 null */
   timing: Timing | null
 }
@@ -63,13 +66,14 @@ export function planShotTiming(shots: ShotRow[], enabledIds: ReadonlySet<string>
   const remaining = remainingShots(shots, enabledIds)
   const excluded = shots.length - remaining.length
   if (remaining.length === 0) {
-    return { total: shots.length, excluded, remaining: 0, timing: null }
+    return { total: shots.length, excluded, remaining: 0, contentSumSec: 0, timing: null }
   }
   const sum = remaining.reduce((acc, shot) => acc + Math.max(0, Number(shot.dur_sec) || 0), 0)
   return {
     total: shots.length,
     excluded,
     remaining: remaining.length,
+    contentSumSec: Number(sum.toFixed(2)),
     timing: timingFor(chooseRequestSec(sum))
   }
 }
