@@ -169,7 +169,7 @@ describe('syncExtractionAssets phases', () => {
         props: [],
         characters: [
           {
-            name: '赵建飞',
+            name: '李雷',
             aliases: [],
             phases: [
               { name: '常态', prompt: '四十岁男性，深灰夹克，短寸头' },
@@ -180,7 +180,7 @@ describe('syncExtractionAssets phases', () => {
       })
     )
     expect(result).toMatchObject({ characters: 1, phases: 2 })
-    const row = assets(db).find((asset) => asset.kind === 'character' && asset.name === '赵建飞')
+    const row = assets(db).find((asset) => asset.kind === 'character' && asset.name === '李雷')
     expect(row).toBeTruthy()
     expect(JSON.parse(row!.images)).toEqual([])
     const phases = parseAssetFeatures(row!.features)['phases'] as { id: string; name: string; parentId?: string; trigger?: string }[]
@@ -198,7 +198,7 @@ describe('syncExtractionAssets phases', () => {
       'asset-char',
       'p-1',
       'character',
-      '赵建飞',
+      '李雷',
       '[]',
       '[]',
       JSON.stringify({
@@ -217,7 +217,7 @@ describe('syncExtractionAssets phases', () => {
         props: [],
         characters: [
           {
-            name: '赵建飞',
+            name: '李雷',
             aliases: [],
             phases: [
               { name: '常态', prompt: '自动抽取的常态提示词（不应覆盖）' },
@@ -259,13 +259,13 @@ describe('syncExtractionAssets phases', () => {
         scenes: [{ name: '客厅', prompt: '客厅，木家具', phases: roots('场景', 5) }],
         props: [],
         characters: [
-          { name: '赵建飞', aliases: [], phases: roots('主角', 12) },
+          { name: '李雷', aliases: [], phases: roots('主角', 12) },
           { name: '保安', aliases: [], phases: roots('NPC', 5) }
         ]
       })
     )
     const rows = assets(db)
-    const lead = rows.find((row) => row.kind === 'character' && row.name === '赵建飞')!
+    const lead = rows.find((row) => row.kind === 'character' && row.name === '李雷')!
     const npc = rows.find((row) => row.kind === 'character' && row.name === '保安')!
     const scene = rows.find((row) => row.kind === 'scene' && row.name === '客厅')!
     expect((parseAssetFeatures(lead.features)['phases'] as unknown[]).length).toBe(9)
@@ -295,11 +295,11 @@ describe('syncExtractionAssets phases', () => {
     const manual = extraction({
       scenes: [{ name: '客厅', prompt: '客厅，木家具', phases: roots('场景', 5) }],
       props: [],
-      characters: [{ name: '赵建飞', aliases: [], phases: roots('手改', 12) }]
+      characters: [{ name: '李雷', aliases: [], phases: roots('手改', 12) }]
     })
     syncExtractionAssets(db, manual, { autoLimits: false })
     const rows = assets(db)
-    const lead = rows.find((row) => row.kind === 'character' && row.name === '赵建飞')!
+    const lead = rows.find((row) => row.kind === 'character' && row.name === '李雷')!
     const scene = rows.find((row) => row.kind === 'scene' && row.name === '客厅')!
     expect((parseAssetFeatures(lead.features)['phases'] as unknown[]).length).toBe(12)
     expect((parseAssetFeatures(scene.features)['phases'] as unknown[]).length).toBe(5)
@@ -317,7 +317,7 @@ describe('syncExtractionAssets phases', () => {
         props: [],
         characters: [
           {
-            name: '赵建飞',
+            name: '李雷',
             aliases: [],
             phases: [
               { name: 'A', prompt: 'A提示词' },
@@ -336,7 +336,7 @@ describe('syncExtractionAssets phases', () => {
         ]
       })
     )
-    const row = assets(db).find((asset) => asset.kind === 'character' && asset.name === '赵建飞')!
+    const row = assets(db).find((asset) => asset.kind === 'character' && asset.name === '李雷')!
     const phases = parseAssetFeatures(row.features)['phases'] as { name: string; parentId?: string }[]
     expect(phases.map((phase) => phase.name)).toEqual(['A', 'B', 'D', 'E', 'F', 'G', 'H', 'I', 'J'])
     expect(phases.map((phase) => phase.parentId).filter(Boolean).length).toBe(8)
@@ -347,14 +347,14 @@ describe('syncExtractionAssets phases', () => {
 
   it('场景与道具变体名（门头外/正门外、细框圆眼镜/大圆框眼镜）复用已有资产并补录别名，不制造重复占位', () => {
     const { db } = setup()
-    // 已有带图场景「山西瑞康门店外」和道具「透明大圆框眼镜」
+    // 已有带图场景「示例门店外」和道具「透明大圆框眼镜」
     db.prepare(
       'INSERT INTO asset (id, project_id, kind, name, aliases, images, features, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(
       'scene-ready',
       'p-1',
       'scene',
-      '山西瑞康门店外',
+      '示例门店外',
       '[]',
       JSON.stringify([{ path: '资产/scene/门头.png', sha256: 'a'.repeat(64), bytes: 100 }]),
       JSON.stringify({ prompt: '门头外', source: 'extraction', kind: 'scene' }),
@@ -363,14 +363,14 @@ describe('syncExtractionAssets phases', () => {
     syncExtractionAssets(
       db,
       extraction({
-        scenes: [{ name: '山西瑞康门店门头外', prompt: '门头外新描述', timeOfDay: ['day'] }],
+        scenes: [{ name: '示例门店门头外', prompt: '门头外新描述', timeOfDay: ['day'] }],
         props: [{ name: '透明大圆框眼镜', prompt: '透明大圆框眼镜特写' }]
       })
     )
     const r2 = syncExtractionAssets(
       db,
       extraction({
-        scenes: [{ name: '山西瑞康门店门头正门外', prompt: '正门外新描述', timeOfDay: ['day'] }],
+        scenes: [{ name: '示例门店门头正门外', prompt: '正门外新描述', timeOfDay: ['day'] }],
         props: [
           { name: '透明细框圆眼镜', prompt: '透明细框圆眼镜特写' },
           { name: '透明细边圆框眼镜', prompt: '透明细边圆框眼镜特写' }
@@ -384,18 +384,18 @@ describe('syncExtractionAssets phases', () => {
     expect(rows.filter((r) => r.kind === 'prop')).toHaveLength(1)
     const sceneRow = db.prepare('SELECT aliases FROM asset WHERE id = ?').get('scene-ready') as { aliases: string }
     expect(JSON.parse(sceneRow.aliases)).toEqual(
-      expect.arrayContaining(['山西瑞康门店门头外', '山西瑞康门店门头正门外'])
+      expect.arrayContaining(['示例门店门头外', '示例门店门头正门外'])
     )
     db.close()
   })
 
   it('语义冲突（室内外、前后、互斥颜色、不同物件）绝不误合并', () => {
-    expect(similarAssetNameScore('山西瑞康门店外', '山西瑞康门店内')).toBe(0)
+    expect(similarAssetNameScore('示例门店外', '示例门店内')).toBe(0)
     expect(similarAssetNameScore('超市前门', '超市后门')).toBe(0)
     expect(similarAssetNameScore('白色电动车', '黑色电动车')).toBe(0)
     expect(similarAssetNameScore('复古眼镜', '太阳眼镜')).toBe(0)
     expect(similarAssetNameScore('客厅', '客厅·夜')).toBe(0)
-    expect(similarAssetNameScore('山西瑞康门店外', '山西瑞康门店门头正门外')).toBeGreaterThan(0)
+    expect(similarAssetNameScore('示例门店外', '示例门店门头正门外')).toBeGreaterThan(0)
     expect(similarAssetNameScore('透明大圆框眼镜', '透明细边圆框眼镜')).toBeGreaterThan(0)
   })
 
@@ -407,7 +407,7 @@ describe('syncExtractionAssets phases', () => {
       's-dirty',
       'p-1',
       'scene',
-      '山西瑞康门店门头正门外',
+      '示例门店门头正门外',
       '[]',
       '[]',
       JSON.stringify({ source: 'extraction', kind: 'scene' }),
@@ -419,7 +419,7 @@ describe('syncExtractionAssets phases', () => {
       's-ready',
       'p-1',
       'scene',
-      '山西瑞康门店外',
+      '示例门店外',
       '[]',
       JSON.stringify([{ path: '资产/scene/a.png', sha256: '1'.repeat(64), bytes: 1 }]),
       JSON.stringify({ source: 'extraction', kind: 'scene' }),
@@ -431,14 +431,14 @@ describe('syncExtractionAssets phases', () => {
       's-night',
       'p-1',
       'scene',
-      '山西瑞康门店外·夜',
+      '示例门店外·夜',
       '[]',
       '[]',
       JSON.stringify({ source: 'extraction', kind: 'scene', variant: 'night' }),
       'missing'
     )
     const names = collectExistingAssetNamesForPrompt(db)
-    expect(names.scenes).toEqual(['山西瑞康门店外'])
+    expect(names.scenes).toEqual(['示例门店外'])
     db.close()
   })
 })
@@ -452,16 +452,16 @@ describe('syncExtractionAssets 角色资产需求', () => {
         scenes: [],
         props: [],
         characters: [
-          { name: '林晚', aliases: ['林姐'], appearance: '中国人，东亚面孔，32岁女性，齐肩黑发低马尾' },
-          { name: '王姐', aliases: [], appearance: '中国人，东亚面孔，四十多岁女性，烫卷短发' },
+          { name: '苏晴', aliases: ['晴姐'], appearance: '中国人，东亚面孔，32岁女性，齐肩黑发低马尾' },
+          { name: '张姨', aliases: [], appearance: '中国人，东亚面孔，四十多岁女性，烫卷短发' },
           { name: '旁白', aliases: [], appearance: '四十岁上下男性旁白' }
         ]
       })
     )
     expect(result).toMatchObject({ characters: 2, phases: 0 })
     const rows = assets(db)
-    expect(rows.map((row) => `${row.kind}:${row.name}`).sort()).toEqual(['character:林晚', 'character:王姐'])
-    const lead = rows.find((row) => row.name === '林晚')!
+    expect(rows.map((row) => `${row.kind}:${row.name}`).sort()).toEqual(['character:苏晴', 'character:张姨'].sort())
+    const lead = rows.find((row) => row.name === '苏晴')!
     expect(parseAssetFeatures(lead.features)).toMatchObject({
       kind: 'character',
       source: 'extraction',
@@ -478,7 +478,7 @@ describe('syncExtractionAssets 角色资产需求', () => {
     const ex = extraction({
       scenes: [],
       props: [],
-      characters: [{ name: '林晚', aliases: [], appearance: '中国人，东亚面孔，32岁女性' }]
+      characters: [{ name: '苏晴', aliases: [], appearance: '中国人，东亚面孔，32岁女性' }]
     })
     db.prepare('INSERT INTO script_doc (id, project_id, src_path, kind, structured) VALUES (?, ?, ?, ?, ?)').run(
       'doc-1',
@@ -508,9 +508,9 @@ describe('syncExtractionAssets 角色资产需求', () => {
       'asset-char',
       'p-1',
       'character',
-      '林晚',
+      '苏晴',
       '[]',
-      JSON.stringify([{ path: '资产/character/林晚.png', sha256: '0'.repeat(64), bytes: 1 }]),
+      JSON.stringify([{ path: '资产/character/苏晴.png', sha256: '0'.repeat(64), bytes: 1 }]),
       JSON.stringify({ kind: 'character', prompt: '生图时的真实提示词', provider: 'agnes' }),
       'ready'
     )
@@ -519,7 +519,7 @@ describe('syncExtractionAssets 角色资产需求', () => {
       extraction({
         scenes: [],
         props: [],
-        characters: [{ name: '林晚', aliases: [], appearance: '中国人，东亚面孔，32岁女性' }]
+        characters: [{ name: '苏晴', aliases: [], appearance: '中国人，东亚面孔，32岁女性' }]
       })
     )
     expect(result).toMatchObject({ characters: 0 })

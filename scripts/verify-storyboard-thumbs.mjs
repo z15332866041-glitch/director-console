@@ -87,12 +87,12 @@ function pngFor(text, width = 160, height = 90) {
 const EXTRACTION = {
   docType: 'prose',
   setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' },
-  characters: [{ name: '赵建飞', aliases: [], appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克', phases: [] }],
+  characters: [{ name: '李雷', aliases: [], appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克', phases: [] }],
   scenes: [{ name: '客厅', prompt: '1990年代北方小城客厅，木家具，暖光，水泥地', timeOfDay: ['day'] }],
   props: [],
   dialogue: [
-    { id: 'd1', sceneIndex: 1, speaker: '赵建飞', text: '你回来了。', kind: 'dialogue' },
-    { id: 'd2', sceneIndex: 1, speaker: '赵建飞', text: '外面下着雨呢。', kind: 'dialogue' }
+    { id: 'd1', sceneIndex: 1, speaker: '李雷', text: '你回来了。', kind: 'dialogue' },
+    { id: 'd2', sceneIndex: 1, speaker: '李雷', text: '外面下着雨呢。', kind: 'dialogue' }
   ],
   suggestions: []
 }
@@ -170,7 +170,7 @@ async function main() {
   mkdirSync(userData, { recursive: true })
   writeFileSync(sceneImage, pngFor('scene-16x9-landscape'))
   writeFileSync(characterImage, pngFor('character-16x9-landscape'))
-  writeFileSync(scriptPath, ['第1场 客厅 日', '赵建飞：你回来了。', '赵建飞：外面下着雨呢。'].join('\n'), 'utf8')
+  writeFileSync(scriptPath, ['第1场 客厅 日', '李雷：你回来了。', '李雷：外面下着雨呢。'].join('\n'), 'utf8')
 
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
@@ -282,17 +282,17 @@ async function main() {
       if (!ext.ok) throw new Error('script.extract: ' + JSON.stringify(ext.error));
       const shots = [
         { sceneIndex: 1, size: '远景', camera: '平视', visual: '夜里的小区门口，路灯下的雨丝', durSec: 2.5 },
-        { sceneIndex: 1, size: '中景', camera: '平视', visual: '赵建飞撑着旧伞走到卷帘门前', line: '你回来了。', speaker: '赵建飞', kind: 'dialogue', durSec: 2.5 },
-        { sceneIndex: 1, size: '特写', camera: '平视', visual: '赵建飞的手推开卷帘门', durSec: 2.5 },
-        { sceneIndex: 1, size: '中景', camera: '侧面', visual: '客厅里的旧木桌和台灯', line: '外面下着雨呢。', speaker: '赵建飞', kind: 'dialogue', durSec: 2.5 },
-        { sceneIndex: 1, size: '近景', camera: '俯拍', visual: '赵建飞把湿伞靠在门边', durSec: 2.5 }
+        { sceneIndex: 1, size: '中景', camera: '平视', visual: '李雷撑着旧伞走到卷帘门前', line: '你回来了。', speaker: '李雷', kind: 'dialogue', durSec: 2.5 },
+        { sceneIndex: 1, size: '特写', camera: '平视', visual: '李雷的手推开卷帘门', durSec: 2.5 },
+        { sceneIndex: 1, size: '中景', camera: '侧面', visual: '客厅里的旧木桌和台灯', line: '外面下着雨呢。', speaker: '李雷', kind: 'dialogue', durSec: 2.5 },
+        { sceneIndex: 1, size: '近景', camera: '俯拍', visual: '李雷把湿伞靠在门边', durSec: 2.5 }
       ];
       const sb = await window.dc.storyboard.save({ projectPath: ${JSON.stringify(projectPath)}, shots });
       if (!sb.ok) throw new Error('storyboard.save: ' + JSON.stringify(sb.error));
       // 16:9 场景图 + 人物图：分镜缩略图优先用参考图
       const sceneAsset = await window.dc.asset.upsert({ projectPath: ${JSON.stringify(projectPath)}, kind: 'scene', name: '客厅', filePath: ${JSON.stringify(sceneImage)} });
       if (!sceneAsset.ok) throw new Error('asset.upsert scene: ' + JSON.stringify(sceneAsset.error));
-      const charAsset = await window.dc.asset.upsert({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '赵建飞', filePath: ${JSON.stringify(characterImage)} });
+      const charAsset = await window.dc.asset.upsert({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '李雷', filePath: ${JSON.stringify(characterImage)} });
       if (!charAsset.ok) throw new Error('asset.upsert character: ' + JSON.stringify(charAsset.error));
       return { segments: sb.data.segments, shots: sb.data.shots };
     `)

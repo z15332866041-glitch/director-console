@@ -30,11 +30,11 @@ describe('extraction prompt', () => {
 
   it('把已有场景/道具名喂给模型，要求沿用原名（否则每次拆解都会重复建资产）', () => {
     const req = buildExtractionRequest(structured(['小明：走。']), 'drama', {
-      scenes: ['山西瑞康门店外'],
+      scenes: ['示例门店外'],
       props: ['维维无添加蔗糖豆奶粉']
     })
     expect(req.system).toContain('本项目已有资产')
-    expect(req.system).toContain('山西瑞康门店外')
+    expect(req.system).toContain('示例门店外')
     expect(req.system).toContain('维维无添加蔗糖豆奶粉')
     expect(req.system).toContain('一字不改')
   })
@@ -246,11 +246,11 @@ describe('normalizeExtractionScenes', () => {
 
 describe('抽取阶段的场景归属', () => {
   const script: ScriptStructured = {
-    raw: '第1场 便利店门口\n保安：别等了。\n第2场 街道\n赵建飞：五年了。\n第3场 出租屋客厅\n张敏：说清楚。',
+    raw: '第1场 便利店门口\n保安：别等了。\n第2场 街道\n李雷：五年了。\n第3场 出租屋客厅\n韩梅梅：说清楚。',
     scenes: [
       { index: 1, title: '第1场 便利店门口 · 夜 · 外', text: '保安：别等了。' },
-      { index: 2, title: '第2场 街道 · 夜 · 外', text: '赵建飞：五年了。' },
-      { index: 3, title: '第3场 出租屋客厅 · 夜 · 内', text: '张敏：说清楚。' }
+      { index: 2, title: '第2场 街道 · 夜 · 外', text: '李雷：五年了。' },
+      { index: 3, title: '第3场 出租屋客厅 · 夜 · 内', text: '韩梅梅：说清楚。' }
     ],
     stats: { chars: 20, scenes: 3 }
   }
@@ -263,7 +263,7 @@ describe('抽取阶段的场景归属', () => {
       dialogue: ['别等了。', '五年了。', '说清楚。'].map((text, index) => ({
         id: `d${index + 1}`,
         sceneIndex: sceneIndexes[index],
-        speaker: index === 0 ? '保安' : '赵建飞',
+        speaker: index === 0 ? '保安' : '李雷',
         text,
         kind: 'dialogue'
       })),

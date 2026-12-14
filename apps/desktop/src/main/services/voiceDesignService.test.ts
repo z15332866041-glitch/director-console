@@ -55,7 +55,7 @@ describe('voiceDesignService propose', () => {
     for (const [name, appearance] of [
       ['保安', '五十二岁男性，圆脸，秃顶，蓝色制服'],
       ['小明', '30 岁男性，方脸，短寸头'],
-      ['王姐', '28 岁女性，长发，白大褂'],
+      ['张姨', '28 岁女性，长发，白大褂'],
       ['旁白', '']
     ] as const) {
       characters.upsert({ projectPath: project.path, name, appearance })

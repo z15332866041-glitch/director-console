@@ -31,7 +31,7 @@ export function escapeRegExp(text: string): string {
 }
 
 /**
- * 角色名 + 别名索引：长词优先（「赵建飞」先于「赵」），重复写法归第一个角色。
+ * 角色名 + 别名索引：长词优先（「韩梅梅」先于「韩」），重复写法归第一个角色。
  * 结果按长度降序，供正则交替匹配。
  */
 export function nameIndex(characters: CharacterLike[]): NameEntry[] {

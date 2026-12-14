@@ -427,7 +427,7 @@ export function promptFromBrief(brief: VoiceBrief): string {
 const PLACES = ['城南', '西关', '老北站', '清河', '南巷', '河东', '北关', '纺织城'] as const
 const WORKPLACES = ['城南分局', '西关菜市场', '第三纺织厂', '街道办', '县医院', '老汽车站', '城南小学', '机床厂'] as const
 const NICKNAMES_MALE = ['老张', '小李', '王师傅', '老周', '强子', '老马', '小陈', '老赵'] as const
-const NICKNAMES_FEMALE = ['刘姐', '王姐', '小芳', '李婶', '周姐', '阿珍', '陈姐', '张姨'] as const
+const NICKNAMES_FEMALE = ['刘姐', '张姨', '小芳', '李婶', '周姐', '阿珍', '陈姐', '张姨'] as const
 const CLOSERS = ['你说，这日子到底图个啥？', '你说，这事儿能怪我吗？', '你说，人这一辈子图个啥？', '你说，换了你该怎么办？'] as const
 
 /** 试听文本：第一人称自述 + 1 个数字 + 1 个专有名词 + 问句收尾，46–56 字。 */

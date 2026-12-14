@@ -525,28 +525,28 @@ describe('minimax-h3 六段式渲染', () => {
     db.prepare('DELETE FROM shot WHERE segment_id = ?').run(seg.id)
     db.prepare(
       'INSERT INTO character (id, project_id, name, importance, aliases, appearance) VALUES (?, (SELECT id FROM project LIMIT 1), ?, ?, ?, ?)'
-    ).run('char-lan', '张菊兰', 'lead', JSON.stringify(['兰姐']), '三十岁女性，齐肩黑短发，戴透明圆框眼镜')
+    ).run('char-lan', '王春花', 'lead', JSON.stringify(['春姐']), '三十岁女性，齐肩黑短发，戴透明圆框眼镜')
     const ins = db.prepare(
       'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    ins.run('if-1', seg.id, 1, 2, '中景', '快速推近', '兰姐抬眉瞪眼直视镜头', '家人们，天塌了！', '兰姐', 'dialogue', null)
-    ins.run('if-2', seg.id, 2, 2.5, '特写', '固定', '兰姐举品贴近脸侧眼神发亮', '现在只要10块一大包！', '兰姐', 'dialogue', null)
-    ins.run('if-3', seg.id, 3, 2, '近景', '固定', '兰姐灿烂微笑冲镜头招手', '快来抢购吧！', '兰姐', 'dialogue', null)
+    ins.run('if-1', seg.id, 1, 2, '中景', '快速推近', '春姐抬眉瞪眼直视镜头', '家人们，天塌了！', '春姐', 'dialogue', null)
+    ins.run('if-2', seg.id, 2, 2.5, '特写', '固定', '春姐举品贴近脸侧眼神发亮', '现在只要10块一大包！', '春姐', 'dialogue', null)
+    ins.run('if-3', seg.id, 3, 2, '近景', '固定', '春姐灿烂微笑冲镜头招手', '快来抢购吧！', '春姐', 'dialogue', null)
 
     const svc = createPromptService({
       getDb: (p) => projects.getDb(p),
       templatesDir,
       referencesFor: () => [
-        { order: 1, kind: 'scene', name: '山西瑞康门店外', features: { prompt: '实体门店正门外' } },
-        { order: 2, kind: 'character', name: '张菊兰', features: { prompt: '三十岁女性' } }
+        { order: 1, kind: 'scene', name: '示例门店外', features: { prompt: '实体门店正门外' } },
+        { order: 2, kind: 'character', name: '王春花', features: { prompt: '三十岁女性' } }
       ],
-      audioRefsFor: () => [{ characterName: '兰姐' }]
+      audioRefsFor: () => [{ characterName: '春姐' }]
     })
     const text = svc.render({ projectPath: project.path, styleId: 'minimax-h3-infoflow' }).segments[0]!.text
     expect(text).toContain('震惊高亢、语速急促地喊 <d>[Chinese] 家人们，天塌了！</d>')
     expect(text).toContain('抬高声调、重音干脆地喊出 <d>[Chinese] 现在只要10块一大包！</d>')
     expect(text).toContain('满脸笑意、热情上扬地催单说 <d>[Chinese] 快来抢购吧！</d>')
-    // 别名归一：张菊兰 和 兰姐 必须是同一个 S1，且绑定 Audio 1，不出现 S2 或成年男声
+    // 别名归一：王春花 和 春姐 必须是同一个 S1，且绑定 Audio 1，不出现 S2 或成年男声
     expect(text).toContain('(S1) 以 <Audio 1> 的音色、')
     expect(text).not.toContain('(S2)')
     expect(text).not.toContain('成年男声')
@@ -564,43 +564,43 @@ describe('minimax-h3 六段式渲染', () => {
     }
     const doc = JSON.parse(scriptRow.structured) as { extraction?: { scenes?: { name: string }[] } }
     if (doc.extraction) {
-      doc.extraction.scenes = [{ name: '山西瑞康门店外' }, { name: '超市室内货架前' }]
+      doc.extraction.scenes = [{ name: '示例门店外' }, { name: '超市室内货架前' }]
     }
     db.prepare('UPDATE script_doc SET structured = ? WHERE id = ?').run(JSON.stringify(doc), scriptRow.id)
-    // 角色库只有「兰姐」，刻意不写「张菊兰」别名，模拟手动挂了「张菊兰」资产图
+    // 角色库只有「春姐」，刻意不写「王春花」别名，模拟手动挂了「王春花」资产图
     db.prepare(
       'INSERT INTO character (id, project_id, name, importance, aliases, appearance) VALUES (?, (SELECT id FROM project LIMIT 1), ?, ?, ?, ?)'
-    ).run('char-lan-only', '兰姐', 'lead', JSON.stringify(['主播']), '三十岁上下女性，齐肩黑短发波波头')
+    ).run('char-lan-only', '春姐', 'lead', JSON.stringify(['主播']), '三十岁上下女性，齐肩黑短发波波头')
 
     const seg = db.prepare('SELECT id FROM segment WHERE no = 1').get() as { id: string }
     db.prepare('DELETE FROM shot WHERE segment_id = ?').run(seg.id)
     const ins = db.prepare(
       'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound, scene_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    ins.run('ms-1', seg.id, 1, 5.3, '中景', '快速推近', '兰姐睁大双眼快步迎面走近，把豆奶粉举到脸旁', '家人们，天塌了！瑞康联合维维豆奶粉，在抖音做活动！', '兰姐', 'dialogue', null, 1)
-    ins.run('ms-2', seg.id, 2, 3.6, '特写', '缓慢推近', '人物不露脸，仅穿白袖手部入画托举包装袋，食指点向正面卖点文字', '原价19的无糖豆奶粉，现在只要10块一大包！', '兰姐', 'dialogue', null, 2)
-    ins.run('ms-3', seg.id, 3, 3.3, '全景', '轻微下摇', '兰姐立于门头下方高举右臂指向招牌，随后前推产品袋微笑定格', '在泽州路市交通局旁边，快来抢购吧！', '兰姐', 'dialogue', null, 1)
+    ins.run('ms-1', seg.id, 1, 5.3, '中景', '快速推近', '春姐睁大双眼快步迎面走近，把豆奶粉举到脸旁', '家人们，天塌了！示例品牌豆奶粉，在抖音做活动！', '春姐', 'dialogue', null, 1)
+    ins.run('ms-2', seg.id, 2, 3.6, '特写', '缓慢推近', '人物不露脸，仅穿白袖手部入画托举包装袋，食指点向正面卖点文字', '原价19的无糖豆奶粉，现在只要10块一大包！', '春姐', 'dialogue', null, 2)
+    ins.run('ms-3', seg.id, 3, 3.3, '全景', '轻微下摇', '春姐立于门头下方高举右臂指向招牌，随后前推产品袋微笑定格', '在示例路口旁边，快来抢购吧！', '春姐', 'dialogue', null, 1)
 
     const svc = createPromptService({
       getDb: (p) => projects.getDb(p),
       templatesDir,
       referencesFor: () => [
-        { order: 1, kind: 'scene', name: '山西瑞康门店外', features: { prompt: '红底白字山西瑞康门头正门外' } },
+        { order: 1, kind: 'scene', name: '示例门店外', features: { prompt: '红底白字示例门头正门外' } },
         { order: 2, kind: 'scene', name: '超市室内货架前', features: { prompt: '明亮冷白顶光彩色零食货架' } },
-        { order: 3, kind: 'character', name: '张菊兰', features: {} },
+        { order: 3, kind: 'character', name: '王春花', features: {} },
         { order: 4, kind: 'prop', name: '维维无添加蔗糖豆奶粉', features: { prompt: '500g绿黄大袋装豆奶粉' } }
       ],
-      audioRefsFor: () => [{ characterName: '兰姐' }]
+      audioRefsFor: () => [{ characterName: '春姐' }]
     })
     const text = svc.render({ projectPath: project.path, styleId: 'minimax-h3-infoflow' }).segments[0]!.text
     // 两个场景都在 subject_definitions 里，且 Shot 2 切至 Picture 2、Shot 3 切回 Picture 1
-    expect(text).toContain('山西瑞康门店外')
+    expect(text).toContain('示例门店外')
     expect(text).toContain('超市室内货架前')
     expect(text).toContain('场景切至 <Picture 2>（超市室内货架前）')
-    expect(text).toContain('场景切回 <Picture 1>（山西瑞康门店外）')
+    expect(text).toContain('场景切回 <Picture 1>（示例门店外）')
     // 镜头 2 纯手部不露脸 → 保持 (S1) + <Audio 1>，并自动加「画外」
     expect(text).toContain('(S1) 以 <Audio 1> 的音色、画外')
-    // 张菊兰 + 兰姐 自动归一成 S1，不出现 S2、不出现成年男声
+    // 王春花 + 春姐 自动归一成 S1，不出现 S2、不出现成年男声
     expect(text).not.toContain('(S2)')
     expect(text).not.toContain('成年男声')
     expect(text).toContain('tilts down with small amplitude at medium speed')
@@ -682,8 +682,8 @@ describe('minimax-h3 六段式渲染', () => {
     const ins = db.prepare(
       'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    ins.run('s-inner', seg.id, 1, 4, '特写', '缓慢推近', '林晚垂眼盯着存折', '攒了六年，我就想有套自己的房子。', '小明', 'inner')
-    ins.run('s-smile', seg.id, 2, 4, '中景', '快速推近', '王姐递上奶茶笑着迎上来', '林姐您可算来了！', '小明', 'dialogue')
+    ins.run('s-inner', seg.id, 1, 4, '特写', '缓慢推近', '苏晴垂眼盯着存折', '攒了六年，我就想有套自己的房子。', '小明', 'inner')
+    ins.run('s-smile', seg.id, 2, 4, '中景', '快速推近', '张姨递上奶茶笑着迎上来', '晴姐您可算来了！', '小明', 'dialogue')
 
     const svc = createPromptService({
       getDb: (p) => projects.getDb(p),
@@ -715,7 +715,7 @@ describe('minimax-h3 六段式渲染', () => {
     expect(text).toContain('出租屋: 老小区出租屋单间，昏黄白炽灯，窗外雨夜.')
     // V2 英文骨架 + 终极版：镜1 心声纯画面无 <d>，镜2 <d> 前只留 says:、后只留 Then he closes his mouth.，绝不挂语气词
     expect(text).not.toContain('攒了六年，我就想有套自己的房子。')
-    expect(text).toContain('(S1) says: <d>[Chinese] 林姐您可算来了！</d> Then he closes his mouth.')
+    expect(text).toContain('(S1) says: <d>[Chinese] 晴姐您可算来了！</d> Then he closes his mouth.')
     expect(text).not.toContain('热络拔高')
     const segView = svc.list({ projectPath: project.path })[0]!
     expect(segView.ttsLines).toEqual([
@@ -745,9 +745,9 @@ describe('minimax-h3 六段式渲染', () => {
       4.5,
       '近景',
       '固定',
-      '林晚抬起头，直视王姐热情的笑脸，没有接话，嘴角压平',
+      '苏晴抬起头，直视张姨热情的笑脸，没有接话，嘴角压平',
       '她嘴里这套房，跟我打听到的，根本不是一回事。',
-      '林晚',
+      '苏晴',
       'inner'
     )
 
@@ -756,10 +756,10 @@ describe('minimax-h3 六段式渲染', () => {
       templatesDir,
       referencesFor: () => [
         { order: 1, kind: 'scene', name: '售楼处大厅', features: { prompt: '售楼处大厅' } },
-        { order: 2, kind: 'character', name: '林晚', features: {} },
-        { order: 3, kind: 'character', name: '王姐', features: {} }
+        { order: 2, kind: 'character', name: '苏晴', features: {} },
+        { order: 3, kind: 'character', name: '张姨', features: {} }
       ],
-      audioRefsFor: () => [{ characterName: '林晚' }]
+      audioRefsFor: () => [{ characterName: '苏晴' }]
     })
     const text = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
     // 纯心声段彻底不传 <Audio>、不标 S1/S2、不写 <d> 台词，零触发配角或主角乱张嘴
@@ -768,7 +768,7 @@ describe('minimax-h3 六段式渲染', () => {
     expect(text).not.toContain('<Audio')
     expect(text).not.toContain('<d>')
     expect(text).toContain('Ambient sound only.')
-    expect(text).toContain('[Shot 1] 0-4.5s Close-up. 林晚抬起头，直视王姐热情的笑脸，没有接话，嘴角压平. Fixed camera. No one speaks.')
+    expect(text).toContain('[Shot 1] 0-4.5s Close-up. 苏晴抬起头，直视张姨热情的笑脸，没有接话，嘴角压平. Fixed camera. No one speaks.')
     // 心声文案完整保存在 ttsLines 且已落盘 旁白心声-TTS配音文案.md
     const listed = svc.list({ projectPath: project.path })[0]!
     expect(listed.ttsLines).toHaveLength(1)
@@ -785,9 +785,9 @@ describe('minimax-h3 六段式渲染', () => {
     const ins = db.prepare(
       'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, sound, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    ins.run('v1', seg.id, 1, 3.2, '特写', '固定', '抽屉拉开，仅手部与存折入画', '三十二岁的林晚，攒了六年钱。', '旁白', '抽屉滑轨声', 'vo')
-    ins.run('v2', seg.id, 2, 4.4, '近景', '固定', '台灯下林晚低头用笔划表格', '工资、存款、公积金，能借的，一分一分算清楚。', '旁白', '笔尖划纸声', 'vo')
-    ins.run('v3', seg.id, 3, 3.0, '特写', '固定', '林晚把挂面丢进锅里', null, null, '水开声', 'action')
+    ins.run('v1', seg.id, 1, 3.2, '特写', '固定', '抽屉拉开，仅手部与存折入画', '三十二岁的苏晴，攒了六年钱。', '旁白', '抽屉滑轨声', 'vo')
+    ins.run('v2', seg.id, 2, 4.4, '近景', '固定', '台灯下苏晴低头用笔划表格', '工资、存款、公积金，能借的，一分一分算清楚。', '旁白', '笔尖划纸声', 'vo')
+    ins.run('v3', seg.id, 3, 3.0, '特写', '固定', '苏晴把挂面丢进锅里', null, null, '水开声', 'action')
     ins.run('v4', seg.id, 4, 3.0, '特写', '固定', '红笔在便签上写字', null, null, '笔尖划纸声', 'action')
 
     const svc = createPromptService({
@@ -795,9 +795,9 @@ describe('minimax-h3 六段式渲染', () => {
       templatesDir,
       referencesFor: () => [
         { order: 1, kind: 'scene', name: '出租屋', features: { prompt: '出租屋' } },
-        { order: 2, kind: 'character', name: '林晚', features: {} }
+        { order: 2, kind: 'character', name: '苏晴', features: {} }
       ],
-      audioRefsFor: () => [{ characterName: '林晚' }]
+      audioRefsFor: () => [{ characterName: '苏晴' }]
     })
     const text = svc.render({ projectPath: project.path, styleId: 'minimax-h3' }).segments[0]!.text
     // 4 镜之和 13.6s + 0.5s 余量 = 14.1s
@@ -812,7 +812,7 @@ describe('minimax-h3 六段式渲染', () => {
     // 2 条旁白文案精确带起止时间码暴露在 ttsLines
     const listed = svc.list({ projectPath: project.path })[0]!
     expect(listed.ttsLines).toEqual([
-      { shotNo: 1, startSec: 0, endSec: 3.2, kind: 'vo', speaker: '旁白', text: '三十二岁的林晚，攒了六年钱。' },
+      { shotNo: 1, startSec: 0, endSec: 3.2, kind: 'vo', speaker: '旁白', text: '三十二岁的苏晴，攒了六年钱。' },
       { shotNo: 2, startSec: 3.2, endSec: 7.6, kind: 'vo', speaker: '旁白', text: '工资、存款、公积金，能借的，一分一分算清楚。' }
     ])
     projects.close({ path: project.path })
@@ -825,27 +825,27 @@ describe('minimax-h3 六段式渲染', () => {
     db.prepare('DELETE FROM shot WHERE segment_id = ?').run(segId)
     db.prepare(
       'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run('s4-1', segId, 1, 2.3, '极近特写', '固定', '王姐手指点在沙盘窗格上', null, null, 'action', '轻微空调声')
+    ).run('s4-1', segId, 1, 2.3, '极近特写', '固定', '张姨手指点在沙盘窗格上', null, null, 'action', '轻微空调声')
     db.prepare(
       'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run('s4-2', segId, 2, 2.5, '近景', '固定', '林晚捏着奶茶抬眼看王姐', '纯板楼？', '林晚', 'dialogue', null)
+    ).run('s4-2', segId, 2, 2.5, '近景', '固定', '苏晴捏着奶茶抬眼看张姨', '纯板楼？', '苏晴', 'dialogue', null)
     db.prepare(
       'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run('s4-3', segId, 3, 5.4, '近景', '固定', '王姐拍胸口下巴微抬', '那可不！一梯两户，中间没有连廊，私密性那叫一个好。', '王姐', 'dialogue', null)
+    ).run('s4-3', segId, 3, 5.4, '近景', '固定', '张姨拍胸口下巴微抬', '那可不！一梯两户，中间没有连廊，私密性那叫一个好。', '张姨', 'dialogue', null)
     db.prepare(
       'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind, sound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run('s4-4', segId, 4, 2.4, '中景', '固定', '王姐铺开户型图，林晚低头看', null, null, 'action', '纸张摩擦声')
+    ).run('s4-4', segId, 4, 2.4, '中景', '固定', '张姨铺开户型图，苏晴低头看', null, null, 'action', '纸张摩擦声')
 
     const svc = createPromptService({
       getDb: (p) => projects.getDb(p),
       templatesDir,
       referencesFor: () => [
         { order: 1, kind: 'scene', name: '售楼处大厅', features: { prompt: '大理石地面与沙盘' } },
-        { order: 2, kind: 'character', name: '林晚', features: {} },
-        { order: 3, kind: 'character', name: '王姐', features: {} },
+        { order: 2, kind: 'character', name: '苏晴', features: {} },
+        { order: 3, kind: 'character', name: '张姨', features: {} },
         { order: 4, kind: 'prop', name: '户型图', features: { prompt: '中间标注“连廊”二字' } }
       ],
-      audioRefsFor: () => [{ characterName: '林晚' }]
+      audioRefsFor: () => [{ characterName: '苏晴' }]
     })
 
     const llm = {
@@ -854,13 +854,13 @@ describe('minimax-h3 六段式渲染', () => {
         data: parse({
           characters: [
             {
-              name: '林晚',
+              name: '苏晴',
               englishName: 'Lin Wan',
               keepDesc: 'early thirties, Chinese. Keep her face, hair and wardrobe from <Picture 2>',
               voiceDesc: 'female, early thirties, mid-range, slow'
             },
             {
-              name: '王姐',
+              name: '张姨',
               englishName: 'Wang Jie',
               keepDesc: 'early forties, Chinese. Keep her face, hair and wardrobe from <Picture 3>',
               voiceDesc: 'female, early forties, bright mid-range, fast'

@@ -28,7 +28,7 @@ function asset(id: string, kind: string, name: string, images: { path: string; p
 const CHAR = asset(
   'c-1',
   'character',
-  '赵建飞',
+  '李雷',
   [
     { path: '资产/character/A.png', phaseId: 'A' },
     { path: '资产/character/B.png', phaseId: 'B' },
@@ -53,14 +53,14 @@ describe('手动参考图纯逻辑', () => {
     expect(groups.map((group) => group.kind)).toEqual(['character', 'scene', 'prop'])
     expect(groups.map((group) => group.label)).toEqual(['人物', '场景', '道具'])
     const character = groups[0]!.assets[0]!
-    expect(character.asset.name).toBe('赵建飞')
+    expect(character.asset.name).toBe('李雷')
     expect(character.phases.map((phase) => phase.phase.name)).toEqual(['常态', '受伤'])
     expect(character.phases[1]!.depth).toBe(1)
     expect(character.loose.map((image) => image.path)).toEqual(['资产/character/sheet.png'])
   })
 
   it('refItemOf 带上阶段 id', () => {
-    expect(CHAR_ITEM).toEqual({ assetId: 'c-1', name: '赵建飞', path: '资产/character/A.png', phaseId: 'A' })
+    expect(CHAR_ITEM).toEqual({ assetId: 'c-1', name: '李雷', path: '资产/character/A.png', phaseId: 'A' })
     expect(SCENE_ITEM.phaseId).toBeUndefined()
   })
 
@@ -111,8 +111,8 @@ describe('手动参考图纯逻辑', () => {
 
   it('拖动排序：reorderRef 把指定项移到目标位置，越界保持原样', () => {
     const list = [SCENE_ITEM, CHAR_ITEM, PROP_ITEM]
-    expect(reorderRef(list, 0, 2).map((item) => item.name)).toEqual(['赵建飞', '搪瓷缸', '客厅'])
-    expect(reorderRef(list, 2, 0).map((item) => item.name)).toEqual(['搪瓷缸', '客厅', '赵建飞'])
+    expect(reorderRef(list, 0, 2).map((item) => item.name)).toEqual(['李雷', '搪瓷缸', '客厅'])
+    expect(reorderRef(list, 2, 0).map((item) => item.name)).toEqual(['搪瓷缸', '客厅', '李雷'])
     expect(reorderRef(list, 1, 1)).toBe(list)
     expect(reorderRef(list, -1, 0)).toBe(list)
     expect(reorderRef(list, 0, 9)).toBe(list)

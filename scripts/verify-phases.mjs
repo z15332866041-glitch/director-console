@@ -86,7 +86,7 @@ const EXTRACTION = {
   setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' },
   characters: [
     {
-      name: '赵建飞',
+      name: '李雷',
       aliases: [],
       appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克',
       phases: [
@@ -111,18 +111,18 @@ const EXTRACTION = {
   ],
   props: [],
   dialogue: [
-    { id: 'd1', sceneIndex: 1, speaker: '赵建飞', text: '你受伤了？', kind: 'dialogue' },
-    { id: 'd2', sceneIndex: 2, speaker: '赵建飞', text: '我重伤倒地，别管我。', kind: 'dialogue' },
-    { id: 'd3', sceneIndex: 3, speaker: '赵建飞', text: '我回来了。', kind: 'dialogue' }
+    { id: 'd1', sceneIndex: 1, speaker: '李雷', text: '你受伤了？', kind: 'dialogue' },
+    { id: 'd2', sceneIndex: 2, speaker: '李雷', text: '我重伤倒地，别管我。', kind: 'dialogue' },
+    { id: 'd3', sceneIndex: 3, speaker: '李雷', text: '我回来了。', kind: 'dialogue' }
   ],
   suggestions: []
 }
 
 const STORYBOARD = {
   shots: [
-    { sceneIndex: 1, size: '中景', camera: '固定', visual: '赵建飞站在客厅门口', line: '你受伤了？', speaker: '赵建飞', durSec: 10 },
-    { sceneIndex: 2, size: '近景', camera: '固定', visual: '赵建飞靠在医院走廊的长椅上', line: '我重伤倒地，别管我。', speaker: '赵建飞', durSec: 10 },
-    { sceneIndex: 3, size: '中景', camera: '固定', visual: '赵建飞走在街头', line: '我回来了。', speaker: '赵建飞', durSec: 10 }
+    { sceneIndex: 1, size: '中景', camera: '固定', visual: '李雷站在客厅门口', line: '你受伤了？', speaker: '李雷', durSec: 10 },
+    { sceneIndex: 2, size: '近景', camera: '固定', visual: '李雷靠在医院走廊的长椅上', line: '我重伤倒地，别管我。', speaker: '李雷', durSec: 10 },
+    { sceneIndex: 3, size: '中景', camera: '固定', visual: '李雷走在街头', line: '我回来了。', speaker: '李雷', durSec: 10 }
   ],
   notes: []
 }
@@ -241,7 +241,7 @@ async function main() {
   mkdirSync(userData, { recursive: true })
   writeFileSync(
     scriptPath,
-    ['第1场 客厅 日', '赵建飞：你受伤了？', '第2场 医院走廊 日', '赵建飞：我重伤倒地，别管我。', '第3场 街头 日', '赵建飞：我回来了。'].join('\n'),
+    ['第1场 客厅 日', '李雷：你受伤了？', '第2场 医院走廊 日', '李雷：我重伤倒地，别管我。', '第3场 街头 日', '李雷：我回来了。'].join('\n'),
     'utf8'
   )
 
@@ -332,7 +332,7 @@ async function main() {
     return r.data.map((a) => ({ id: a.id, kind: a.kind, name: a.name, images: a.images.length, phases: (a.features?.phases ?? []).map((p) => ({ id: p.id, name: p.name, parentId: p.parentId, prompt: p.prompt, trigger: p.trigger })) }));
   `)
 
-  const character = assetsAfterExtract.find((asset) => asset.kind === 'character' && asset.name === '赵建飞')
+  const character = assetsAfterExtract.find((asset) => asset.kind === 'character' && asset.name === '李雷')
   const phaseIds = {}
   for (const phase of character?.phases ?? []) phaseIds[phase.name] = phase.id
   if (!phaseIds.A || !phaseIds.B || !phaseIds.D) {
@@ -341,13 +341,13 @@ async function main() {
 
   // 先生成 D：父阶段 B 没图，必须被阻塞且给中文可执行提示
   const blocked = await invoke(`
-    const r = await window.dc.asset.generatePhase({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '赵建飞', phaseId: ${JSON.stringify(phaseIds.D)} });
+    const r = await window.dc.asset.generatePhase({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '李雷', phaseId: ${JSON.stringify(phaseIds.D)} });
     return r.ok ? { ok: true } : { ok: false, message: r.error.message };
   `)
 
   const generateOne = (phaseId) =>
     invoke(`
-      const r = await window.dc.asset.generatePhase({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '赵建飞', phaseId: ${JSON.stringify(phaseId)} });
+      const r = await window.dc.asset.generatePhase({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '李雷', phaseId: ${JSON.stringify(phaseId)} });
       if (!r.ok) throw new Error('generatePhase: ' + JSON.stringify(r.error));
       return { phaseId: r.data.phaseId, phaseName: r.data.phaseName, path: r.data.path, references: r.data.references };
     `)
@@ -359,7 +359,7 @@ async function main() {
   const assetsAfterGenerate = await invoke(`
     const r = await window.dc.asset.list({ projectPath: ${JSON.stringify(projectPath)} });
     if (!r.ok) throw new Error('asset.list: ' + JSON.stringify(r.error));
-    const a = r.data.find((x) => x.kind === 'character' && x.name === '赵建飞');
+    const a = r.data.find((x) => x.kind === 'character' && x.name === '李雷');
     return {
       images: (a?.images ?? []).map((i) => ({ path: i.path, phaseId: i.phaseId })),
       phaseImages: a?.features?.phaseImages ?? {},
@@ -382,9 +382,9 @@ async function main() {
       if (!r.ok) throw new Error('asset.manifest: ' + JSON.stringify(r.error));
       out.push({ segmentNo: segment, refs: r.data.refs.map((ref) => ({ name: ref.name, path: ref.path, source: ref.source, exists: ref.exists })), warnings: r.data.warnings });
     }
-    const hinted = await window.dc.asset.manifest({ projectPath: ${JSON.stringify(projectPath)}, segmentNo: 1, phaseHints: [{ assetName: '赵建飞', phaseId: ${JSON.stringify(phaseIds.A)} }] });
+    const hinted = await window.dc.asset.manifest({ projectPath: ${JSON.stringify(projectPath)}, segmentNo: 1, phaseHints: [{ assetName: '李雷', phaseId: ${JSON.stringify(phaseIds.A)} }] });
     if (!hinted.ok) throw new Error('asset.manifest hint: ' + JSON.stringify(hinted.error));
-    const unknown = await window.dc.asset.manifest({ projectPath: ${JSON.stringify(projectPath)}, segmentNo: 1, phaseHints: [{ assetName: '赵建飞', phaseId: 'missing-phase' }] });
+    const unknown = await window.dc.asset.manifest({ projectPath: ${JSON.stringify(projectPath)}, segmentNo: 1, phaseHints: [{ assetName: '李雷', phaseId: 'missing-phase' }] });
     if (!unknown.ok) throw new Error('asset.manifest unknown hint: ' + JSON.stringify(unknown.error));
     return {
       base: out,
@@ -424,7 +424,7 @@ async function main() {
   const dCall = editCalls[1]
   const manifestOf = (segmentNo) => manifests.base.find((entry) => entry.segmentNo === segmentNo)
   const refOf = (segmentNo, name) => manifestOf(segmentNo)?.refs.find((ref) => ref.name === name)
-  const charRef = (segmentNo) => refOf(segmentNo, '赵建飞')
+  const charRef = (segmentNo) => refOf(segmentNo, '李雷')
 
   const result = {
     at: new Date().toISOString(),
@@ -475,16 +475,16 @@ async function main() {
         assetsAfterGenerate.phaseImages[phaseIds.B] === bImage?.path &&
         assetsAfterGenerate.phaseImages[phaseIds.D] === dImage?.path,
       manifestInjuredUsesB:
-        charRef(1)?.source === '角色:赵建飞·B' && charRef(1)?.path === bImage?.path && charRef(1)?.exists === true,
+        charRef(1)?.source === '角色:李雷·B' && charRef(1)?.path === bImage?.path && charRef(1)?.exists === true,
       manifestSeriousUsesD:
-        charRef(2)?.source === '角色:赵建飞·D' && charRef(2)?.path === dImage?.path && charRef(2)?.exists === true,
+        charRef(2)?.source === '角色:李雷·D' && charRef(2)?.path === dImage?.path && charRef(2)?.exists === true,
       manifestFallsBackToRoot:
-        charRef(3)?.source === '角色:赵建飞' && charRef(3)?.path === aImage?.path,
+        charRef(3)?.source === '角色:李雷' && charRef(3)?.path === aImage?.path,
       manualHintWins:
-        manifests.hinted.find((ref) => ref.name === '赵建飞')?.path === aImage?.path &&
-        manifests.hinted.find((ref) => ref.name === '赵建飞')?.source === '角色:赵建飞',
+        manifests.hinted.find((ref) => ref.name === '李雷')?.path === aImage?.path &&
+        manifests.hinted.find((ref) => ref.name === '李雷')?.source === '角色:李雷',
       unknownHintWarns:
-        manifests.unknownHint.refs.find((ref) => ref.name === '赵建飞')?.source === '角色:赵建飞·B' &&
+        manifests.unknownHint.refs.find((ref) => ref.name === '李雷')?.source === '角色:李雷·B' &&
         manifests.unknownHint.warnings.some((warning) => warning.includes('手动指定的阶段不存在')),
       sceneTreeSerial:
         sceneTree.summary.total === 2 &&

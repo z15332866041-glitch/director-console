@@ -181,7 +181,7 @@ export function similarAssetNameScore(rawA: string, rawB: string): number {
   const [short, long] = a.length <= b.length ? [a, b] : [b, a]
   const ratio = short.length / long.length
 
-  // 1. 包含或有序子序列（如「山西瑞康门店外」vs「山西瑞康门店门头正门外」、「超市货架前」vs「超市室内货架前」）
+  // 1. 包含或有序子序列（如「示例门店外」vs「示例门店门头正门外」、「超市货架前」vs「超市室内货架前」）
   if (short.length >= 3 && long.includes(short) && (ratio >= 0.55 || short.length >= 4)) {
     return 0.75 + ratio * 0.2
   }

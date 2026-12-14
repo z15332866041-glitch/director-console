@@ -52,12 +52,12 @@ describe('missingVoiceNames', () => {
   it('只算非 NPC 且没有 ≥10s 样本的角色', () => {
     expect(
       missingVoiceNames([
-        { name: '赵建飞', importance: 'lead', samples: [{ durationSec: 10 }] },
-        { name: '张敏', importance: 'lead', samples: [{ durationSec: 5 }] },
+        { name: '李雷', importance: 'lead', samples: [{ durationSec: 10 }] },
+        { name: '韩梅梅', importance: 'lead', samples: [{ durationSec: 5 }] },
         { name: '王芳', importance: 'support', samples: [] },
         { name: '路人甲', importance: 'npc', samples: [] }
       ])
-    ).toEqual(['张敏', '王芳'])
+    ).toEqual(['韩梅梅', '王芳'])
   })
 })
 
@@ -67,7 +67,7 @@ describe('homeGaps', () => {
       missingKeys: ['agnes'],
       model: 'gpt-4o-mini',
       gapSegments: 7,
-      missingVoices: ['张敏', '王芳']
+      missingVoices: ['韩梅梅', '王芳']
     })
     expect(gaps.map((g) => g.key)).toEqual(['keys', 'model', 'images', 'voices'])
     expect(gaps.map((g) => g.ok)).toEqual([false, true, false, false])

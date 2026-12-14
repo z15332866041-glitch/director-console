@@ -22,9 +22,9 @@ const one = (name: string, importance: CharacterLike['importance'], aliases: str
 })
 
 const CHARACTER_STUB: CharacterLike[] = [
-  one('赵建飞', 'lead', ['建飞', '赵总'], 18),
-  one('张敏', 'lead', ['敏姐'], 16),
-  one('李伟', 'lead', ['伟哥'], 14),
+  one('李雷', 'lead', ['雷子', '李总'], 18),
+  one('韩梅梅', 'lead', ['敏姐'], 16),
+  one('王五', 'lead', ['伟哥'], 14),
   one('王芳', 'support', ['芳姐'], 9),
   one('刘洋', 'support', [], 8),
   one('陈静', 'support', [], 7),
@@ -45,15 +45,15 @@ describe('filterCharacters', () => {
   })
 
   it('按名字或别名搜索', () => {
-    expect(filterCharacters(CHARACTER_STUB, 'all', '赵').map((c) => c.name)).toEqual(['赵建飞'])
-    expect(filterCharacters(CHARACTER_STUB, 'all', '建飞').map((c) => c.name)).toEqual(['赵建飞'])
+    expect(filterCharacters(CHARACTER_STUB, 'all', '李').map((c) => c.name)).toEqual(['李雷'])
+    expect(filterCharacters(CHARACTER_STUB, 'all', '雷子').map((c) => c.name)).toEqual(['李雷'])
     expect(filterCharacters(CHARACTER_STUB, 'all', '姐').length).toBeGreaterThan(0)
     expect(filterCharacters(CHARACTER_STUB, 'npc', '路人').map((c) => c.name)).toEqual(['路人甲'])
   })
 
   it('筛选与搜索叠加', () => {
     // 「姐」命中别名：敏姐（主角）、芳姐（配角）
-    expect(filterCharacters(CHARACTER_STUB, 'lead', '姐').map((c) => c.name)).toEqual(['张敏'])
+    expect(filterCharacters(CHARACTER_STUB, 'lead', '姐').map((c) => c.name)).toEqual(['韩梅梅'])
     expect(filterCharacters(CHARACTER_STUB, 'support', '姐').map((c) => c.name)).toEqual(['王芳'])
     expect(filterCharacters(CHARACTER_STUB, 'npc', '姐')).toHaveLength(0)
   })
@@ -68,7 +68,7 @@ describe('characterSummary', () => {
 describe('sortCharacters', () => {
   it('主角 → 配角 → NPC，同档按出场段数降序', () => {
     const sorted = sortCharacters(CHARACTER_STUB)
-    expect(sorted[0]?.name).toBe('赵建飞')
+    expect(sorted[0]?.name).toBe('李雷')
     expect(sorted.slice(0, 3).every((c) => c.importance === 'lead')).toBe(true)
     expect(sorted[3]?.importance).toBe('support')
     expect(sorted[11]?.importance).toBe('npc')

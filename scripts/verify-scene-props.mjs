@@ -26,8 +26,8 @@ const EXTRACTION = {
   docType: 'prose',
   setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' },
   characters: [
-    { name: '赵建飞', aliases: [], appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克' },
-    { name: '张敏', aliases: [], appearance: '中国人，东亚面孔，35岁女性，鹅蛋脸，马尾，红毛衣' }
+    { name: '李雷', aliases: [], appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克' },
+    { name: '韩梅梅', aliases: [], appearance: '中国人，东亚面孔，35岁女性，鹅蛋脸，马尾，红毛衣' }
   ],
   scenes: [
     {
@@ -45,13 +45,13 @@ const EXTRACTION = {
     { name: '搪瓷缸', prompt: '白底蓝边搪瓷缸，掉瓷，印花模糊，1990年代', scene: '客厅' },
     { name: '油纸伞', prompt: '深棕色油纸伞，竹骨，旧，伞面有补丁', scene: '巷口' }
   ],
-  dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '赵建飞', text: '我回来了。', kind: 'dialogue' }],
+  dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '李雷', text: '我回来了。', kind: 'dialogue' }],
   suggestions: []
 }
 
 const STORYBOARD = {
   shots: [
-    { sceneIndex: 1, size: '中景', camera: '固定', visual: '赵建飞推门走进客厅，站在茶几旁', line: '我回来了。', speaker: '赵建飞', durSec: 10 },
+    { sceneIndex: 1, size: '中景', camera: '固定', visual: '李雷推门走进客厅，站在茶几旁', line: '我回来了。', speaker: '李雷', durSec: 10 },
     { sceneIndex: 2, size: '远景', camera: '固定', visual: '巷口空镜，雨后的砖地', durSec: 10 }
   ],
   notes: []
@@ -120,7 +120,7 @@ async function main() {
   mkdirSync(userData, { recursive: true })
   writeFileSync(
     scriptPath,
-    ['第1场 客厅 夜', '赵建飞：我回来了。', '第2场 巷口 日', '（空镜）他撑着油纸伞走远。', '桌上放着一个搪瓷缸。'].join('\n'),
+    ['第1场 客厅 夜', '李雷：我回来了。', '第2场 巷口 日', '（空镜）他撑着油纸伞走远。', '桌上放着一个搪瓷缸。'].join('\n'),
     'utf8'
   )
 

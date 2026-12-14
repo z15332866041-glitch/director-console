@@ -21,7 +21,7 @@ describe('抽取 phases', () => {
       base({
         characters: [
           {
-            name: '赵建飞',
+            name: '李雷',
             aliases: [],
             phases: [
               { name: '常态', prompt: '深灰夹克，短寸头' },
@@ -46,7 +46,7 @@ describe('抽取 phases', () => {
   })
 
   it('accepts legacy extraction without phases', () => {
-    const parsed = parseExtraction(base({ characters: [{ name: '赵建飞', aliases: [] }], scenes: [{ name: '客厅' }] }))
+    const parsed = parseExtraction(base({ characters: [{ name: '李雷', aliases: [] }], scenes: [{ name: '客厅' }] }))
     expect(parsed.characters[0]!.phases).toBeUndefined()
     expect(parsed.scenes[0]!.phases).toBeUndefined()
   })
@@ -55,9 +55,9 @@ describe('抽取 phases', () => {
     const parsed = parseExtraction(
       base({
         characters: [
-          { name: '赵建飞', aliases: [], phases: roots('主角', 12) },
+          { name: '李雷', aliases: [], phases: roots('主角', 12) },
           {
-            name: '张敏',
+            name: '韩梅梅',
             aliases: [],
             phases: [
               { name: 'A', prompt: 'A' },

@@ -103,7 +103,7 @@ describe('batchService', () => {
     const bagFile = join(root, 'bag.png')
     writeFileSync(zhaoFile, Buffer.from('zhao'))
     writeFileSync(bagFile, Buffer.from('bag'))
-    const zhao = assets.upsert({ projectPath: project.path, kind: 'character', name: '赵建飞', filePath: zhaoFile })
+    const zhao = assets.upsert({ projectPath: project.path, kind: 'character', name: '李雷', filePath: zhaoFile })
     const bag = assets.upsert({ projectPath: project.path, kind: 'prop', name: '牛皮纸袋', filePath: bagFile })
 
     const db = projects.getDb(project.path)!
@@ -112,10 +112,10 @@ describe('batchService', () => {
       's1',
       1,
       3,
-      '赵建飞起身',
-      '赵建飞'
+      '李雷起身',
+      '李雷'
     )
-    db.prepare("UPDATE prompt_rev SET text = ? WHERE segment_id = 's1' AND rev = 1").run('赵建飞拿起牛皮纸袋')
+    db.prepare("UPDATE prompt_rev SET text = ? WHERE segment_id = 's1' AND rev = 1").run('李雷拿起牛皮纸袋')
 
     const batch = createBatchService({
       getDb: (p) => projects.getDb(p),

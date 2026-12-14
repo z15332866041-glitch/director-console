@@ -96,7 +96,7 @@ const EXTRACTION = {
   setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' },
   characters: [
     {
-      name: '赵建飞',
+      name: '李雷',
       aliases: [],
       appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克',
       phases: []
@@ -106,7 +106,7 @@ const EXTRACTION = {
     { name: '客厅', prompt: '1990年代北方小城客厅，木家具，暖光，水泥地', timeOfDay: ['day'] }
   ],
   props: [],
-  dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '赵建飞', text: '你回来了。', kind: 'dialogue' }],
+  dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '李雷', text: '你回来了。', kind: 'dialogue' }],
   suggestions: []
 }
 
@@ -213,7 +213,7 @@ async function main() {
   const baseImage = join(workRoot, 'base.png')
   mkdirSync(userData, { recursive: true })
   writeFileSync(baseImage, pngFor('base-character-sheet'))
-  writeFileSync(scriptPath, ['第1场 客厅 日', '赵建飞：你回来了。'].join('\n'), 'utf8')
+  writeFileSync(scriptPath, ['第1场 客厅 日', '李雷：你回来了。'].join('\n'), 'utf8')
 
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
@@ -358,9 +358,9 @@ async function main() {
     `)
     // 角色表补一行 + 角色资产（带一张未分组图），让人物卡能被点开；阶段全在 UI 里手动加
     await invoke(`
-      const c = await window.dc.character.upsert({ projectPath: ${JSON.stringify(projectPath)}, name: '赵建飞', importance: 'lead' });
+      const c = await window.dc.character.upsert({ projectPath: ${JSON.stringify(projectPath)}, name: '李雷', importance: 'lead' });
       if (!c.ok) throw new Error('character.upsert: ' + JSON.stringify(c.error));
-      const a = await window.dc.asset.upsert({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '赵建飞', filePath: ${JSON.stringify(baseImage)} });
+      const a = await window.dc.asset.upsert({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '李雷', filePath: ${JSON.stringify(baseImage)} });
       if (!a.ok) throw new Error('asset.upsert: ' + JSON.stringify(a.error));
       return true;
     `)
@@ -374,10 +374,10 @@ async function main() {
       `[...document.querySelectorAll('.chip.on')].some((el) => el.textContent.trim() === '人物')`,
       '人物筛选选中'
     )
-    await waitFor(`Boolean(document.querySelector('[data-asset-card="赵建飞"]'))`, '人物卡出现')
+    await waitFor(`Boolean(document.querySelector('[data-asset-card="李雷"]'))`, '人物卡出现')
 
     /* ---------- 2. 打开人物抽屉，手动加 1 根 + 2 子 ---------- */
-    await click(`[data-asset-card="赵建飞"]`)
+    await click(`[data-asset-card="李雷"]`)
     await waitFor(`Boolean(document.querySelector('[data-testid="phase-section"]'))`, '人物抽屉阶段树')
 
     const addPhase = async (args) => {
@@ -455,7 +455,7 @@ async function main() {
     const assetsAfterTree = await invoke(`
       const r = await window.dc.asset.list({ projectPath: ${JSON.stringify(projectPath)} });
       if (!r.ok) throw new Error('asset.list: ' + JSON.stringify(r.error));
-      const a = r.data.find((item) => item.kind === 'character' && item.name === '赵建飞');
+      const a = r.data.find((item) => item.kind === 'character' && item.name === '李雷');
       return {
         phases: (a?.features?.phases ?? []).map((p) => ({ id: p.id, name: p.name, parentId: p.parentId, order: p.order })),
         images: (a?.images ?? []).map((i) => ({ path: i.path, phaseId: i.phaseId })),
@@ -473,14 +473,14 @@ async function main() {
     await waitFor(
       `(async () => {
         const r = await window.dc.asset.list({ projectPath: ${JSON.stringify(projectPath)} });
-        const a = r.ok ? r.data.find((item) => item.kind === 'character' && item.name === '赵建飞') : null;
+        const a = r.ok ? r.data.find((item) => item.kind === 'character' && item.name === '李雷') : null;
         return a?.features?.coverPhaseId === ${JSON.stringify(String(phaseByName['受伤']?.id))};
       })()`,
       '封面阶段写入'
     )
     const coverPhaseId = await invoke(`
       const r = await window.dc.asset.list({ projectPath: ${JSON.stringify(projectPath)} });
-      const a = r.data.find((item) => item.kind === 'character' && item.name === '赵建飞');
+      const a = r.data.find((item) => item.kind === 'character' && item.name === '李雷');
       return a.features.coverPhaseId;
     `)
     const coverTag = await evaluate(
@@ -494,7 +494,7 @@ async function main() {
     await click(`.drawer-head button`)
     await sleep(400)
     const cardCoverSrc = await evaluate(
-      `document.querySelector('[data-asset-card="赵建飞"] .asset-thumb img')?.getAttribute('src') ?? ''`
+      `document.querySelector('[data-asset-card="李雷"] .asset-thumb img')?.getAttribute('src') ?? ''`
     )
     const expectedCoverPath = imageOfPhase('受伤')?.path ?? ''
     const cardCoverMatches = expectedCoverPath

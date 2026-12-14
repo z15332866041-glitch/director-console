@@ -571,7 +571,7 @@ function preferredImage(asset: { images: AssetImage[] }): AssetImage | null {
   return [...asset.images].reverse().find((img) => img.viewRole === 'main') ?? asset.images[asset.images.length - 1] ?? null
 }
 
-/** 顺序子序列判断：用于兼容重抽时场景名略微拉长（如「山西瑞康门店外」↔「山西瑞康门店门头正门外」）。 */
+/** 顺序子序列判断：用于兼容重抽时场景名略微拉长（如「示例门店外」↔「示例门店门头正门外」）。 */
 function isOrderedSubsequence(short: string, long: string): boolean {
   if (short.length < 3 || short.length > long.length) return false
   let i = 0
@@ -612,8 +612,8 @@ const GENERIC_CALL_CORE = new Set(['主', '人', '男', '女', '客', '员', '�
 
 /**
  * 称呼/昵称安全匹配（仅当精确名与别名都没命中时作为兜底）：
- * 1. 互为包含且较短方 ≥2 字（如「张菊兰」↔「菊兰」、「张菊兰（兰姐）」↔「兰姐」），唯一命中才认；
- * 2. 剥离常见中文称呼前/后缀得到核心字根（如「兰姐」→「兰」、「老张」→「张」、「陈总」→「陈」），
+ * 1. 互为包含且较短方 ≥2 字（如「王春花」↔「春花」、「王春花（春姐）」↔「春姐」），唯一命中才认；
+ * 2. 剥离常见中文称呼前/后缀得到核心字根（如「春姐」→「兰」、「老张」→「张」、「陈总」→「陈」），
  *    仅当在带图角色资产里**唯一**命中一人时关联（多人同字绝不猜错）。
  */
 export function matchCharacterAssetByCallName<T extends { name: string; aliases: string[]; images: AssetImage[] }>(
@@ -931,7 +931,7 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       })
     })
     const manualCharacterNames = new Set(manualCharacters.flatMap((a) => [a.name, ...a.aliases]))
-    // 角色表里的别名也要参与说话人匹配（例如 character 表里 张菊兰 aliases=['兰姐']，而资产表里只有 张菊兰）
+    // 角色表里的别名也要参与说话人匹配（例如 character 表里 王春花 aliases=['春姐']，而资产表里只有 王春花）
     const aliasGroupOf = new Map<string, Set<string>>()
     for (const row of characterRows) {
       const names = [row.name, ...parseAliases(row.aliases)].map((n) => n.trim()).filter(Boolean)
@@ -978,7 +978,7 @@ export function createAssetService(deps: { getDb: (path: string) => DatabaseSync
       }
     }
     // c. 画面文字里点到、但 cast/speaker 都没写的角色也要带参考图：
-    // 例如镜头写「赵建飞撑伞走近」，cast 为空时只靠 speaker 会漏人，模型就会换脸。
+    // 例如镜头写「李雷撑伞走近」，cast 为空时只靠 speaker 会漏人，模型就会换脸。
     const mentionText = shots.map((s) => `${s.visual ?? ''} ${s.line ?? ''}`).join('\n')
     const includedNames = new Set(
       characterCandidates.flatMap((c) => [c.asset.name, ...c.asset.aliases])

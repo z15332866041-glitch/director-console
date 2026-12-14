@@ -4,7 +4,7 @@ import { groupUsageRows } from './usageGroup'
 const base = {
   provider: 'minimax',
   model: null,
-  refId: '赵建飞',
+  refId: '李雷',
   costAmount: 0,
   costUnit: '分',
   promptTokens: 0,

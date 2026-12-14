@@ -25,11 +25,11 @@ function setup(): { db: DatabaseSync; dir: string } {
   ).run()
   db.prepare(
     `INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker) VALUES
-     ('shot-1', 'seg-1', 1, 10, '中景', '固定', '赵建飞站在客厅里', '我回来了。', '赵建飞')`
+     ('shot-1', 'seg-1', 1, 10, '中景', '固定', '李雷站在客厅里', '我回来了。', '李雷')`
   ).run()
   db.prepare(
     'INSERT INTO character (id, project_id, name, aliases, importance) VALUES (?, ?, ?, ?, ?)'
-  ).run('c-1', 'p-1', '赵建飞', '[]', 'lead')
+  ).run('c-1', 'p-1', '李雷', '[]', 'lead')
   return { db, dir }
 }
 
@@ -73,7 +73,7 @@ function seedAsset(
 }
 
 function seedCharacters(db: DatabaseSync, dir: string): void {
-  seedAsset(db, dir, 'character', '赵建飞', CHAR_PHASES, [
+  seedAsset(db, dir, 'character', '李雷', CHAR_PHASES, [
     { file: 'A.png', phaseId: 'A' },
     { file: 'B.png', phaseId: 'B' },
     { file: 'D.png', phaseId: 'D' }
@@ -96,11 +96,11 @@ describe('assetService.manifest phase tree', () => {
     const { db, dir } = setup()
     seedCharacters(db, dir)
     seedScene(db, dir)
-    setShot(db, '你受伤了？', '赵建飞捂着左脸')
+    setShot(db, '你受伤了？', '李雷捂着左脸')
     const assets = createAssetService({ getDb: () => db })
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
-    const ref = manifest.refs.find((item) => item.name === '赵建飞')!
-    expect(ref.source).toBe('角色:赵建飞·受伤')
+    const ref = manifest.refs.find((item) => item.name === '李雷')!
+    expect(ref.source).toBe('角色:李雷·受伤')
     expect(ref.path).toBe('资产/character/B.png')
     db.close()
   })
@@ -109,11 +109,11 @@ describe('assetService.manifest phase tree', () => {
     const { db, dir } = setup()
     seedCharacters(db, dir)
     seedScene(db, dir)
-    setShot(db, '他重伤倒地，伤口又裂开', '赵建飞倒在血泊里')
+    setShot(db, '他重伤倒地，伤口又裂开', '李雷倒在血泊里')
     const assets = createAssetService({ getDb: () => db })
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
-    const ref = manifest.refs.find((item) => item.name === '赵建飞')!
-    expect(ref.source).toBe('角色:赵建飞·重伤')
+    const ref = manifest.refs.find((item) => item.name === '李雷')!
+    expect(ref.source).toBe('角色:李雷·重伤')
     expect(ref.path).toBe('资产/character/D.png')
     db.close()
   })
@@ -122,11 +122,11 @@ describe('assetService.manifest phase tree', () => {
     const { db, dir } = setup()
     seedCharacters(db, dir)
     seedScene(db, dir)
-    setShot(db, '我回来了。', '赵建飞走进客厅')
+    setShot(db, '我回来了。', '李雷走进客厅')
     const assets = createAssetService({ getDb: () => db })
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
-    const ref = manifest.refs.find((item) => item.name === '赵建飞')!
-    expect(ref.source).toBe('角色:赵建飞')
+    const ref = manifest.refs.find((item) => item.name === '李雷')!
+    expect(ref.source).toBe('角色:李雷')
     expect(ref.path).toBe('资产/character/A.png')
     db.close()
   })
@@ -135,15 +135,15 @@ describe('assetService.manifest phase tree', () => {
     const { db, dir } = setup()
     seedCharacters(db, dir)
     seedScene(db, dir)
-    setShot(db, '你受伤了？', '赵建飞捂着左脸')
+    setShot(db, '你受伤了？', '李雷捂着左脸')
     const assets = createAssetService({ getDb: () => db })
     const manifest = assets.manifest({
       projectPath: dir,
       segmentNo: 1,
-      phaseHints: [{ assetName: '赵建飞', phaseId: 'D' }]
+      phaseHints: [{ assetName: '李雷', phaseId: 'D' }]
     })
-    const ref = manifest.refs.find((item) => item.name === '赵建飞')!
-    expect(ref.source).toBe('角色:赵建飞·重伤')
+    const ref = manifest.refs.find((item) => item.name === '李雷')!
+    expect(ref.source).toBe('角色:李雷·重伤')
     expect(ref.path).toBe('资产/character/D.png')
     db.close()
   })
@@ -152,15 +152,15 @@ describe('assetService.manifest phase tree', () => {
     const { db, dir } = setup()
     seedCharacters(db, dir)
     seedScene(db, dir)
-    setShot(db, '你受伤了？', '赵建飞捂着左脸')
+    setShot(db, '你受伤了？', '李雷捂着左脸')
     const assets = createAssetService({ getDb: () => db })
     const manifest = assets.manifest({
       projectPath: dir,
       segmentNo: 1,
-      phaseHints: [{ assetName: '赵建飞', phaseId: 'missing' }]
+      phaseHints: [{ assetName: '李雷', phaseId: 'missing' }]
     })
-    const ref = manifest.refs.find((item) => item.name === '赵建飞')!
-    expect(ref.source).toBe('角色:赵建飞·受伤')
+    const ref = manifest.refs.find((item) => item.name === '李雷')!
+    expect(ref.source).toBe('角色:李雷·受伤')
     expect(manifest.warnings.some((warning) => warning.includes('手动指定的阶段不存在'))).toBe(true)
     db.close()
   })
@@ -186,15 +186,15 @@ describe('assetService.manifest phase tree', () => {
 
   it('keeps legacy behavior for assets without phases (latest image, plain source)', () => {
     const { db, dir } = setup()
-    seedAsset(db, dir, 'character', '赵建飞', [], [
+    seedAsset(db, dir, 'character', '李雷', [], [
       { file: 'sheet-1.png' },
       { file: 'sheet-2.png' }
     ])
     seedScene(db, dir)
     const assets = createAssetService({ getDb: () => db })
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
-    const ref = manifest.refs.find((item) => item.name === '赵建飞')!
-    expect(ref.source).toBe('角色:赵建飞')
+    const ref = manifest.refs.find((item) => item.name === '李雷')!
+    expect(ref.source).toBe('角色:李雷')
     expect(ref.path).toBe('资产/character/sheet-2.png')
     db.close()
   })

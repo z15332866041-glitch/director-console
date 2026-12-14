@@ -230,7 +230,7 @@ describe('scriptService', () => {
   it('重复点击结构化抽取时清理过期无图自动占位，同时保留有图/手动/已改提示词/他集资产', async () => {
     const { root, svc, project } = setup()
     const src = join(root, 'a.txt')
-    writeFileSync(src, '第1场 门头\n兰姐：天塌了！', 'utf-8')
+    writeFileSync(src, '第1场 门头\n春姐：天塌了！', 'utf-8')
     const script = createScriptService({ getDb: (p) => svc.getDb(p) })
     await script.importScript({ projectPath: project.path, sourcePath: src })
     const db = svc.getDb(project.path)!
@@ -243,7 +243,7 @@ describe('scriptService', () => {
       'scene-ready',
       pid,
       'scene',
-      '山西瑞康门店外',
+      '示例门店外',
       '[]',
       JSON.stringify([{ path: '资产/scene/门头.png', sha256: 'a'.repeat(64), bytes: 10 }]),
       JSON.stringify({ prompt: '门头', source: 'extraction', kind: 'scene' }),
@@ -255,7 +255,7 @@ describe('scriptService', () => {
       'scene-dup',
       pid,
       'scene',
-      '山西瑞康门店门头外',
+      '示例门店门头外',
       '[]',
       '[]',
       JSON.stringify({ prompt: '重复占位', source: 'extraction', kind: 'scene' }),
@@ -291,25 +291,25 @@ describe('scriptService', () => {
     const responses = [
       {
         docType: 'prose',
-        characters: [{ name: '兰姐', aliases: [] }],
-        scenes: [{ name: '山西瑞康门店门头正门外', prompt: '山西瑞康门店外实景', timeOfDay: ['day'] }],
+        characters: [{ name: '春姐', aliases: [] }],
+        scenes: [{ name: '示例门店门头正门外', prompt: '示例门店外实景', timeOfDay: ['day'] }],
         props: [
           { name: '透明大圆框眼镜', prompt: '透明大圆框眼镜' },
           { name: '白色电动车', prompt: '白色电动车' }
         ],
-        dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '兰姐', text: '天塌了！', kind: 'dialogue' }],
+        dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '春姐', text: '天塌了！', kind: 'dialogue' }],
         suggestions: []
       },
       // 第二次抽取：眼镜换写法，且去掉白色电动车，换成一个全新道具「纸箱」
       {
         docType: 'prose',
-        characters: [{ name: '兰姐', aliases: [] }],
-        scenes: [{ name: '山西瑞康门店外', prompt: '山西瑞康门店外实景', timeOfDay: ['day'] }],
+        characters: [{ name: '春姐', aliases: [] }],
+        scenes: [{ name: '示例门店外', prompt: '示例门店外实景', timeOfDay: ['day'] }],
         props: [
           { name: '透明细边圆框眼镜', prompt: '透明细边圆框眼镜' },
           { name: '牛皮纸箱', prompt: '普通超市牛皮纸箱' }
         ],
-        dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '兰姐', text: '天塌了！', kind: 'dialogue' }],
+        dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '春姐', text: '天塌了！', kind: 'dialogue' }],
         suggestions: []
       }
     ]
@@ -322,8 +322,8 @@ describe('scriptService', () => {
 
     await script.extract({ projectPath: project.path, llm })
     const after1 = db.prepare('SELECT kind, name FROM asset ORDER BY kind, name').all() as { kind: string; name: string }[]
-    // 历史重复占位 山西瑞康门店门头外 被清理，只剩已有图的 山西瑞康门店外
-    expect(after1.filter((a) => a.kind === 'scene').map((a) => a.name)).toEqual(['山西瑞康门店外'])
+    // 历史重复占位 示例门店门头外 被清理，只剩已有图的 示例门店外
+    expect(after1.filter((a) => a.kind === 'scene').map((a) => a.name)).toEqual(['示例门店外'])
     expect(after1.filter((a) => a.kind === 'prop').map((a) => a.name).sort()).toEqual(
       ['手动传家宝', '手改提示词道具', '白色电动车', '透明大圆框眼镜'].sort()
     )
@@ -331,7 +331,7 @@ describe('scriptService', () => {
     await script.extract({ projectPath: project.path, llm })
     const after2 = db.prepare('SELECT kind, name FROM asset ORDER BY kind, name').all() as { kind: string; name: string }[]
     // 第二次重抽：透明细边圆框眼镜复用了透明大圆框眼镜，过期的白色电动车被清掉，手动和手改提示词的都保留
-    expect(after2.filter((a) => a.kind === 'scene').map((a) => a.name)).toEqual(['山西瑞康门店外'])
+    expect(after2.filter((a) => a.kind === 'scene').map((a) => a.name)).toEqual(['示例门店外'])
     expect(after2.filter((a) => a.kind === 'prop').map((a) => a.name).sort()).toEqual(
       ['手动传家宝', '手改提示词道具', '牛皮纸箱', '透明大圆框眼镜'].sort()
     )

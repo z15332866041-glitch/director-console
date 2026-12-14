@@ -6,12 +6,12 @@ describe('parseRefOverride', () => {
     const refs = parseRefOverride(
       JSON.stringify([
         { assetId: 'a1', name: '客厅', path: '资产/scene/客厅.png' },
-        { assetId: 'a2', name: '赵建飞', path: '资产/character/A.png', phaseId: 'P1' }
+        { assetId: 'a2', name: '李雷', path: '资产/character/A.png', phaseId: 'P1' }
       ])
     )
     expect(refs).toEqual([
       { assetId: 'a1', name: '客厅', path: '资产/scene/客厅.png' },
-      { assetId: 'a2', name: '赵建飞', path: '资产/character/A.png', phaseId: 'P1' }
+      { assetId: 'a2', name: '李雷', path: '资产/character/A.png', phaseId: 'P1' }
     ])
   })
 

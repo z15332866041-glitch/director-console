@@ -595,7 +595,7 @@ describe('runninghub executor duration', () => {
     const insShot = db.prepare(
       'INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    insShot.run('sh1', 's1', 1, 6.5, '特写', '缓慢推近', '桌上摊着存折', '心声', '林晚', 'inner')
+    insShot.run('sh1', 's1', 1, 6.5, '特写', '缓慢推近', '桌上摊着存折', '心声', '苏晴', 'inner')
     insShot.run('sh2', 's1', 2, 2.5, '中景', '轻微下摇', '封纸箱', null, null, 'action')
     insShot.run('sh3', 's1', 3, 2.0, '特写', '固定', '滴水落盆', null, null, 'action')
     insShot.run('sh4', 's1', 4, 2.5, '近景', '缓慢推近', '纸上画红线', null, null, 'action')

@@ -114,7 +114,7 @@ HARD RULES (empirically verified over 9 rounds on MiniMax H3 V3):
 4. Characters & Reference Image Truth (Rule 17):
    - Always keep character descriptions ultra-concise and faithful to the reference picture: e.g. "early thirties, Chinese. Keep her face, hair and wardrobe from <Picture 2>".
    - NEVER invent or copy conflicting clothing adjectives when a pictureNo exists — let <Picture N> define face, hair, and wardrobe!
-   - Keep englishName consistent everywhere across characters, spatialAnchor, framingEn, and actionEn (e.g. 林晚 -> Lin Wan, 王姐 -> Wang Jie, 前台姑娘 -> Receptionist).
+   - Keep englishName consistent everywhere across characters, spatialAnchor, framingEn, and actionEn (e.g. 苏晴 -> Lin Wan, 张姨 -> Wang Jie, 前台姑娘 -> Receptionist).
 5. Explicit Framing & Safe Visual Negations (Rules 8 & 9 — CRITICAL):
    - Every shot MUST set framingEn explicitly stating who is in frame and who is NOT in frame: e.g. "single on Lin Wan only, Wang Jie is off-screen", "two-shot of Wang Jie and Lin Wan at the round marble table", "only Lin Wan's hands in frame, her face is not in frame", "no people in frame".
    - English VISUAL framing negations ("her face is not in frame", "no people in frame") are SAFE and strongly recommended to prevent unintended face cuts; ONLY AUDIO negations ("no narration", "no voiceover") are forbidden.

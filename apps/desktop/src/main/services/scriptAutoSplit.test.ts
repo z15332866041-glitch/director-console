@@ -46,7 +46,7 @@ describe('scriptAutoSplit & drama source refinement', () => {
   it('runs autoSplitEpisodes and persists confirmed episodes cleanly', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dc-autosplit-'))
     const projects = createProjectService({ recentFile: join(root, 'recent.json') })
-    const project = projects.create({ name: '世纪坊短剧', path: join(root, 'proj') }).project
+    const project = projects.create({ name: '示例项目短剧', path: join(root, 'proj') }).project
     const src = join(root, 'long.txt')
     writeFileSync(src, '第1场 老街\n' + '主角内心戏与铺垫内容。'.repeat(150), 'utf-8')
 
@@ -63,14 +63,14 @@ describe('scriptAutoSplit & drama source refinement', () => {
               title: '第1集 门前冲突',
               summary: '房东上门逼债',
               hook: '神秘契约曝光',
-              text: '第1场 世纪坊门口（日）\n房东：今天不交租就搬出去！\n阿强（心声）：账本就在我手里。'
+              text: '第1场 示例项目门口（日）\n房东：今天不交租就搬出去！\n阿强（心声）：账本就在我手里。'
             },
             {
               no: 2,
               title: '第2集 当众反杀',
               summary: '亮出真账本打脸',
               hook: '幕后黑手现身',
-              text: '第1场 世纪坊大堂（日）\n阿强：大家看清楚，到底是谁欠谁！'
+              text: '第1场 示例项目大堂（日）\n阿强：大家看清楚，到底是谁欠谁！'
             }
           ],
           notes: ['已按 60 秒快节奏拆成 2 集，删去 800 字单人内心铺垫']

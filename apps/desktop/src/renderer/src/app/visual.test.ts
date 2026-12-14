@@ -44,8 +44,8 @@ describe('trackLayout', () => {
   })
 
   it('返回字段带景别/台词/说话人，空字段归一', () => {
-    const [b] = trackLayout([{ no: 3, durSec: 3, visual: 'x', size: ' 中景 ', speaker: ' 赵建飞 ', line: ' 走 ' }], 15)
-    expect(b).toMatchObject({ no: 3, size: '中景', speaker: '赵建飞', line: '走', camera: '' })
+    const [b] = trackLayout([{ no: 3, durSec: 3, visual: 'x', size: ' 中景 ', speaker: ' 李雷 ', line: ' 走 ' }], 15)
+    expect(b).toMatchObject({ no: 3, size: '中景', speaker: '李雷', line: '走', camera: '' })
   })
 
   it('没有镜头/时长全 0 时返回空数组（页面走空态）', () => {
@@ -74,7 +74,7 @@ describe('segment helpers', () => {
   })
 
   it('说话人取色稳定且在调色板内', () => {
-    expect(speakerTone('赵建飞')).toBe(speakerTone('赵建飞'))
+    expect(speakerTone('李雷')).toBe(speakerTone('李雷'))
     expect(speakerTone('')).toBe(0)
     expect(colorVar(0)).toBe('var(--vis-c1)')
     expect(colorVar(9)).toBe('var(--vis-c2)')
@@ -162,21 +162,21 @@ describe('promptRevs 缓存', () => {
 
 describe('scriptHighlight', () => {
   const names = nameIndex([
-    { name: '赵建飞', aliases: ['建飞', '赵总'] },
-    { name: '张敏', aliases: [] },
-    { name: '建飞', aliases: [] }
+    { name: '李雷', aliases: ['雷子', '李总'] },
+    { name: '韩梅梅', aliases: [] },
+    { name: '雷子', aliases: [] }
   ])
 
   it('长词优先、重复写法归第一个角色', () => {
-    expect(names[0]).toEqual({ label: '赵建飞', index: 0 })
-    expect(names.filter((n) => n.label === '建飞')).toEqual([{ label: '建飞', index: 0 }])
+    expect(names[0]).toEqual({ label: '韩梅梅', index: 1 })
+    expect(names.filter((n) => n.label === '雷子')).toEqual([{ label: '雷子', index: 0 }])
   })
 
   it('原文切片保留顺序，命中带角色序号', () => {
-    const pieces = highlightText('赵建飞推门进来，建飞笑了。张敏没说话。', names)
-    expect(pieces.map((p) => p.text).join('')).toBe('赵建飞推门进来，建飞笑了。张敏没说话。')
-    expect(pieces.filter((p) => p.index === 0).map((p) => p.hit)).toEqual(['赵建飞', '建飞'])
-    expect(pieces.find((p) => p.hit === '张敏')?.index).toBe(1)
+    const pieces = highlightText('李雷推门进来，雷子笑了。韩梅梅没说话。', names)
+    expect(pieces.map((p) => p.text).join('')).toBe('李雷推门进来，雷子笑了。韩梅梅没说话。')
+    expect(pieces.filter((p) => p.index === 0).map((p) => p.hit)).toEqual(['李雷', '雷子'])
+    expect(pieces.find((p) => p.hit === '韩梅梅')?.index).toBe(1)
   })
 
   it('没有角色时整段原样返回', () => {
@@ -187,7 +187,7 @@ describe('scriptHighlight', () => {
   it('颜色与首字/台词类型', () => {
     expect(characterColor(0)).toContain('--vis-c1')
     expect(characterColor(8)).toContain('--vis-c1')
-    expect(characterInitial('赵建飞')).toBe('赵')
+    expect(characterInitial('李雷')).toBe('李')
     expect(characterInitial('alice')).toBe('A')
     expect(characterInitial('')).toBe('?')
     expect(dialogueKindLabel('vo')).toBe('画外')
@@ -212,10 +212,10 @@ describe('generationLabel', () => {
 
 describe('multi-scene segment timeline', () => {
   it('segmentSceneNames 按镜头顺序去重汇总一段内所有场景，resolveShotSceneRef 按镜头匹配对应场景图', () => {
-    const sceneNames = ['山西瑞康门店门头正门外', '超市室内货架前']
+    const sceneNames = ['示例门店门头正门外', '超市室内货架前']
     const seg = {
       no: 1,
-      scene: '山西瑞康门店门头正门外',
+      scene: '示例门店门头正门外',
       status: 'pending',
       version: 0,
       timing: { requestedSec: 14, actualSec: 13.7, contentSec: 12.7 },
@@ -225,17 +225,17 @@ describe('multi-scene segment timeline', () => {
         { no: 3, durSec: 3.3, visual: '切回门头外', sceneIndex: 1 }
       ]
     }
-    expect(segmentSceneNames(seg, sceneNames)).toEqual(['山西瑞康门店门头正门外', '超市室内货架前'])
+    expect(segmentSceneNames(seg, sceneNames)).toEqual(['示例门店门头正门外', '超市室内货架前'])
     expect(shotSceneName(2, sceneNames)).toBe('超市室内货架前')
     const blocks = trackLayout(seg.shots, 14)
     expect(blocks.map((b) => b.sceneIndex)).toEqual([1, 2, 1])
 
     const refs = [
-      { name: '山西瑞康门店外', path: '资产/scene/门头.png', exists: true, source: '场景:山西瑞康门店门头正门外' },
+      { name: '示例门店外', path: '资产/scene/门头.png', exists: true, source: '场景:示例门店门头正门外' },
       { name: '超市室内货架前', path: '资产/scene/货架.png', exists: true, source: '场景:超市室内货架前' },
-      { name: '张菊兰', path: '资产/char/兰姐.png', exists: true, source: '角色:张菊兰' }
+      { name: '王春花', path: '资产/char/春姐.png', exists: true, source: '角色:王春花' }
     ]
-    expect(resolveShotSceneRef(refs, '山西瑞康门店门头正门外')?.path).toBe('资产/scene/门头.png')
+    expect(resolveShotSceneRef(refs, '示例门店门头正门外')?.path).toBe('资产/scene/门头.png')
     expect(resolveShotSceneRef(refs, '超市室内货架前')?.path).toBe('资产/scene/货架.png')
   })
 })

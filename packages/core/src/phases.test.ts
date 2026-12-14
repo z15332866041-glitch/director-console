@@ -38,7 +38,7 @@ describe('phase tree helpers', () => {
   })
 
   it('matches triggers, preferring the deepest/most specific phase', () => {
-    expect(matchPhaseByTrigger(TREE, '赵建飞受伤倒地')?.name).toBe('B')
+    expect(matchPhaseByTrigger(TREE, '李雷受伤倒地')?.name).toBe('B')
     expect(matchPhaseByTrigger(TREE, '伤口恶化，他快撑不住了')?.name).toBe('D')
     expect(matchPhaseByTrigger(TREE, '他换上了西装')?.name).toBe('C')
     expect(matchPhaseByTrigger(TREE, '今天天气不错')).toBeNull()

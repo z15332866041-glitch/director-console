@@ -7,15 +7,19 @@
 - 工作流入口：**[`docs/INDEX.md`](docs/INDEX.md)** ← 任何会话从这里开始
 - 工作流模板来源：[`软件项目工作流文档模板.md`](软件项目工作流文档模板.md)
 
-## 当前状态（2026-11-03）
+## 当前状态（2026-12-13 · v0.2.10）
 
 | 项 | 状态 |
 |---|---|
-| 需求 | v1.0 + 增补（模型感知提示词，ADR-008） |
-| 工作流文档 | 已建立（00–08 + 48 张工单排期 + Sprint 0 工单展开） |
-| 代码 | M4：038–044 完成（sidecar/质检/审批/批量），下一张 045 |
-| 决策 | 技术栈 Electron + React + TS + Python sidecar；图片 Agnes + OpenAI；视频 RunningHub(H3) + 字节 Seedance；语料 `D:\工作\短剧素材\示例项目\素材` |
-| 当前工单 | `docs/07_任务工单/TICKET-048.md`（回归：重打包 + 验收表更新） |
+| 版本 | `v0.2.10`（Windows 打包版可直装，数据目录走 Electron userData） |
+| 需求 | v1.0 + 增补（模型感知提示词 ADR-008、分集与合集、配音可控、H3 参考图槽位） |
+| 代码 | M4 工单 038–053 完成；v0.2.10 新增 H3 英文骨架渲染、剧本自动拆镜、资讯流模板 |
+| 真机验证 | MiniMax H3 竖屏双人对话 8s，48G Plus 算力档，768×1344 / 24fps，参考图 3 张 + 参考音频 2 段（上传前自动裁剪）实际跑通 |
+| 决策 | Electron + React + TS + Python sidecar；图片 Agnes + OpenAI；视频 RunningHub(H3) + 字节 Seedance；语音 Seed-TTS / MiniMax；ASR 本地 SenseVoice |
+| 语料 | 真实短剧语料只作本地只读引用，**不入库**；索引见 `tests/corpus/manifest.json` |
+| 当前工单 | 无（v0.2.10 已发版）；下一阶段见 `docs/02_需求与任务池.md` |
+
+近期踩坑与解决方案统一记在 [`docs/research/2026-12-13-MiniMax-H3实战踩坑与解决方案.md`](docs/research/2026-12-13-MiniMax-H3实战踩坑与解决方案.md)。
 
 ## 启动（Windows 必须注意盘符）
 

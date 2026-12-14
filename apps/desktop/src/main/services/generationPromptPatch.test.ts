@@ -23,7 +23,7 @@ function setup(): DatabaseSync {
     ).run(`a-${name}`, 'p-1', kind, name, '[]', JSON.stringify([{ path, sha256: 'x', bytes: 1 }]), '{}', 'ready')
   }
   add('scene', '便利店门口', '资产/generated/scene.png')
-  add('character', '赵建飞', '资产/generated/zhao.png')
+  add('character', '李雷', '资产/generated/zhao.png')
   add('character', '保安', '资产/generated/bao.png')
   add('prop', '旧伞', '资产/generated/umbrella.png')
   return db
@@ -53,7 +53,7 @@ describe('patchPromptForRequest', () => {
       { requestedSec: 5, contentSec: 4.5 }
     )
     expect(out).toContain('@图片1 = 场景「便利店门口」')
-    expect(out).toContain('@图片2 = 角色「赵建飞」')
+    expect(out).toContain('@图片2 = 角色「李雷」')
     expect(out).toContain('@图片3 = 角色「保安」')
     expect(out).toContain('@图片4 = 道具「旧伞」')
     expect(out).not.toContain('旧场景')

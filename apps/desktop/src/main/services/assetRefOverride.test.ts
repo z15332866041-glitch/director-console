@@ -36,11 +36,11 @@ function setup(): Ctx {
   ).run(pid)
   db.prepare(
     `INSERT INTO shot (id, segment_id, no, dur_sec, size, camera, visual, line, speaker) VALUES
-     ('shot-1', 'seg-1', 1, 10, '中景', '固定', '赵建飞站在客厅里', '我回来了。', '赵建飞')`
+     ('shot-1', 'seg-1', 1, 10, '中景', '固定', '李雷站在客厅里', '我回来了。', '李雷')`
   ).run()
   db.prepare(
     'INSERT INTO prompt_rev (id, segment_id, rev, text, skill_id, style_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run('rev-1', 'seg-1', 1, '1990年代客厅，暖光，赵建飞站在茶几旁', 's', 'minimax-h3', 'render')
+  ).run('rev-1', 'seg-1', 1, '1990年代客厅，暖光，李雷站在茶几旁', 's', 'minimax-h3', 'render')
   return {
     db,
     dir: project.path,
@@ -87,10 +87,10 @@ function seedAsset(
   )
 }
 
-/** 自动解析结果：场景「客厅」+ 说话人「赵建飞」= 2 张。 */
+/** 自动解析结果：场景「客厅」+ 说话人「李雷」= 2 张。 */
 function seedAuto(db: DatabaseSync, dir: string): void {
   seedAsset(db, dir, 'asset-scene', 'scene', '客厅', [{ file: '客厅.png' }])
-  seedAsset(db, dir, 'asset-char', 'character', '赵建飞', [{ file: '赵建飞.png' }])
+  seedAsset(db, dir, 'asset-char', 'character', '李雷', [{ file: '李雷.png' }])
   seedAsset(db, dir, 'asset-prop', 'prop', '搪瓷缸', [{ file: '搪瓷缸.png' }])
 }
 
@@ -99,7 +99,7 @@ function ref(assetId: string, name: string, path: string, phaseId?: string): Seg
 }
 
 const SCENE = ref('asset-scene', '客厅', '资产/scene/客厅.png')
-const CHAR = ref('asset-char', '赵建飞', '资产/character/赵建飞.png')
+const CHAR = ref('asset-char', '李雷', '资产/character/李雷.png')
 const PROP = ref('asset-prop', '搪瓷缸', '资产/prop/搪瓷缸.png')
 
 describe('assetService manual ref override', () => {
@@ -107,7 +107,7 @@ describe('assetService manual ref override', () => {
     const { db, dir, assets, close } = setup()
     seedAuto(db, dir)
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
-    expect(manifest.refs.map((item) => item.name)).toEqual(['客厅', '赵建飞'])
+    expect(manifest.refs.map((item) => item.name)).toEqual(['客厅', '李雷'])
     expect(manifest.refOverride).toEqual([])
     expect(manifest.blocking).toBeUndefined()
     close()
@@ -121,11 +121,11 @@ describe('assetService manual ref override', () => {
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
     expect(manifest.refs.map((item) => item.path)).toEqual([
       '资产/scene/客厅.png',
-      '资产/character/赵建飞.png',
+      '资产/character/李雷.png',
       '资产/prop/搪瓷缸.png'
     ])
     expect(manifest.refs.map((item) => item.order)).toEqual([1, 2, 3])
-    expect(manifest.refs.map((item) => item.source)).toEqual(['场景:客厅', '角色:赵建飞', '手动'])
+    expect(manifest.refs.map((item) => item.source)).toEqual(['场景:客厅', '角色:李雷', '手动'])
     expect(manifest.refs.map((item) => item.manual)).toEqual([false, false, true])
     expect(manifest.refOverride).toHaveLength(3)
     expect(manifest.blocking).toBeUndefined()
@@ -148,7 +148,7 @@ describe('assetService manual ref override', () => {
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
     expect(manifest.refs.map((item) => item.path)).toEqual([
       '资产/scene/客厅.png',
-      '资产/character/赵建飞.png',
+      '资产/character/李雷.png',
       '资产/prop/搪瓷缸.png'
     ])
     expect(manifest.warnings.some((warning) => warning.includes('手动参考图失效'))).toBe(true)
@@ -163,7 +163,7 @@ describe('assetService manual ref override', () => {
       JSON.stringify([{ assetId: 'asset-gone', name: '已删', path: '资产/character/gone.png' }])
     )
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
-    expect(manifest.refs.map((item) => item.name)).toEqual(['客厅', '赵建飞'])
+    expect(manifest.refs.map((item) => item.name)).toEqual(['客厅', '李雷'])
     expect(manifest.blocking).toBeUndefined()
     expect(manifest.warnings.some((warning) => warning.includes('手动参考图失效'))).toBe(true)
     close()
@@ -173,9 +173,9 @@ describe('assetService manual ref override', () => {
     const { db, dir, assets, close } = setup()
     seedAuto(db, dir)
     assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [SCENE, CHAR] })
-    rmSync(join(dir, '资产/character/赵建飞.png'))
+    rmSync(join(dir, '资产/character/李雷.png'))
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
-    expect(manifest.refs.map((item) => item.path)).toEqual(['资产/scene/客厅.png', '资产/character/赵建飞.png'])
+    expect(manifest.refs.map((item) => item.path)).toEqual(['资产/scene/客厅.png', '资产/character/李雷.png'])
     expect(manifest.refs[1]?.exists).toBe(false)
     expect(manifest.blocking?.code).toBe('MISSING_REF_FILE')
     expect(manifest.blocking?.message).toContain('请重新选图')
@@ -191,7 +191,7 @@ describe('assetService manual ref override', () => {
     assets.clearRefOverride({ projectPath: dir, segmentNo: 1 })
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
     expect(manifest.refOverride).toEqual([])
-    expect(manifest.refs.map((item) => item.name)).toEqual(['客厅', '赵建飞'])
+    expect(manifest.refs.map((item) => item.name)).toEqual(['客厅', '李雷'])
     close()
   })
 
@@ -202,7 +202,7 @@ describe('assetService manual ref override', () => {
     assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [] })
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
     expect(manifest.refOverride).toEqual([])
-    expect(manifest.refs.map((item) => item.name)).toEqual(['客厅', '赵建飞'])
+    expect(manifest.refs.map((item) => item.name)).toEqual(['客厅', '李雷'])
     close()
   })
 
@@ -219,7 +219,7 @@ describe('assetService manual ref override', () => {
     assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [SCENE, CHAR, PROP] })
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1, profileId: 'wf-2' })
     expect(manifest.capability.maxImages).toBe(2)
-    expect(manifest.refs.map((item) => item.path)).toEqual(['资产/scene/客厅.png', '资产/character/赵建飞.png'])
+    expect(manifest.refs.map((item) => item.path)).toEqual(['资产/scene/客厅.png', '资产/character/李雷.png'])
     expect(manifest.warnings.some((warning) => warning.includes('已截断 1 张'))).toBe(true)
     // 场景在截断后仍在列表里，门禁放行
     expect(manifest.blocking).toBeUndefined()
@@ -234,7 +234,7 @@ describe('assetService manual ref override', () => {
     const manifest = assets.manifest({ projectPath: dir, segmentNo: 1 })
     expect(manifest.refs.map((item) => item.path)).toEqual([
       '资产/scene/客厅.png',
-      '资产/character/赵建飞.png',
+      '资产/character/李雷.png',
       '资产/prop/搪瓷缸.png'
     ])
     expect(manifest.blocking).toBeUndefined()
@@ -315,19 +315,19 @@ describe('生成链路使用手动覆盖', () => {
     seedAuto(db, dir)
     const { gen } = wiring(db, assets)
     const first = gen.enqueue({ projectPath: dir, segmentNo: 1, prompt: 'p' })
-    expect(requestRefs(db, first.id)).toEqual(['资产/scene/客厅.png', '资产/character/赵建飞.png'])
+    expect(requestRefs(db, first.id)).toEqual(['资产/scene/客厅.png', '资产/character/李雷.png'])
 
     assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [PROP, SCENE, CHAR] })
     const again = gen.rerun({ projectPath: dir, id: first.id })
     expect(requestRefs(db, again.id)).toEqual([
       '资产/scene/客厅.png',
-      '资产/character/赵建飞.png',
+      '资产/character/李雷.png',
       '资产/prop/搪瓷缸.png'
     ])
 
     assets.clearRefOverride({ projectPath: dir, segmentNo: 1 })
     const restored = gen.rerun({ projectPath: dir, id: again.id })
-    expect(requestRefs(db, restored.id)).toEqual(['资产/scene/客厅.png', '资产/character/赵建飞.png'])
+    expect(requestRefs(db, restored.id)).toEqual(['资产/scene/客厅.png', '资产/character/李雷.png'])
     close()
   })
 
@@ -337,7 +337,7 @@ describe('生成链路使用手动覆盖', () => {
     const { gen } = wiring(db, assets)
     assets.setRefOverride({ projectPath: dir, segmentNo: 1, refs: [CHAR] })
     const task = gen.enqueue({ projectPath: dir, segmentNo: 1, prompt: 'p' })
-    expect(requestRefs(db, task.id)).toEqual(['资产/scene/客厅.png', '资产/character/赵建飞.png'])
+    expect(requestRefs(db, task.id)).toEqual(['资产/scene/客厅.png', '资产/character/李雷.png'])
     close()
   })
 
@@ -351,7 +351,7 @@ describe('生成链路使用手动覆盖', () => {
     expect(created.taskIds).toHaveLength(1)
     expect(requestRefs(db, created.taskIds[0]!)).toEqual([
       '资产/scene/客厅.png',
-      '资产/character/赵建飞.png',
+      '资产/character/李雷.png',
       '资产/prop/搪瓷缸.png'
     ])
     close()

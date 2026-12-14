@@ -88,14 +88,14 @@ function assetRow(db: DatabaseSync, kind: string, name: string): { images: { pat
 describe('assetPhaseService', () => {
   it('generates a root phase with pure text prompt, keeping phases and recording phaseId', async () => {
     const { db, dir } = setup()
-    seedAsset(db, 'character', '赵建飞', phasesOfCharacter())
+    seedAsset(db, 'character', '李雷', phasesOfCharacter())
     const provider = fakeProvider()
     const service = createAssetPhaseService({ getDb: () => db, images: createImageService({ getDb: () => db }) })
 
     const result = await service.generatePhase({
       projectPath: dir,
       kind: 'character',
-      name: '赵建飞',
+      name: '李雷',
       phaseId: 'A',
       provider
     })
@@ -108,7 +108,7 @@ describe('assetPhaseService', () => {
     expect(provider.calls[0]!.prompt).toContain('故事设定：1990年代 · 中国 · 北方小城')
     expect(provider.calls[0]!.prompt).not.toContain('以参考图为基准')
 
-    const row = assetRow(db, 'character', '赵建飞')
+    const row = assetRow(db, 'character', '李雷')
     expect(row.images).toHaveLength(1)
     expect(row.images[0]!.phaseId).toBe('A')
     // 生成不能丢掉阶段树
@@ -119,41 +119,41 @@ describe('assetPhaseService', () => {
 
   it('blocks a child phase when its parent has no image, with an actionable Chinese error', async () => {
     const { db, dir } = setup()
-    seedAsset(db, 'character', '赵建飞', phasesOfCharacter())
+    seedAsset(db, 'character', '李雷', phasesOfCharacter())
     const provider = fakeProvider()
     const service = createAssetPhaseService({ getDb: () => db, images: createImageService({ getDb: () => db }) })
 
     await expect(
-      service.generatePhase({ projectPath: dir, kind: 'character', name: '赵建飞', phaseId: 'B', provider })
+      service.generatePhase({ projectPath: dir, kind: 'character', name: '李雷', phaseId: 'B', provider })
     ).rejects.toThrow(/需要父阶段「常态」的图作参考，请先生成父阶段「常态」的图/)
     expect(provider.calls).toHaveLength(0)
-    expect(assetRow(db, 'character', '赵建飞').images).toHaveLength(0)
+    expect(assetRow(db, 'character', '李雷').images).toHaveLength(0)
     db.close()
   })
 
   it('generates A → B → D serially and uses the parent phase latest image as the only reference', async () => {
     const { db, dir } = setup()
-    seedAsset(db, 'character', '赵建飞', phasesOfCharacter())
+    seedAsset(db, 'character', '李雷', phasesOfCharacter())
     const provider = fakeProvider()
     const service = createAssetPhaseService({ getDb: () => db, images: createImageService({ getDb: () => db }) })
 
     // B 的父阶段 A 还没图：先被阻塞
     await expect(
-      service.generatePhase({ projectPath: dir, kind: 'character', name: '赵建飞', phaseId: 'B', provider })
+      service.generatePhase({ projectPath: dir, kind: 'character', name: '李雷', phaseId: 'B', provider })
     ).rejects.toThrow(/需要父阶段「常态」的图作参考/)
 
-    await service.generatePhase({ projectPath: dir, kind: 'character', name: '赵建飞', phaseId: 'A', provider })
-    const bResult = await service.generatePhase({ projectPath: dir, kind: 'character', name: '赵建飞', phaseId: 'B', provider })
-    const dResult = await service.generatePhase({ projectPath: dir, kind: 'character', name: '赵建飞', phaseId: 'D', provider })
+    await service.generatePhase({ projectPath: dir, kind: 'character', name: '李雷', phaseId: 'A', provider })
+    const bResult = await service.generatePhase({ projectPath: dir, kind: 'character', name: '李雷', phaseId: 'B', provider })
+    const dResult = await service.generatePhase({ projectPath: dir, kind: 'character', name: '李雷', phaseId: 'D', provider })
 
-    const rowAfterA = assetRow(db, 'character', '赵建飞')
+    const rowAfterA = assetRow(db, 'character', '李雷')
     const aImage = rowAfterA.images.find((image) => image.phaseId === 'A')!
     expect(bResult.references).toBe(1)
     expect(provider.calls[1]!.references).toEqual([resolve(dir, aImage.path)])
     expect(provider.calls[1]!.prompt).toContain('保持父阶段「常态」的长相、脸型、发型、体型与服装结构完全一致')
     expect(provider.calls[1]!.prompt).toContain('仅改：左脸擦伤，夹克破口')
 
-    const rowAfterB = assetRow(db, 'character', '赵建飞')
+    const rowAfterB = assetRow(db, 'character', '李雷')
     const bImage = rowAfterB.images.find((image) => image.phaseId === 'B')!
     expect(dResult.references).toBe(1)
     // D 的参考图必须是 B 的图（不是 A）
@@ -171,13 +171,13 @@ describe('assetPhaseService', () => {
       { id: 'D', name: '重伤', order: 2, parentId: 'B', prompt: 'D提示词' },
       { id: 'C', name: '西装', order: 3, parentId: 'A', prompt: 'C提示词' }
     ]
-    seedAsset(db, 'character', '赵建飞', phases)
+    seedAsset(db, 'character', '李雷', phases)
     const provider = fakeProvider((prompt) => {
       if (prompt.includes('D提示词')) throw new Error('mock 生图失败')
     })
     const service = createAssetPhaseService({ getDb: () => db, images: createImageService({ getDb: () => db }) })
 
-    const summary = await service.generateTree({ projectPath: dir, kind: 'character', name: '赵建飞', provider })
+    const summary = await service.generateTree({ projectPath: dir, kind: 'character', name: '李雷', provider })
 
     expect(summary.items.map((item) => [item.phaseName, item.status])).toEqual([
       ['常态', 'generated'],
@@ -187,11 +187,11 @@ describe('assetPhaseService', () => {
     ])
     expect(summary).toMatchObject({ total: 4, generated: 3, failed: 1, skipped: 0 })
     // 失败不影响其它分支；C 是 A 的另一条分支，仍然生成
-    const row = assetRow(db, 'character', '赵建飞')
+    const row = assetRow(db, 'character', '李雷')
     expect(row.images.map((image) => image.phaseId)).toEqual(['A', 'B', 'C'])
 
     // 第二次一键：已有的跳过，不再重复烧钱；D 仍然失败（没有图，会重试）
-    const again = await service.generateTree({ projectPath: dir, kind: 'character', name: '赵建飞', provider })
+    const again = await service.generateTree({ projectPath: dir, kind: 'character', name: '李雷', provider })
     expect(again).toMatchObject({ total: 4, generated: 0, failed: 1, skipped: 3 })
     db.close()
   })
@@ -215,26 +215,26 @@ describe('assetPhaseService', () => {
 
   it('rejects unknown asset / phase ids with Chinese messages', async () => {
     const { db, dir } = setup()
-    seedAsset(db, 'character', '赵建飞', phasesOfCharacter())
+    seedAsset(db, 'character', '李雷', phasesOfCharacter())
     const provider = fakeProvider()
     const service = createAssetPhaseService({ getDb: () => db, images: createImageService({ getDb: () => db }) })
     await expect(
       service.generatePhase({ projectPath: dir, kind: 'character', name: '不存在', phaseId: 'A', provider })
     ).rejects.toThrow(/找不到角色资产「不存在」/)
     await expect(
-      service.generatePhase({ projectPath: dir, kind: 'character', name: '赵建飞', phaseId: 'missing', provider })
+      service.generatePhase({ projectPath: dir, kind: 'character', name: '李雷', phaseId: 'missing', provider })
     ).rejects.toThrow(/找不到阶段：missing/)
     db.close()
   })
 
   it('saves manual phase trees (add / rename / prompt+trigger) with parent-first order', () => {
     const { db, dir } = setup()
-    seedAsset(db, 'character', '赵建飞', [])
+    seedAsset(db, 'character', '李雷', [])
     const service = createAssetPhaseService({ getDb: () => db, images: createImageService({ getDb: () => db }) })
 
     const saved = service.savePhases({
       projectPath: dir,
-      assetId: 'asset-character-赵建飞',
+      assetId: 'asset-character-李雷',
       phases: [
         { id: 'A', name: '常态', prompt: '四十岁男性' },
         { id: 'B', name: '受伤', parentId: 'A', prompt: '左脸擦伤', trigger: '受伤、绷带' },
@@ -256,20 +256,20 @@ describe('assetPhaseService', () => {
       ...(index > 0 ? { parentId: `P${index - 1}` } : {}),
       prompt: `p${index}`
     }))
-    expect(service.savePhases({ projectPath: dir, assetId: 'asset-character-赵建飞', phases: many }).phases).toHaveLength(12)
+    expect(service.savePhases({ projectPath: dir, assetId: 'asset-character-李雷', phases: many }).phases).toHaveLength(12)
     db.close()
   })
 
   it('refuses deleting a phase that still has children', () => {
     const { db, dir } = setup()
-    seedAsset(db, 'character', '赵建飞', phasesOfCharacter())
+    seedAsset(db, 'character', '李雷', phasesOfCharacter())
     const service = createAssetPhaseService({ getDb: () => db, images: createImageService({ getDb: () => db }) })
 
     // 删掉 B 但留下 D（D.parentId=B）→ 父阶段不存在，拒绝
     expect(() =>
       service.savePhases({
         projectPath: dir,
-        assetId: 'asset-character-赵建飞',
+        assetId: 'asset-character-李雷',
         phases: [
           { id: 'A', name: '常态', prompt: '四十岁男性' },
           { id: 'D', name: '重伤', parentId: 'B', prompt: '绷带缠头' }
@@ -280,7 +280,7 @@ describe('assetPhaseService', () => {
     // 子树整体删除允许：只留 A
     const kept = service.savePhases({
       projectPath: dir,
-      assetId: 'asset-character-赵建飞',
+      assetId: 'asset-character-李雷',
       phases: [{ id: 'A', name: '常态', prompt: '四十岁男性' }]
     })
     expect(kept.phases.map((phase) => phase.id)).toEqual(['A'])
@@ -289,7 +289,7 @@ describe('assetPhaseService', () => {
 
   it('sets a cover phase, rejects unknown covers and prunes deleted phase image indexes', () => {
     const { db, dir } = setup()
-    seedAsset(db, 'character', '赵建飞', phasesOfCharacter(), [
+    seedAsset(db, 'character', '李雷', phasesOfCharacter(), [
       { path: '资产/character/a.png', sha256: 'a', bytes: 1, phaseId: 'A' },
       { path: '资产/character/d.png', sha256: 'd', bytes: 1, phaseId: 'D' }
     ])
@@ -298,13 +298,13 @@ describe('assetPhaseService', () => {
         phases: phasesOfCharacter(),
         phaseImages: { A: '资产/character/a.png', D: '资产/character/d.png' }
       }),
-      'asset-character-赵建飞'
+      'asset-character-李雷'
     )
     const service = createAssetPhaseService({ getDb: () => db, images: createImageService({ getDb: () => db }) })
 
     const saved = service.savePhases({
       projectPath: dir,
-      assetId: 'asset-character-赵建飞',
+      assetId: 'asset-character-李雷',
       phases: phasesOfCharacter().map((phase) => ({
         id: phase.id,
         name: phase.name,
@@ -319,14 +319,14 @@ describe('assetPhaseService', () => {
     // 删除叶子 D：阶段图索引同步清掉，图本身仍在 images 里
     const pruned = service.savePhases({
       projectPath: dir,
-      assetId: 'asset-character-赵建飞',
+      assetId: 'asset-character-李雷',
       phases: [
         { id: 'A', name: '常态', prompt: '四十岁男性' },
         { id: 'B', name: '受伤', parentId: 'A', prompt: '左脸擦伤' }
       ]
     })
     expect(pruned.phases).toHaveLength(2)
-    const row = assetRow(db, 'character', '赵建飞')
+    const row = assetRow(db, 'character', '李雷')
     expect(row.features['coverPhaseId']).toBeUndefined()
     expect((row.features['phaseImages'] as Record<string, string>).D).toBeUndefined()
     expect((row.features['phaseImages'] as Record<string, string>).A).toBe('资产/character/a.png')
@@ -335,7 +335,7 @@ describe('assetPhaseService', () => {
     expect(() =>
       service.savePhases({
         projectPath: dir,
-        assetId: 'asset-character-赵建飞',
+        assetId: 'asset-character-李雷',
         phases: [{ id: 'A', name: '常态', prompt: 'x' }],
         coverPhaseId: 'D'
       })

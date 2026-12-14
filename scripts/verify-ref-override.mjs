@@ -1,6 +1,6 @@
 /**
  * 真机验收（mock LLM，不花钱）：提示词页「手动参考图」覆盖自动结果。
- *   1) 自动模式：第 1 段 manifest 正好 2 张（场景「客厅」→ 角色「赵建飞」）；
+ *   1) 自动模式：第 1 段 manifest 正好 2 张（场景「客厅」→ 角色「李雷」）；
  *   2) 弹窗里按 道具 → 场景 → 角色 顺序手动选 3 张并保存：
  *      卡片显示「手动（3 张）」，manifest 正好 3 张且顺序与选择一致；
  *   3) 单段入队使用覆盖结果（generation.request.references = 3 张、顺序一致）；
@@ -89,10 +89,10 @@ function pngFor(text) {
 const EXTRACTION = {
   docType: 'prose',
   setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' },
-  characters: [{ name: '赵建飞', aliases: [], appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克' }],
+  characters: [{ name: '李雷', aliases: [], appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克' }],
   scenes: [{ name: '客厅', prompt: '1990年代中国北方小城客厅，白天，窗光，木沙发', timeOfDay: ['day'] }],
   props: [],
-  dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '赵建飞', text: '我回来了。', kind: 'dialogue' }],
+  dialogue: [{ id: 'd1', sceneIndex: 1, speaker: '李雷', text: '我回来了。', kind: 'dialogue' }],
   suggestions: []
 }
 
@@ -102,9 +102,9 @@ const STORYBOARD = {
       sceneIndex: 1,
       size: '中景',
       camera: '固定',
-      visual: '赵建飞推门走进客厅，站在茶几旁',
+      visual: '李雷推门走进客厅，站在茶几旁',
       line: '我回来了。',
-      speaker: '赵建飞',
+      speaker: '李雷',
       durSec: 10
     }
   ],
@@ -195,7 +195,7 @@ async function main() {
   const userData = join(workRoot, 'userdata')
   const scriptPath = join(workRoot, '剧本.txt')
   mkdirSync(userData, { recursive: true })
-  writeFileSync(scriptPath, ['第1场 客厅 日', '赵建飞：我回来了。'].join('\n'), 'utf8')
+  writeFileSync(scriptPath, ['第1场 客厅 日', '李雷：我回来了。'].join('\n'), 'utf8')
 
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
@@ -323,7 +323,7 @@ async function main() {
       // 道具只手动选（提示词里不出现，自动不会带）
       const assetSpecs = [
         ['scene', '客厅', '1990年代中国北方小城客厅，白天，窗光，木沙发'],
-        ['character', '赵建飞', '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克，角色设定图'],
+        ['character', '李雷', '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克，角色设定图'],
         ['prop', '搪瓷缸', '白底蓝边搪瓷缸，掉瓷，印花模糊']
       ];
       for (const [kind, name, prompt] of assetSpecs) {
@@ -386,7 +386,7 @@ async function main() {
     const dialogGroups = await evaluate(
       `[...document.querySelectorAll('[data-ref-group]')].map((el) => ({ kind: el.dataset.refGroup, text: el.querySelector('h4')?.textContent ?? '' }))`
     )
-    const order = ['搪瓷缸', '客厅', '赵建飞']
+    const order = ['搪瓷缸', '客厅', '李雷']
     for (const name of order) {
       const path = pipeline.pathOf[name]
       await evaluate(`document.querySelector('[data-ref-tile="${path}"]').click(); true`)
@@ -459,13 +459,13 @@ async function main() {
       const projectPath = ${JSON.stringify(projectPath)};
       const pathOf = ${JSON.stringify(pipeline.pathOf)};
       const scene = { assetId: 'x', name: '客厅', path: pathOf['客厅'] };
-      const char = { assetId: 'y', name: '赵建飞', path: pathOf['赵建飞'] };
+      const char = { assetId: 'y', name: '李雷', path: pathOf['李雷'] };
       const assets = await window.dc.asset.list({ projectPath });
       const byName = Object.fromEntries(assets.data.map((asset) => [asset.name, asset.id]));
       const saved = await window.dc.segment.setRefOverride({
         projectPath,
         segmentNo: 1,
-        refs: [{ assetId: byName['赵建飞'], name: '赵建飞', path: pathOf['赵建飞'] }]
+        refs: [{ assetId: byName['李雷'], name: '李雷', path: pathOf['李雷'] }]
       });
       if (!saved.ok) throw new Error('setRefOverride: ' + JSON.stringify(saved.error));
       const manifest = await window.dc.asset.manifest({ projectPath, segmentNo: 1 });
@@ -493,13 +493,13 @@ async function main() {
         segmentNo: 1,
         refs: [
           { assetId: byName['客厅'], name: '客厅', path: pathOf['客厅'] },
-          { assetId: byName['赵建飞'], name: '赵建飞', path: pathOf['赵建飞'] }
+          { assetId: byName['李雷'], name: '李雷', path: pathOf['李雷'] }
         ]
       });
       if (!saved.ok) throw new Error('setRefOverride: ' + JSON.stringify(saved.error));
       return { saved: saved.data.refs.map((ref) => ref.name) };
     `)
-    rmSync(join(projectPath, pipeline.pathOf['赵建飞']))
+    rmSync(join(projectPath, pipeline.pathOf['李雷']))
     const missingGate = await invoke(`
       const projectPath = ${JSON.stringify(projectPath)};
       const prompts = await window.dc.prompt.list({ projectPath });
@@ -518,7 +518,7 @@ async function main() {
     const checks = {
       autoManifestTwoRefs: pipeline.auto.refs.length === 2,
       autoOrderSceneThenCharacter:
-        pipeline.auto.refs[0]?.name === '客厅' && pipeline.auto.refs[1]?.name === '赵建飞',
+        pipeline.auto.refs[0]?.name === '客厅' && pipeline.auto.refs[1]?.name === '李雷',
       autoCardMode: autoCard.mode === 'auto' && autoCard.text.includes('自动') && autoCard.refs === 2,
       dialogGroupsThree: dialogGroups.map((group) => group.text).join(',') === '人物,场景,道具',
       dialogSelectedThree: selectedText.includes('已选 3/9'),
@@ -531,7 +531,7 @@ async function main() {
         afterSave.startError === null && (afterSave.taskRefs ?? []).join('|') === paths.join('|'),
       resetToAuto: afterReset.override.length === 0 && afterReset.refs.length === 2,
       resetOrderSceneThenCharacter:
-        afterReset.refs[0]?.name === '客厅' && afterReset.refs[1]?.name === '赵建飞',
+        afterReset.refs[0]?.name === '客厅' && afterReset.refs[1]?.name === '李雷',
       gateBlocksWithoutScene:
         gate.startOk === false &&
         gate.startError?.code === 'MISSING_SCENE' &&

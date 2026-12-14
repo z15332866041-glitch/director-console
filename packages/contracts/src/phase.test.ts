@@ -4,7 +4,7 @@ import { PHASE_AUTO_LIMITS, parsePhases, ScriptCharacterSchema, ScriptSceneSchem
 describe('phase contract', () => {
   it('parses optional phases on characters and scenes', () => {
     const character = ScriptCharacterSchema.parse({
-      name: '赵建飞',
+      name: '李雷',
       phases: [
         { name: '常态', prompt: '深灰夹克' },
         { name: '受伤', prompt: '左脸擦伤', parentName: '常态', trigger: '受伤' }
@@ -20,7 +20,7 @@ describe('phase contract', () => {
     expect(scene.phases?.[0]?.name).toBe('被砸毁')
 
     // 旧数据：没有 phases 也能解析
-    expect(ScriptCharacterSchema.parse({ name: '张敏' }).phases).toBeUndefined()
+    expect(ScriptCharacterSchema.parse({ name: '韩梅梅' }).phases).toBeUndefined()
     expect(ScriptSceneSchema.parse({ name: '巷口' }).phases).toBeUndefined()
   })
 

@@ -132,16 +132,16 @@ describe('assetService', () => {
 
   it('auto-resolves character, scene and prop references with source labels', async () => {
     const { projects, project, assets } = await setup()
-    seedAsset(projects, project, 'character', '赵建飞')
+    seedAsset(projects, project, 'character', '李雷')
     seedAsset(projects, project, 'scene', '便利店门口')
     seedAsset(projects, project, 'prop', '牛皮纸袋')
     setScene(projects, project, '便利店门口')
-    addShot(projects, project, '赵建飞', 2)
-    setPrompt(projects, project, '赵建飞拿起牛皮纸袋，走出便利店门口。')
+    addShot(projects, project, '李雷', 2)
+    setPrompt(projects, project, '李雷拿起牛皮纸袋，走出便利店门口。')
 
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
-    expect(m.refs.map((r) => r.source)).toEqual(['场景:便利店门口', '角色:赵建飞', '道具:牛皮纸袋'])
-    expect(m.refs.map((r) => r.name)).toEqual(['便利店门口', '赵建飞', '牛皮纸袋'])
+    expect(m.refs.map((r) => r.source)).toEqual(['场景:便利店门口', '角色:李雷', '道具:牛皮纸袋'])
+    expect(m.refs.map((r) => r.name)).toEqual(['便利店门口', '李雷', '牛皮纸袋'])
     expect(m.refs.map((r) => r.manual)).toEqual([false, false, false])
     expect(m.refs.every((r) => r.exists)).toBe(true)
     expect(m.warnings).toEqual([])
@@ -150,14 +150,14 @@ describe('assetService', () => {
 
   it('includes characters mentioned in shot text even when cast and speaker are empty', async () => {
     const { projects, project, assets } = await setup()
-    seedAsset(projects, project, 'character', '赵建飞')
+    seedAsset(projects, project, 'character', '李雷')
     seedAsset(projects, project, 'scene', '便利店门口')
     setScene(projects, project, '便利店门口')
     dbOf(projects, project)
       .prepare('INSERT INTO shot (id, segment_id, no, dur_sec, visual, speaker) VALUES (?, ?, 2, 3, ?, NULL)')
-      .run('mention-shot-2', segmentId(projects, project), '赵建飞撑着旧伞走到卷帘门前')
+      .run('mention-shot-2', segmentId(projects, project), '李雷撑着旧伞走到卷帘门前')
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
-    expect(m.refs.some((r) => r.name === '赵建飞')).toBe(true)
+    expect(m.refs.some((r) => r.name === '李雷')).toBe(true)
     projects.close({ path: project.path })
   })
 
@@ -235,29 +235,29 @@ describe('assetService', () => {
 
   it('puts lead characters before supporting characters', async () => {
     const { projects, project, assets } = await setup()
-    seedAsset(projects, project, 'character', '张敏')
-    seedAsset(projects, project, 'character', '赵建飞')
+    seedAsset(projects, project, 'character', '韩梅梅')
+    seedAsset(projects, project, 'character', '李雷')
     const db = dbOf(projects, project)
     const pid = (db.prepare('SELECT id FROM project LIMIT 1').get() as { id: string }).id
     db.prepare('INSERT INTO character (id, project_id, name, aliases, importance) VALUES (?, ?, ?, ?, ?)').run(
       'c-zhang',
       pid,
-      '张敏',
+      '韩梅梅',
       JSON.stringify([]),
       'support'
     )
     db.prepare('INSERT INTO character (id, project_id, name, aliases, importance) VALUES (?, ?, ?, ?, ?)').run(
       'c-zhao',
       pid,
-      '赵建飞',
+      '李雷',
       JSON.stringify([]),
       'lead'
     )
-    addShot(projects, project, '张敏', 2)
-    addShot(projects, project, '赵建飞', 3)
+    addShot(projects, project, '韩梅梅', 2)
+    addShot(projects, project, '李雷', 3)
 
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
-    expect(m.refs.map((r) => r.name)).toEqual(['赵建飞', '张敏'])
+    expect(m.refs.map((r) => r.name)).toEqual(['李雷', '韩梅梅'])
     projects.close({ path: project.path })
   })
 
@@ -390,13 +390,13 @@ describe('assetService', () => {
     seedAsset(projects, project, 'prop', '手电')
     seedAsset(projects, project, 'prop', '牛皮纸袋')
     seedAsset(projects, project, 'character', '保安')
-    seedAsset(projects, project, 'character', '赵建飞')
+    seedAsset(projects, project, 'character', '李雷')
     addChar('保安', 'npc')
-    addChar('赵建飞', 'lead')
+    addChar('李雷', 'lead')
     addShot(projects, project, '保安', 2)
-    addShot(projects, project, '赵建飞', 3)
+    addShot(projects, project, '李雷', 3)
     // 提示词里道具出现得更早，但排序不能因此压过人物
-    setPrompt(projects, project, '手电和牛皮纸袋在桌上，赵建飞与保安对视。')
+    setPrompt(projects, project, '手电和牛皮纸袋在桌上，李雷与保安对视。')
 
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1 })
     const kinds = m.refs.map((r) => (r.source ?? '').split(':')[0]!.replace('手动', 'manual'))
@@ -404,7 +404,7 @@ describe('assetService', () => {
     expect(m.refs[0]!.name).toBe('客厅')
     // 主角排在 npc 之前
     const charNames = m.refs.filter((r) => (r.source ?? '').startsWith('角色:')).map((r) => r.name)
-    expect(charNames[0]).toBe('赵建飞')
+    expect(charNames[0]).toBe('李雷')
     // 所有道具都排在所有人物之后
     const firstPropIdx = kinds.findIndex((k) => k === '道具')
     const lastCharIdx = kinds.map((k, i) => (k === '角色' ? i : -1)).reduce((a, b) => Math.max(a, b), -1)
@@ -449,20 +449,20 @@ describe('assetService', () => {
     projects.close({ path: project.path })
   })
 
-  it('角色称呼（兰姐 ↔ 张菊兰）唯一命中时自动关联参考图，多人同字不误关联', async () => {
+  it('角色称呼（春姐 ↔ 王春花）唯一命中时自动关联参考图，多人同字不误关联', async () => {
     const { projects, project, assets } = await setup()
-    seedAsset(projects, project, 'scene', '山西瑞康门店外')
-    setScene(projects, project, '山西瑞康门店外')
-    seedAsset(projects, project, 'character', '张菊兰')
-    addShot(projects, project, '兰姐', 2)
+    seedAsset(projects, project, 'scene', '示例门店外')
+    setScene(projects, project, '示例门店外')
+    seedAsset(projects, project, 'character', '王春花')
+    addShot(projects, project, '春姐', 2)
     const m1 = assets.manifest({ projectPath: project.path, segmentNo: 1 })
-    expect(m1.refs.map((r) => r.name)).toContain('张菊兰')
-    expect(m1.refs.find((r) => r.name === '张菊兰')?.manual).toBe(false)
+    expect(m1.refs.map((r) => r.name)).toContain('王春花')
+    expect(m1.refs.find((r) => r.name === '王春花')?.manual).toBe(false)
 
     // 再加一个同样含「兰」的角色：不唯一时绝不误关联
-    seedAsset(projects, project, 'character', '李美兰')
+    seedAsset(projects, project, 'character', '李春月')
     const m2 = assets.manifest({ projectPath: project.path, segmentNo: 1 })
-    expect(m2.refs.some((r) => r.name === '张菊兰' || r.name === '李美兰')).toBe(false)
+    expect(m2.refs.some((r) => r.name === '王春花' || r.name === '李春月')).toBe(false)
     projects.close({ path: project.path })
   })
 
@@ -474,14 +474,14 @@ describe('assetService', () => {
     ).run(JSON.stringify({ maxImages: 9, maxAudioClips: 3, maxAudioSeconds: 15 }))
     seedAsset(projects, project, 'scene', '出租屋')
     setScene(projects, project, '出租屋')
-    seedAsset(projects, project, 'character', '林晚')
+    seedAsset(projects, project, 'character', '苏晴')
     seedAsset(projects, project, 'character', '前台姑娘')
     seedAsset(projects, project, 'prop', '银行卡')
     seedAsset(projects, project, 'prop', '存折')
     seedAsset(projects, project, 'prop', '计算器')
-    addShot(projects, project, '林晚', 2)
+    addShot(projects, project, '苏晴', 2)
     addShot(projects, project, '前台姑娘', 3)
-    db.prepare("UPDATE shot SET visual = '林晚拿着银行卡、存折和计算器与前台姑娘交谈'").run()
+    db.prepare("UPDATE shot SET visual = '苏晴拿着银行卡、存折和计算器与前台姑娘交谈'").run()
 
     const m = assets.manifest({ projectPath: project.path, segmentNo: 1, profileId: 'wf-h3' })
     expect(m.refs).toHaveLength(6)

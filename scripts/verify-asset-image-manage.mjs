@@ -356,19 +356,19 @@ async function main() {
       // 外形提示词就是角色图片面板的生成提示词（空提示词时生成按钮会被禁用）
       const c = await window.dc.character.upsert({
         projectPath: ${JSON.stringify(projectPath)},
-        name: '赵建飞',
+        name: '李雷',
         importance: 'lead',
         appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克'
       });
       if (!c.ok) throw new Error('character.upsert: ' + JSON.stringify(c.error));
-      const a = await window.dc.asset.upsert({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '赵建飞', filePath: ${JSON.stringify(baseImage)} });
+      const a = await window.dc.asset.upsert({ projectPath: ${JSON.stringify(projectPath)}, kind: 'character', name: '李雷', filePath: ${JSON.stringify(baseImage)} });
       if (!a.ok) throw new Error('asset.upsert: ' + JSON.stringify(a.error));
       // upsert 必须带图（不带会弹选图框），先落地一张再软移除成空资产，方便从 0 开始数「生成 2 张」
       const cleared = await window.dc.asset.removeImage({ projectPath: ${JSON.stringify(projectPath)}, assetId: a.data.id, path: a.data.images[0].path });
       if (!cleared.ok) throw new Error('asset.removeImage: ' + JSON.stringify(cleared.error));
       const sb = await window.dc.storyboard.save({
         projectPath: ${JSON.stringify(projectPath)},
-        shots: [{ sceneIndex: 1, size: '中景', camera: '平视', visual: '赵建飞站在便利店门口', line: '你回来了。', speaker: '赵建飞', kind: 'dialogue', durSec: 3 }]
+        shots: [{ sceneIndex: 1, size: '中景', camera: '平视', visual: '李雷站在便利店门口', line: '你回来了。', speaker: '李雷', kind: 'dialogue', durSec: 3 }]
       });
       if (!sb.ok) throw new Error('storyboard.save: ' + JSON.stringify(sb.error));
       return true;
@@ -376,7 +376,7 @@ async function main() {
     const characterAsset = await invoke(`
       const list = await window.dc.asset.list({ projectPath: ${JSON.stringify(projectPath)} });
       if (!list.ok) throw new Error('asset.list: ' + JSON.stringify(list.error));
-      const asset = list.data.find((item) => item.kind === 'character' && item.name === '赵建飞');
+      const asset = list.data.find((item) => item.kind === 'character' && item.name === '李雷');
       return asset;
     `)
     const assetId = characterAsset.id
@@ -384,8 +384,8 @@ async function main() {
 
     /* ---------- 3. 打开人物抽屉 ---------- */
     await evaluate(`window.location.hash = '#/assets?filter=character'; true`)
-    await waitFor(`Boolean(document.querySelector('[data-asset-card="赵建飞"]'))`, '人物卡出现')
-    await click(`[data-asset-card="赵建飞"]`)
+    await waitFor(`Boolean(document.querySelector('[data-asset-card="李雷"]'))`, '人物卡出现')
+    await click(`[data-asset-card="李雷"]`)
     await waitFor(`Boolean(document.querySelector('[data-testid="asset-img-panel"]'))`, '图片面板出现')
     await waitFor(`Boolean(document.querySelector('[data-testid="character-sheet-generate"]'))`, '生成角色设定图按钮出现')
 
@@ -512,7 +512,7 @@ async function main() {
       matchesSource: readFileSync(join(projectPath, uploaded.path)).equals(readFileSync(uploadImage))
     })
     if (uploaded.viewRole !== 'main') throw new Error('上传后应成为标准图')
-    if (!uploaded.path.startsWith('资产/上传/character-赵建飞-')) throw new Error(`上传落盘路径不对：${uploaded.path}`)
+    if (!uploaded.path.startsWith('资产/上传/character-李雷-')) throw new Error(`上传落盘路径不对：${uploaded.path}`)
     if (!existsSync(join(projectPath, uploaded.path))) throw new Error('上传文件没有复制到项目里')
 
     // 关掉抽屉再打开，确认 UI 刷新成 2 张、且上传的那张是标准图
@@ -529,8 +529,8 @@ async function main() {
     await evaluate(`window.location.hash = '#/script'; true`)
     await waitFor(`window.location.hash.includes('/script')`, '切到剧本页')
     await evaluate(`window.location.hash = '#/assets?filter=character'; true`)
-    await waitFor(`Boolean(document.querySelector('[data-asset-card="赵建飞"]'))`, '回到资产页人物筛选')
-    await click(`[data-asset-card="赵建飞"]`)
+    await waitFor(`Boolean(document.querySelector('[data-asset-card="李雷"]'))`, '回到资产页人物筛选')
+    await click(`[data-asset-card="李雷"]`)
     await waitFor(`document.querySelectorAll('.asset-img-grid .asset-img').length === 2`, '重开后图片面板 2 张')
     const uiMain = await evaluate(`
       (() => {

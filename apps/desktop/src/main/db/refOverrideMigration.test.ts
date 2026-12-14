@@ -46,7 +46,7 @@ describe('migration v12 (segment.ref_override)', () => {
     // 写入覆盖 → 重开库仍是同一份 JSON（迁移幂等）
     const refs = [
       { assetId: 'a1', name: '客厅', path: '资产/scene/客厅.png' },
-      { assetId: 'a2', name: '赵建飞', path: '资产/character/赵建飞.png', phaseId: 'P1' }
+      { assetId: 'a2', name: '李雷', path: '资产/character/李雷.png', phaseId: 'P1' }
     ]
     db.prepare("UPDATE segment SET ref_override = ? WHERE id = 's1'").run(JSON.stringify(refs))
     db.close()

@@ -29,18 +29,18 @@ const sample = (id: string, durationSec: number, isLead = false): VoiceSampleLik
   isLead
 })
 
-const NAMES = ['赵建飞', '张敏', '王芳', '周涛', '路人甲', '保安']
+const NAMES = ['李雷', '韩梅梅', '王芳', '周涛', '路人甲', '保安']
 const IMPORTANCE: Record<string, Importance> = {
-  赵建飞: 'lead',
-  张敏: 'lead',
+  李雷: 'lead',
+  韩梅梅: 'lead',
   王芳: 'support',
   周涛: 'support',
   路人甲: 'npc',
   保安: 'npc'
 }
 const SAMPLES: Record<string, VoiceSampleLike[]> = {
-  赵建飞: [sample('v1', 10, true)],
-  张敏: [sample('v2', 5, true)],
+  李雷: [sample('v1', 10, true)],
+  韩梅梅: [sample('v2', 5, true)],
   王芳: [sample('v3', 8)],
   路人甲: [sample('v4', 10)]
 }
@@ -50,12 +50,12 @@ const cards = buildVoiceCards({ names: NAMES, importance: IMPORTANCE, samples: S
 describe('buildVoiceCards', () => {
   it('按 主角 → 配角 → NPC 排序', () => {
     expect(cards.map((c) => c.importance)).toEqual(['lead', 'lead', 'support', 'support', 'npc', 'npc'])
-    expect(cards[0]?.name).toBe('张敏')
+    expect(cards[0]?.name).toBe('韩梅梅')
   })
 
   it('徽标口径：10s / 8s 有效 / 5s 无效 / 无样本未绑', () => {
-    const zhao = cards.find((c) => c.name === '赵建飞')
-    const zhang = cards.find((c) => c.name === '张敏')
+    const zhao = cards.find((c) => c.name === '李雷')
+    const zhang = cards.find((c) => c.name === '韩梅梅')
     const wang = cards.find((c) => c.name === '王芳')
     const liu = cards.find((c) => c.name === '周涛')
     expect(zhao?.badge).toEqual({ text: '10s 音色', tone: 'ok' })
@@ -81,7 +81,7 @@ describe('buildVoiceCards', () => {
     const npc = cards.filter((c) => c.npc).map((c) => c.name)
     expect(npc).toEqual(['保安', '路人甲'].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')))
     expect(allocatable(cards.find((c) => c.name === '路人甲')!)).toBe(false)
-    expect(allocatable(cards.find((c) => c.name === '赵建飞')!)).toBe(true)
+    expect(allocatable(cards.find((c) => c.name === '李雷')!)).toBe(true)
   })
 
   it('重名只出现一次，空名跳过', () => {
@@ -100,15 +100,15 @@ describe('importanceOf', () => {
 
 describe('filterVoiceCards / voiceSummary', () => {
   it('筛选有效 / 无效 / 未绑 / NPC', () => {
-    expect(filterVoiceCards(cards, 'ok', '').map((c) => c.name)).toEqual(['赵建飞', '王芳', '路人甲'])
-    expect(filterVoiceCards(cards, 'invalid', '').map((c) => c.name)).toEqual(['张敏'])
+    expect(filterVoiceCards(cards, 'ok', '').map((c) => c.name)).toEqual(['李雷', '王芳', '路人甲'])
+    expect(filterVoiceCards(cards, 'invalid', '').map((c) => c.name)).toEqual(['韩梅梅'])
     expect(filterVoiceCards(cards, 'none', '').map((c) => c.name)).toEqual(['周涛', '保安'])
     expect(filterVoiceCards(cards, 'npc', '').map((c) => c.name)).toHaveLength(2)
   })
 
   it('按名字搜索叠加', () => {
-    expect(filterVoiceCards(cards, 'all', '张').map((c) => c.name)).toEqual(['张敏'])
-    expect(filterVoiceCards(cards, 'ok', '张')).toHaveLength(0)
+    expect(filterVoiceCards(cards, 'all', '韩').map((c) => c.name)).toEqual(['韩梅梅'])
+    expect(filterVoiceCards(cards, 'ok', '韩')).toHaveLength(0)
   })
 
   it('汇总口径与卡片一致', () => {
@@ -119,8 +119,8 @@ describe('filterVoiceCards / voiceSummary', () => {
 
 describe('waveHeights / waveTone', () => {
   it('同一 seed 稳定、长度可控、值在 0–1', () => {
-    const a = waveHeights('赵建飞-10')
-    const b = waveHeights('赵建飞-10')
+    const a = waveHeights('李雷-10')
+    const b = waveHeights('李雷-10')
     expect(a).toEqual(b)
     expect(a).toHaveLength(40)
     expect(a.every((h) => h > 0.05 && h <= 1)).toBe(true)
@@ -129,12 +129,12 @@ describe('waveHeights / waveTone', () => {
   })
 
   it('不同角色波形不同', () => {
-    expect(waveHeights('赵建飞')).not.toEqual(waveHeights('张敏'))
+    expect(waveHeights('李雷')).not.toEqual(waveHeights('韩梅梅'))
   })
 
   it('tone 跟 10s 口径走', () => {
-    expect(waveTone(cards.find((c) => c.name === '赵建飞')!)).toBe('normal')
-    expect(waveTone(cards.find((c) => c.name === '张敏')!)).toBe('bad')
+    expect(waveTone(cards.find((c) => c.name === '李雷')!)).toBe('normal')
+    expect(waveTone(cards.find((c) => c.name === '韩梅梅')!)).toBe('bad')
     expect(waveTone(cards.find((c) => c.name === '周涛')!)).toBe('muted')
     expect(waveTone(cards.find((c) => c.name === '保安')!)).toBe('muted')
   })
@@ -147,7 +147,7 @@ const text = (chars: number): string => '一'.repeat(chars)
 describe('estimateSec / previewCharCount', () => {
   it('字数按码点算，一个汉字 = 1', () => {
     expect(previewCharCount('')).toBe(0)
-    expect(previewCharCount('赵建飞，我回来了。')).toBe(9)
+    expect(previewCharCount('李雷，我回来了。')).toBe(8)
     expect(previewCharCount('😀')).toBe(1)
   })
 
@@ -202,7 +202,7 @@ describe('adoptableSec', () => {
 describe('mergeCandidates', () => {
   const candidate = (id: string) => ({
     id,
-    characterId: '赵建飞',
+    characterId: '李雷',
     trialPath: `资产/音色/候选/${id}.wav`,
     durationSec: null,
     status: 'candidate'

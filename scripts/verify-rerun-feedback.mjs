@@ -31,15 +31,15 @@ const EXTRACTION = {
   docType: 'prose',
   setting: { era: '1990年代', country: '中国', region: '北方小城', note: '市井现实' },
   characters: [
-    { name: '赵建飞', aliases: [], appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克' },
-    { name: '张敏', aliases: [], appearance: '中国人，东亚面孔，35岁女性，鹅蛋脸，马尾，红毛衣' }
+    { name: '李雷', aliases: [], appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，深灰夹克' },
+    { name: '韩梅梅', aliases: [], appearance: '中国人，东亚面孔，35岁女性，鹅蛋脸，马尾，红毛衣' }
   ],
   scenes: [
     { name: '客厅', prompt: '1990年代中国北方小城客厅，白天，窗光，木沙发', timeOfDay: ['day'] },
     { name: '巷口', prompt: '1990年代中国北方小城巷口，白天，阴天，水泥墙', timeOfDay: ['day'] }
   ],
   props: [],
-  dialogue: [{ id: 'd1', sceneIndex: 2, speaker: '张敏', text: '别打了。', kind: 'dialogue' }],
+  dialogue: [{ id: 'd1', sceneIndex: 2, speaker: '韩梅梅', text: '别打了。', kind: 'dialogue' }],
   suggestions: []
 }
 
@@ -49,16 +49,16 @@ const STORYBOARD = {
       sceneIndex: 1,
       size: '中景',
       camera: '手持跟拍',
-      visual: '赵建飞冲上去近身扭打，一拳砸在张敏肩上',
+      visual: '李雷冲上去近身扭打，一拳砸在韩梅梅肩上',
       durSec: 10
     },
     {
       sceneIndex: 2,
       size: '近景',
       camera: '固定',
-      visual: '巷口两人停下，张敏抬手挡住',
+      visual: '巷口两人停下，韩梅梅抬手挡住',
       line: '别打了。',
-      speaker: '张敏',
+      speaker: '韩梅梅',
       kind: 'dialogue',
       durSec: 10
     }
@@ -147,7 +147,7 @@ async function main() {
   mkdirSync(userData, { recursive: true })
   writeFileSync(
     scriptPath,
-    ['第1场 客厅 日', '赵建飞冲上去扭打。', '第2场 巷口 日', '张敏：别打了。'].join('\n'),
+    ['第1场 客厅 日', '李雷冲上去扭打。', '第2场 巷口 日', '韩梅梅：别打了。'].join('\n'),
     'utf8'
   )
 

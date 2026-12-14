@@ -7,7 +7,7 @@ const ASSETS: AssetLike[] = [
   {
     id: 'c-1',
     kind: 'character',
-    name: '赵建飞',
+    name: '李雷',
     status: 'ready',
     images: [
       { path: '资产/character/A.png', phaseId: 'A' },
@@ -33,7 +33,7 @@ describe('RefOverrideDialog', () => {
         assets={ASSETS}
         value={[
           { assetId: 's-1', name: '客厅', path: '资产/scene/客厅.png' },
-          { assetId: 'c-1', name: '赵建飞', path: '资产/character/B.png', phaseId: 'B' }
+          { assetId: 'c-1', name: '李雷', path: '资产/character/B.png', phaseId: 'B' }
         ]}
         maxImages={9}
         busy={false}
@@ -45,7 +45,7 @@ describe('RefOverrideDialog', () => {
     expect(html).toContain('modal-wide')
     expect(html).toContain('已选补充 2/9')
     expect(html).toContain('自动结果始终保留')
-    // 顶部 chip 顺序：1 客厅 → 2 赵建飞；可拖动、可 × 移除
+    // 顶部 chip 顺序：1 客厅 → 2 李雷；可拖动、可 × 移除
     expect(html.indexOf('data-ref-row="资产/scene/客厅.png"')).toBeLessThan(
       html.indexOf('data-ref-row="资产/character/B.png"')
     )

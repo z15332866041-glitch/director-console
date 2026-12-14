@@ -11,18 +11,18 @@ const STRUCTURED = (lines: { scene: number; text: string }[]) => ({
   raw: lines.map((line) => line.text).join('\n'),
   scenes: [
     { index: 1, title: '第1场 便利店门口 · 夜 · 外', text: '保安：小伙子，别等了。' },
-    { index: 2, title: '第2场 街道 · 夜 · 外', text: '赵建飞：五年了，利息也该算清楚。' },
-    { index: 3, title: '第3场 出租屋客厅 · 夜 · 内', text: '张敏：我要你把这五年说清楚。' }
+    { index: 2, title: '第2场 街道 · 夜 · 外', text: '李雷：五年了，利息也该算清楚。' },
+    { index: 3, title: '第3场 出租屋客厅 · 夜 · 内', text: '韩梅梅：我要你把这五年说清楚。' }
   ],
   stats: { chars: 100, scenes: 3 },
   extraction: {
     docType: 'prose',
-    characters: [{ name: '赵建飞', aliases: [] }],
+    characters: [{ name: '李雷', aliases: [] }],
     scenes: [{ name: '便利店门口' }, { name: '街道' }, { name: '出租屋客厅' }],
     dialogue: lines.map((line, index) => ({
       id: `d${index + 1}`,
       sceneIndex: line.scene,
-      speaker: '赵建飞',
+      speaker: '李雷',
       text: line.text,
       kind: 'dialogue'
     })),
@@ -51,7 +51,7 @@ function addSegment(db: DatabaseSync, id: string, no: number, scene: string | nu
 function addShot(db: DatabaseSync, id: string, segmentId: string, no: number, visual: string, line: string | null, sceneIndex: number | null = null): void {
   db.prepare(
     'INSERT INTO shot (id, segment_id, no, dur_sec, visual, line, speaker, scene_index) VALUES (?, ?, ?, 5, ?, ?, ?, ?)'
-  ).run(id, segmentId, no, visual, line, line ? '赵建飞' : null, sceneIndex)
+  ).run(id, segmentId, no, visual, line, line ? '李雷' : null, sceneIndex)
 }
 
 function addSceneAsset(db: DatabaseSync, dir: string, name: string): void {
@@ -77,7 +77,7 @@ function addLegacyShot(db: DatabaseSync, id: string, segmentId: string, no: numb
     no,
     visual,
     line,
-    line ? '赵建飞' : null
+    line ? '李雷' : null
   )
 }
 
@@ -87,7 +87,7 @@ describe('段场景推断（v14）', () => {
     const db = freshProject(dir)
     addScript(db, STRUCTURED([{ scene: 2, text: '五年了，利息也该算清楚。' }]))
     addSegment(db, 's1', 1, null)
-    addShot(db, 'h1', 's1', 1, '赵建飞沿街走', '五年了，利息也该算清楚。', 2)
+    addShot(db, 'h1', 's1', 1, '李雷沿街走', '五年了，利息也该算清楚。', 2)
     expect(inferSegmentScene(db, 's1')).toEqual({ scene: '街道', source: 'shot_scene_index' })
     db.close()
   })
@@ -97,9 +97,9 @@ describe('段场景推断（v14）', () => {
     const db = freshProject(dir)
     addSceneAsset(db, dir, '便利店门口')
     addSegment(db, 's1', 1, null)
-    addShot(db, 'h1', 's1', 1, '赵建飞站在便利店卷帘门前', null)
+    addShot(db, 'h1', 's1', 1, '李雷站在便利店卷帘门前', null)
     db.prepare(
-      "INSERT INTO prompt_rev (id, segment_id, rev, text, skill_id, style_id, created_by) VALUES ('r1', 's1', 1, '雨夜，赵建飞站在便利店卷帘门前', 'dc', 'minimax-h3', 'template')"
+      "INSERT INTO prompt_rev (id, segment_id, rev, text, skill_id, style_id, created_by) VALUES ('r1', 's1', 1, '雨夜，李雷站在便利店卷帘门前', 'dc', 'minimax-h3', 'template')"
     ).run()
     expect(inferSegmentScene(db, 's1')).toEqual({ scene: '便利店门口', source: 'text_asset' })
     db.close()
@@ -110,7 +110,7 @@ describe('段场景推断（v14）', () => {
     const db = freshProject(dir)
     addScript(db, STRUCTURED([{ scene: 3, text: '我要你把这五年说清楚。' }]))
     addSegment(db, 's1', 1, null)
-    addShot(db, 'h1', 's1', 1, '张敏直视赵建飞', '我要你把这五年说清楚。', null)
+    addShot(db, 'h1', 's1', 1, '韩梅梅直视李雷', '我要你把这五年说清楚。', null)
     expect(inferSegmentScene(db, 's1')).toEqual({ scene: '出租屋客厅', source: 'scene_line' })
     // dialogue 的 0 起 sceneIndex 也能被正文匹配纠正，不依赖 LLM 编号
     expect(sceneNameOfTitle('第3场 出租屋客厅 · 夜 · 内')).toBe('出租屋客厅')
@@ -154,9 +154,9 @@ describe('migration v14 场景回填', () => {
       { scene: 2, text: '五年了，利息也该算清楚。' }
     ]))
     addSegment(old, 's1', 1, null)
-    addLegacyShot(old, 'h1', 's1', 1, '赵建飞站在便利店卷帘门前', '小伙子，别等了。')
+    addLegacyShot(old, 'h1', 's1', 1, '李雷站在便利店卷帘门前', '小伙子，别等了。')
     addSegment(old, 's2', 2, null)
-    addLegacyShot(old, 'h2', 's2', 1, '赵建飞沿街走', '五年了，利息也该算清楚。')
+    addLegacyShot(old, 'h2', 's2', 1, '李雷沿街走', '五年了，利息也该算清楚。')
     // 场景资产名在段文本里根本没有完整出现，只能靠台词对场次
     addSceneAsset(old, dir, '便利店门口')
     addSceneAsset(old, dir, '街道')

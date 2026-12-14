@@ -326,7 +326,7 @@ function spokenDeliveryOf(input: {
   return prefixOff('自然地说')
 }
 
-/** 从角色表和资产表构建「别名/原名 → 规范角色名」映射，避免 张菊兰 / 兰姐 拆成两个说话人 S1/S2。 */
+/** 从角色表和资产表构建「别名/原名 → 规范角色名」映射，避免 王春花 / 春姐 拆成两个说话人 S1/S2。 */
 function buildCharacterAliasMap(db: DatabaseSync): Map<string, string> {
   const map = new Map<string, string>()
   const ingest = (canonical: string, aliasesRaw: string | null): void => {

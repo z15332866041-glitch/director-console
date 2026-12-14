@@ -20,8 +20,8 @@ const asset = (id: string, kind: string, name: string, images = 1): AssetLike =>
 })
 
 const ASSETS: AssetLike[] = [
-  asset('a1', 'character', '赵建飞'),
-  asset('a2', 'character', '张敏'),
+  asset('a1', 'character', '李雷'),
+  asset('a2', 'character', '韩梅梅'),
   asset('a3', 'scene', '客厅'),
   asset('a4', 'scene', '街道', 0),
   asset('a5', 'prop', '手机'),
@@ -29,8 +29,8 @@ const ASSETS: AssetLike[] = [
 ]
 
 const REFS: SegmentRefs[] = [
-  { segmentNo: 1, refs: [{ assetId: 'a1', name: '赵建飞', exists: true }, { assetId: 'a3', name: '客厅', exists: true }] },
-  { segmentNo: 2, refs: [{ assetId: 'a1', name: '赵建飞', exists: true }] },
+  { segmentNo: 1, refs: [{ assetId: 'a1', name: '李雷', exists: true }, { assetId: 'a3', name: '客厅', exists: true }] },
+  { segmentNo: 2, refs: [{ assetId: 'a1', name: '李雷', exists: true }] },
   { segmentNo: 3, refs: [] },
   { segmentNo: 4, refs: [{ name: '无 id 的引用', exists: false }] }
 ]
@@ -82,9 +82,9 @@ describe('filterAssets', () => {
   })
 
   it('按名称搜索，和分组叠加', () => {
-    expect(filterAssets(cards, 'all', '赵').map((c) => c.asset.name)).toEqual(['赵建飞'])
-    expect(filterAssets(cards, 'character', '张').map((c) => c.asset.name)).toEqual(['张敏'])
-    expect(filterAssets(cards, 'scene', '张')).toHaveLength(0)
+    expect(filterAssets(cards, 'all', '李').map((c) => c.asset.name)).toEqual(['李雷'])
+    expect(filterAssets(cards, 'character', '韩').map((c) => c.asset.name)).toEqual(['韩梅梅'])
+    expect(filterAssets(cards, 'scene', '韩')).toHaveLength(0)
   })
 })
 

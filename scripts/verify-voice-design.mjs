@@ -264,22 +264,22 @@ async function main() {
   const characters = await invoke(`
     const lead = await window.dc.character.upsert({
       projectPath: ${JSON.stringify(projectPath)},
-      name: '赵建飞',
+      name: '李雷',
       importance: 'lead',
       appearance: '中国人，东亚面孔，40岁男性，方脸，短寸头，沙哑嗓，深灰夹克'
     });
-    if (!lead.ok) throw new Error('character.upsert 赵建飞: ' + JSON.stringify(lead.error));
+    if (!lead.ok) throw new Error('character.upsert 李雷: ' + JSON.stringify(lead.error));
     const second = await window.dc.character.upsert({
       projectPath: ${JSON.stringify(projectPath)},
-      name: '张敏',
+      name: '韩梅梅',
       importance: 'lead',
       appearance: '中国人，东亚面孔，35岁女性，鹅蛋脸，马尾，红毛衣'
     });
-    if (!second.ok) throw new Error('character.upsert 张敏: ' + JSON.stringify(second.error));
-    return { names: ['赵建飞', '张敏'] };
+    if (!second.ok) throw new Error('character.upsert 韩梅梅: ' + JSON.stringify(second.error));
+    return { names: ['李雷', '韩梅梅'] };
   `)
 
-  /* ---------- 3. 赵建飞：生成 3 候选 → 采用 1 条 ---------- */
+  /* ---------- 3. 李雷：生成 3 候选 → 采用 1 条 ---------- */
 
   await evaluate(`location.hash = '#/voice'`)
   await sleep(900)
@@ -287,8 +287,8 @@ async function main() {
   if (!voicePageText.includes('生成参考音')) throw new Error('音色页没有「生成参考音」按钮')
 
   await evaluate(`(() => {
-    const card = [...document.querySelectorAll('.voice-card')].find((node) => node.textContent?.includes('赵建飞'));
-    if (!card) throw new Error('找不到赵建飞卡片');
+    const card = [...document.querySelectorAll('.voice-card')].find((node) => node.textContent?.includes('李雷'));
+    if (!card) throw new Error('找不到李雷卡片');
     const button = [...card.querySelectorAll('button')].find((node) => node.textContent?.trim() === '生成参考音');
     if (!button) throw new Error('找不到生成参考音按钮');
     button.click();
@@ -311,7 +311,7 @@ async function main() {
     })()`,
     '抽屉显示 prompt / 试听文本'
   )
-  if (!proposal.title.includes('赵建飞')) throw new Error(`抽屉标题异常：${proposal.title}`)
+  if (!proposal.title.includes('李雷')) throw new Error(`抽屉标题异常：${proposal.title}`)
   if (!proposal.text.includes('预计')) throw new Error('抽屉没有预计时长')
   if (proposal.preview.length < 10 || proposal.preview.length > 63) {
     throw new Error(`预填试听文本字数异常：${proposal.preview.length}`)
@@ -341,7 +341,7 @@ async function main() {
   await screenshot(screenshotCandidates)
 
   const designCallsHappy = calls.length
-  if (designCallsHappy !== 3) throw new Error(`赵建飞应调用 3 次 voice_design，实际 ${designCallsHappy}`)
+  if (designCallsHappy !== 3) throw new Error(`李雷应调用 3 次 voice_design，实际 ${designCallsHappy}`)
 
   await evaluate(`(() => {
     const drawer = document.querySelector('.drawer.open');
@@ -356,7 +356,7 @@ async function main() {
   const adoptedCard = await waitFor(
     `(() => {
       if (document.querySelector('.drawer.open')) return null;
-      const card = [...document.querySelectorAll('.voice-card')].find((node) => node.textContent?.includes('赵建飞'));
+      const card = [...document.querySelectorAll('.voice-card')].find((node) => node.textContent?.includes('李雷'));
       if (!card) return null;
       return card.textContent.includes('10s 音色') ? card.innerText : null;
     })()`,
@@ -375,25 +375,25 @@ async function main() {
     };
   `)
 
-  const zhaoSample = afterAdopt.samples.find((sample) => sample.character === '赵建飞')
+  const zhaoSample = afterAdopt.samples.find((sample) => sample.character === '李雷')
   if (!zhaoSample || Number(zhaoSample.durationSec) !== 10) {
-    throw new Error(`赵建飞样本没入库或时长不对：${JSON.stringify(afterAdopt.samples)}`)
+    throw new Error(`李雷样本没入库或时长不对：${JSON.stringify(afterAdopt.samples)}`)
   }
-  const zhaoSiblings = afterAdopt.candidates.filter((candidate) => candidate.characterId === '赵建飞')
+  const zhaoSiblings = afterAdopt.candidates.filter((candidate) => candidate.characterId === '李雷')
   const adoptedCount = zhaoSiblings.filter((candidate) => candidate.status === 'adopted').length
-  if (adoptedCount !== 1) throw new Error(`赵建飞 adopted 候选数异常：${adoptedCount}`)
+  if (adoptedCount !== 1) throw new Error(`李雷 adopted 候选数异常：${adoptedCount}`)
   if (zhaoSiblings.filter((candidate) => candidate.status === 'discarded').length !== 2) {
     throw new Error('同角色其余候选没有被作废')
   }
 
-  /* ---------- 4. 张敏：一次限流失败 → 重试只补失败那条 ---------- */
+  /* ---------- 4. 韩梅梅：一次限流失败 → 重试只补失败那条 ---------- */
 
   forceFailAttempts = 3
   const callsBeforeRetryPhase = calls.length
 
   await evaluate(`(() => {
-    const card = [...document.querySelectorAll('.voice-card')].find((node) => node.textContent?.includes('张敏'));
-    if (!card) throw new Error('找不到张敏卡片');
+    const card = [...document.querySelectorAll('.voice-card')].find((node) => node.textContent?.includes('韩梅梅'));
+    if (!card) throw new Error('找不到韩梅梅卡片');
     const button = [...card.querySelectorAll('button')].find((node) => node.textContent?.trim() === '生成参考音');
     if (!button) throw new Error('找不到生成参考音按钮');
     button.click();
@@ -407,7 +407,7 @@ async function main() {
       const prompt = drawer.querySelector('textarea[aria-label="音色描述"]');
       return prompt && prompt.value ? true : null;
     })()`,
-    '张敏抽屉预填'
+    '韩梅梅抽屉预填'
   )
   await clickButton(`document.querySelector('.drawer.open')`, '生成 3 个候选')
 
@@ -449,7 +449,7 @@ async function main() {
   }
   if (callsAtFailure - callsBeforeRetryPhase !== 5) {
     throw new Error(
-      `张敏首轮应发 5 次请求（1 条失败 = 3 次限流重试 + 2 条成功），实际 ${callsAtFailure - callsBeforeRetryPhase}`
+      `韩梅梅首轮应发 5 次请求（1 条失败 = 3 次限流重试 + 2 条成功），实际 ${callsAtFailure - callsBeforeRetryPhase}`
     )
   }
 
@@ -476,13 +476,13 @@ async function main() {
   await waitFor(`!document.querySelector('.drawer.open')`, '抽屉关闭')
 
   const zhangCandidates = await invoke(`
-    const r = await window.dc.voice.designList({ projectPath: ${JSON.stringify(projectPath)}, characterId: '张敏' });
+    const r = await window.dc.voice.designList({ projectPath: ${JSON.stringify(projectPath)}, characterId: '韩梅梅' });
     if (!r.ok) throw new Error('designList: ' + JSON.stringify(r.error));
     return r.data.map((candidate) => candidate.status);
   `)
-  if (zhangCandidates.length !== 3) throw new Error(`张敏候选数异常：${zhangCandidates.length}`)
+  if (zhangCandidates.length !== 3) throw new Error(`韩梅梅候选数异常：${zhangCandidates.length}`)
   if (zhangCandidates.filter((status) => status === 'candidate').length !== 2) {
-    throw new Error(`张敏候选状态异常：${zhangCandidates.join(',')}`)
+    throw new Error(`韩梅梅候选状态异常：${zhangCandidates.join(',')}`)
   }
 
   ws.close()
